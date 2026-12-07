@@ -1021,8 +1021,7 @@ test.describe('Vector export matches the screen', () => {
         );
     });
 
-    // The values of CatalogOverlayShape. The lined ellipse is left out: the
-    // export does not match its size yet.
+    // The values of CatalogOverlayShape.
     const catalogShapes = {
         box: 1,
         'filled circle': 2,
@@ -1030,6 +1029,7 @@ test.describe('Vector export matches the screen', () => {
         hexagon: 5,
         rhomb: 7,
         'triangle up': 9,
+        ellipse: 11,
         'triangle down': 13,
         'hexagon 2': 15,
         cross: 16,
