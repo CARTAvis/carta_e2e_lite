@@ -8,7 +8,7 @@ SVG and PDF exports of the image view compared with the PNG export, which compos
 
 - Use one image panel, so that the first panel shows the active image.
 - Export the same view as PNG and as SVG or PDF, through the functions behind the export menu buttons.
-- Draw the SVG in the browser at the size of the PNG. Draw the PDF with `pdftoppm -r 72` (poppler), so that one point is one pixel.
+- Draw the SVG in the browser at the size of the PNG. Draw the PDF with `pdftocairo -r 72` (poppler), so that one point is one pixel. `pdftoppm` resamples images, so it moves each image pixel into the next one.
 - Count the pixels that differ from the PNG. A pixel differs only when no pixel within 1 px of it in the other image is within 24 levels per channel. The raster check uses 2 levels and no neighbours.
 - Limits: 0.05 % of the pixels in the image area, 0.1 % in the whole view. The PDF has the same limits as the SVG.
 - Each check attaches a diff image, with the different pixels in red.

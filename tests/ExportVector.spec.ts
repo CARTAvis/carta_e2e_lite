@@ -11,8 +11,9 @@ import {
 // Compares the SVG and PDF exports of the image view with the PNG export.
 // The PNG export composites the canvases that the user sees, so it is the
 // reference for what is on the screen. The SVG is drawn by the browser at the
-// PNG size, and the PDF by pdftoppm at 72 dpi, so that one PDF point is one
-// pixel. Text and lines are anti-aliased differently, so a pixel only counts
+// PNG size, and the PDF by pdftocairo at 72 dpi, so that one PDF point is one
+// pixel. pdftocairo draws an image at its pixels. pdftoppm resamples it, so
+// each image pixel spreads to the next one. Text and lines are anti-aliased differently, so a pixel only counts
 // as different when no pixel within `radius` of it in the other image matches.
 
 const test = base.extend<{ carta: PlaywrightDevPage }>({
@@ -92,7 +93,7 @@ async function exportBoth(
     let otherPng: Buffer;
     if (format === 'pdf') {
         const prefix = testInfo.outputPath(`${name}-pdf`);
-        execFileSync('pdftoppm', [
+        execFileSync('pdftocairo', [
             '-r',
             '72',
             '-png',
