@@ -2940,6 +2940,128 @@ test.describe('Image Viewer', () => {
         await expect(stageCanvas).toHaveCount(0);
     });
 
+    test('Image view: drag the beam and the scale bar', async ({
+        page,
+        carta,
+        viewerCanvas,
+    }) => {
+        await useSinglePanel(page);
+        await carta.loadImage('M17_SWex.fits');
+        await carta.setZoom(0, 5);
+
+        // The box of the opaque pixels of a stage, in page pixels
+        const box = (stage: string) =>
+            viewerCanvas
+                .locator(`.${stage} canvas`)
+                .evaluate((canvas: HTMLCanvasElement) => {
+                    const rect = canvas.getBoundingClientRect();
+                    const ratio = canvas.width / canvas.clientWidth;
+                    const pixels = canvas
+                        .getContext('2d')!
+                        .getImageData(0, 0, canvas.width, canvas.height).data;
+                    let left = Infinity;
+                    let top = Infinity;
+                    let right = -Infinity;
+                    let bottom = -Infinity;
+                    for (let offset = 0; offset < pixels.length; offset += 4) {
+                        if (pixels[offset + 3] > 200) {
+                            const index = offset / 4;
+                            const x = index % canvas.width;
+                            const y = Math.floor(index / canvas.width);
+                            left = Math.min(left, x);
+                            right = Math.max(right, x + 1);
+                            top = Math.min(top, y);
+                            bottom = Math.max(bottom, y + 1);
+                        }
+                    }
+                    return {
+                        left: rect.left + left / ratio,
+                        top: rect.top + top / ratio,
+                        right: rect.left + right / ratio,
+                        bottom: rect.top + bottom / ratio,
+                        panelLeft: rect.left,
+                        panelTop: rect.top,
+                    };
+                });
+        const drag = async (
+            from: { left: number; top: number; right: number; bottom: number },
+            shift: { x: number; y: number },
+        ) => {
+            const x = (from.left + from.right) / 2;
+            const y = (from.top + from.bottom) / 2;
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+            await page.mouse.move(x + shift.x, y + shift.y, { steps: 5 });
+            await page.mouse.up();
+        };
+        const center = () =>
+            page.evaluate(() => {
+                const frame = (window as any).app.activeFrame;
+                return { x: frame.center.x, y: frame.center.y };
+            });
+        const initialCenter = await center();
+
+        // Drag the beam 300 pixels right and 200 pixels up
+        const beam = await box('beam-profile-stage');
+        await drag(beam, { x: 300, y: -200 });
+        await expect
+            .poll(async () => (await box('beam-profile-stage')).left)
+            .toBeCloseTo(beam.left + 300, 0);
+        expect((await box('beam-profile-stage')).top).toBeCloseTo(
+            beam.top - 200,
+            0,
+        );
+        // The beam is nearer to the bottom-left corner than to any other
+        const beamSettings = await page.evaluate(() => {
+            const settings = (window as any).app.activeFrame
+                .overlayBeamSettings;
+            return { corner: settings.corner, x: settings.shiftX };
+        });
+        expect(beamSettings.corner).toBe('bottom-left');
+        expect(beamSettings.x).toBeCloseTo(300, 0);
+        // The drag moves the beam, not the image
+        expect(await center()).toEqual(initialCenter);
+
+        await page.getByTestId('image-view-header-settings-button').click();
+        await page.getByRole('tab', { name: 'Scale bar', exact: true }).click();
+        const panel = page
+            .locator('.image-view-settings')
+            .getByRole('tabpanel');
+        await page
+            .getByTestId('image-view-settings-scale-bar-visible')
+            .click({ force: true });
+        // The image toolbar covers the bottom-right corner, so start at the top right
+        await settingsField(panel, /^Corner$/)
+            .getByRole('combobox')
+            .selectOption('top-right');
+        await carta.closeWidget('image-view-floating-settings');
+        await settleViewer(viewerCanvas);
+
+        // Drag the scale bar into the top-left quarter
+        const bar = await box('scale-bar-stage');
+        const barShift = { x: beam.panelLeft + 150 - bar.left, y: 120 };
+        await drag(bar, barShift);
+        await expect
+            .poll(async () => (await box('scale-bar-stage')).left)
+            .toBeCloseTo(bar.left + barShift.x, 0);
+        expect((await box('scale-bar-stage')).top).toBeCloseTo(
+            bar.top + barShift.y,
+            0,
+        );
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () =>
+                        (window as any).app.activeFrame.overlayScaleBarSettings
+                            .corner,
+                ),
+            )
+            .toBe('top-left');
+        expect(await center()).toEqual(initialCenter);
+        await settleViewer(viewerCanvas);
+        await snapshotViewer(viewerCanvas, 'M17_SWex_viewer_overlay_drag.png');
+    });
+
     test('Raster configuration', async ({ page, carta }) => {
         const viewerCanvas = page.locator(
             '.region-stage > .konvajs-content > canvas',
