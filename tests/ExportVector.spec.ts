@@ -141,10 +141,15 @@ async function compare(
     page: Page,
     reference: Buffer,
     other: Buffer,
-    options: { tolerance?: number; radius?: number; area?: Rect } = {},
+    options: {
+        tolerance?: number;
+        radius?: number;
+        area?: Rect;
+        masks?: Rect[];
+    } = {},
 ): Promise<Comparison> {
     return page.evaluate(
-        async ({ reference, other, tolerance, radius, area }) => {
+        async ({ reference, other, tolerance, radius, area, masks }) => {
             const load = async (base64: string) => {
                 const image = new Image();
                 image.src = `data:image/png;base64,${base64}`;
@@ -203,7 +208,16 @@ async function compare(
             diffCanvas.height = height;
             const diffContext = diffCanvas.getContext('2d')!;
             const diff = diffContext.createImageData(width, height);
+            const isMasked = (x: number, y: number) =>
+                masks.some(
+                    (mask) =>
+                        x >= mask.x &&
+                        x < mask.x + mask.width &&
+                        y >= mask.y &&
+                        y < mask.y + mask.height,
+                );
             let different = 0;
+            let masked = 0;
             let minX = Infinity;
             let minY = Infinity;
             let maxX = -Infinity;
@@ -218,6 +232,12 @@ async function compare(
                     diff.data[k + 1] = gray;
                     diff.data[k + 2] = gray;
                     diff.data[k + 3] = 255;
+                    if (isMasked(x, y)) {
+                        // Masked pixels are blue in the diff image.
+                        masked++;
+                        diff.data[k + 2] = 160;
+                        continue;
+                    }
                     if (!matches(x, y, true) || !matches(x, y, false)) {
                         different++;
                         diff.data[k] = 255;
@@ -231,7 +251,7 @@ async function compare(
                 }
             }
             diffContext.putImageData(diff, 0, 0);
-            const total = (x1 - x0) * (y1 - y0);
+            const total = (x1 - x0) * (y1 - y0) - masked;
             return {
                 width: a.width,
                 height: a.height,
@@ -257,6 +277,7 @@ async function compare(
             tolerance: options.tolerance ?? 24,
             radius: options.radius ?? 1,
             area: options.area,
+            masks: options.masks ?? [],
         },
     );
 }
@@ -432,6 +453,151 @@ type SceneResult = {
 };
 
 // Exports the scene as PNG and as SVG and PDF, and compares each area.
+type TextBox = { text: string; box: Rect };
+
+// Reads the words of a PDF and their boxes, in points, which are pixels here.
+function pdfWords(path: string): TextBox[] {
+    const html = execFileSync('pdftotext', ['-bbox', path, '-']).toString();
+    const unescape = (text: string) =>
+        text
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"')
+            .replace(/&apos;/g, "'")
+            .replace(/&amp;/g, '&');
+    return Array.from(
+        html.matchAll(
+            /<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">([^<]*)<\/word>/g,
+        ),
+        ([, xMin, yMin, xMax, yMax, text]) => ({
+            text: unescape(text),
+            box: {
+                x: Number(xMin),
+                y: Number(yMin),
+                width: Number(xMax) - Number(xMin),
+                height: Number(yMax) - Number(yMin),
+            },
+        }),
+    );
+}
+
+// Reads each text of the SVG export and its box as the browser draws it.
+async function svgTexts(page: Page, svg: string): Promise<TextBox[]> {
+    return page.evaluate((svg) => {
+        const holder = document.createElement('div');
+        holder.style.cssText =
+            'position: fixed; left: 0; top: 0; visibility: hidden;';
+        holder.innerHTML = svg;
+        document.body.appendChild(holder);
+        const root = holder.querySelector('svg')!;
+        // Put a copy of each reused group in place, so that its text has a box.
+        root.querySelectorAll('use').forEach((use) => {
+            const href =
+                use.getAttribute('href') ?? use.getAttribute('xlink:href');
+            const source = href && root.querySelector(href);
+            if (!source) return;
+            const group = document.createElementNS(
+                'http://www.w3.org/2000/svg',
+                'g',
+            );
+            group.setAttribute(
+                'transform',
+                `${use.getAttribute('transform') ?? ''} translate(${use.getAttribute('x') ?? 0},${use.getAttribute('y') ?? 0})`,
+            );
+            group.appendChild(source.cloneNode(true));
+            use.replaceWith(group);
+        });
+        const origin = root.getBoundingClientRect();
+        const texts = Array.from(root.querySelectorAll('text'), (text) => {
+            const rect = text.getBoundingClientRect();
+            return {
+                text: text.textContent ?? '',
+                box: {
+                    x: rect.x - origin.x,
+                    y: rect.y - origin.y,
+                    width: rect.width,
+                    height: rect.height,
+                },
+            };
+        }).filter((text) => text.text.trim() && text.box.width > 0);
+        holder.remove();
+        return texts;
+    }, svg);
+}
+
+function grow(box: Rect, margin: number): Rect {
+    return {
+        x: Math.floor(box.x - margin),
+        y: Math.floor(box.y - margin),
+        width: Math.ceil(box.width + 2 * margin),
+        height: Math.ceil(box.height + 2 * margin),
+    };
+}
+
+// The PDF draws text in a base-14 font, and the screen in the browser's font.
+// So the pixel checks leave out the text of both, and this check compares the
+// words and their places with the SVG instead.
+function checkPdfText(words: TextBox[], texts: TextBox[], view: Layout) {
+    // A text that the edge of the view cuts is cut in the PDF too, and
+    // pdftotext leaves out the part outside the page.
+    const isInside = ({ box }: TextBox) =>
+        box.x >= 0 &&
+        box.y >= 0 &&
+        box.x + box.width <= view.width &&
+        box.y + box.height <= view.height;
+    const cut = texts.filter((text) => !isInside(text));
+    words = words.filter(
+        ({ box }) =>
+            !cut.some((text) => {
+                const x = box.x + box.width / 2;
+                const y = box.y + box.height / 2;
+                return (
+                    x >= text.box.x &&
+                    x <= text.box.x + text.box.width &&
+                    y >= text.box.y &&
+                    y <= text.box.y + text.box.height
+                );
+            }),
+    );
+    const svgWords = texts.filter(isInside).flatMap(({ text, box }) =>
+        text
+            .split(/\s+/)
+            .filter(Boolean)
+            .map((word) => ({ text: word, box })),
+    );
+    const remaining = [...svgWords];
+    const misplaced: string[] = [];
+    const extra: string[] = [];
+    for (const word of words) {
+        const centre = {
+            x: word.box.x + word.box.width / 2,
+            y: word.box.y + word.box.height / 2,
+        };
+        const index = remaining.findIndex(({ text, box }) => {
+            const margin = Math.max(4, box.width * 0.15);
+            return (
+                text === word.text &&
+                centre.x >= box.x - margin &&
+                centre.x <= box.x + box.width + margin &&
+                centre.y >= box.y - margin &&
+                centre.y <= box.y + box.height + margin
+            );
+        });
+        if (index >= 0) remaining.splice(index, 1);
+        else if (svgWords.some(({ text }) => text === word.text))
+            misplaced.push(word.text);
+        else extra.push(word.text);
+    }
+    expect.soft(extra, 'PDF words that the SVG does not have').toEqual([]);
+    expect.soft(misplaced, 'PDF words away from their SVG text').toEqual([]);
+    expect
+        .soft(
+            remaining.map(({ text }) => text),
+            'SVG words missing from the PDF',
+        )
+        .toEqual([]);
+}
+
 async function compareScene(
     page: Page,
     testInfo: TestInfo,
@@ -448,13 +614,31 @@ async function compareScene(
             `${scene}-${format}`,
             format,
         );
+        let masks: Rect[] = [];
+        if (format === 'pdf') {
+            const svg =
+                scenes.find((scene) => scene.format === 'svg')?.exported
+                    .other ??
+                (await download(
+                    page,
+                    'SVG',
+                    testInfo.outputPath(`${scene}-text.svg`),
+                ));
+            const words = pdfWords(testInfo.outputPath(`${scene}-pdf.pdf`));
+            const texts = await svgTexts(page, svg.toString('utf8'));
+            checkPdfText(words, texts, view);
+            masks = [...words, ...texts].map(({ box }) => grow(box, 2));
+        }
         const results: Record<string, Comparison> = {};
         for (const check of checks(view)) {
             const result = await compare(
                 page,
                 exported.png,
                 exported.otherPng,
-                check,
+                {
+                    ...check,
+                    masks,
+                },
             );
             results[check.name] = result;
             await attachDiff(
@@ -503,11 +687,69 @@ const rasterArea = (view: Layout, maxRatio = GRAPHICS_LIMIT): Check => ({
     area: view.raster,
     maxRatio,
 });
+// The screen draws contours and catalog markers in shaders, with harder edges
+// than the anti-aliasing of an SVG or PDF reader. The edge pixels differ in
+// color but not in place, so these checks allow more color difference.
+const shaderArea = (view: Layout): Check => ({
+    ...rasterArea(view),
+    tolerance: 64,
+});
 const colorbarArea = (view: Layout, maxRatio = VIEW_LIMIT): Check => ({
     name: 'colorbar',
     area: view.colorbar!,
     maxRatio,
 });
+
+// Imports catalog-sky.vot over catalog-image.fits and plots its sources.
+async function plotCatalog(page: Page, carta: PlaywrightDevPage) {
+    await carta.loadImage('catalogs/catalog-image.fits');
+    await carta.selectMenuItem('File', 'Import Catalog');
+    const dialog = page.getByTestId('file-browser-dialog');
+    await dialog.locator('.edit-path-button').click();
+    const directory = dialog.getByPlaceholder(
+        'Input directory path with respect to the top level folder',
+    );
+    await directory.fill(`${fixtureBrowserPath}/catalogs`);
+    await directory.press('Enter');
+    const filter = dialog.getByRole('textbox', {
+        name: 'Filter by filename with fuzzy',
+    });
+    await filter.fill('catalog-sky.vot');
+    await filter.press('Enter');
+    await dialog.getByText('catalog-sky.vot', { exact: true }).first().click();
+    await dialog
+        .getByRole('button', { name: 'Load catalog', exact: true })
+        .click();
+    await expect(dialog).toBeHidden();
+    await page.getByTestId('catalog-plot-button').click();
+    // Four of the five sources are inside the 16 by 16 image.
+    await expect
+        .poll(() =>
+            page.evaluate(() => {
+                const store = (window as any).app.catalogStore;
+                const id = store.activeCatalogFiles.at(-1);
+                const { x, y } = store.catalogGLData.get(id) ?? {};
+                return Array.from((x ?? []) as Float32Array).filter(
+                    (value, i) =>
+                        value >= 0 && value < 16 && y[i] >= 0 && y[i] < 16,
+                ).length;
+            }),
+        )
+        .toBe(4);
+    await carta.closeWidget('catalog-overlay');
+}
+
+// Sets the shape of the plotted catalog, with sources 30 px wide.
+async function setCatalogShape(page: Page, shape: number) {
+    await page.evaluate((shape) => {
+        const store = [
+            ...(window as any).app.catalogStore.catalogDisplayStores.values(),
+        ][0];
+        store.setCatalogShape(shape);
+        store.setCatalogSize(30);
+        store.setThickness(2);
+    }, shape);
+}
 
 async function settle(page: Page) {
     await page.waitForTimeout(500);
@@ -617,7 +859,7 @@ test.describe('Vector export matches the screen', () => {
             page,
             testInfo,
             'contours',
-            (view) => [rasterArea(view)],
+            (view) => [shaderArea(view)],
         );
         const structure = await svgStructure(
             page,
@@ -779,33 +1021,47 @@ test.describe('Vector export matches the screen', () => {
         );
     });
 
-    test('catalog overlay', async ({ page, carta }, testInfo) => {
-        await carta.loadImage('cube.fits');
-        await carta.selectMenuItem('File', 'Import Catalog');
-        const dialog = page.getByTestId('file-browser-dialog');
-        await dialog.locator('.edit-path-button').click();
-        const directory = dialog.getByPlaceholder(
-            'Input directory path with respect to the top level folder',
-        );
-        await directory.fill(`${fixtureBrowserPath}/catalogs`);
-        await directory.press('Enter');
-        const filter = dialog.getByRole('textbox', {
-            name: 'Filter by filename with fuzzy',
-        });
-        await filter.fill('cat-sources.fits');
-        await filter.press('Enter');
-        await dialog
-            .getByText('cat-sources.fits', { exact: true })
-            .first()
-            .click();
-        await dialog
-            .getByRole('button', { name: 'Load catalog', exact: true })
-            .click();
-        await expect(dialog).toBeHidden();
+    // The values of CatalogOverlayShape. The lined ellipse is left out: the
+    // export does not match its size yet.
+    const catalogShapes = {
+        box: 1,
+        'filled circle': 2,
+        circle: 3,
+        hexagon: 5,
+        rhomb: 7,
+        'triangle up': 9,
+        'triangle down': 13,
+        'hexagon 2': 15,
+        cross: 16,
+        x: 18,
+        'line segment': 20,
+    };
+    test('catalog markers of every shape', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        test.setTimeout(600_000);
+        await plotCatalog(page, carta);
+        for (const [name, shape] of Object.entries(catalogShapes)) {
+            await setCatalogShape(page, shape);
+            await settle(page);
+            await compareScene(
+                page,
+                testInfo,
+                `catalog-${name.replace(' ', '-')}`,
+                (view) => [shaderArea(view)],
+                ['svg'],
+            );
+        }
+        await setCatalogShape(page, catalogShapes.box);
         await settle(page);
-        await compareScene(page, testInfo, 'catalog', (view) => [
-            rasterArea(view),
-        ]);
+        await compareScene(
+            page,
+            testInfo,
+            'catalog-pdf',
+            (view) => [shaderArea(view)],
+            ['pdf'],
+        );
     });
 
     test('PV image axes', async ({ page, carta }, testInfo) => {
@@ -839,6 +1095,50 @@ test.describe('Vector export matches the screen', () => {
         await compareScene(page, testInfo, 'channel-map', () => [wholeView()]);
     });
 
+    test('channel map beams of each channel', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        // This cube has a different beam in each channel, so the screen draws
+        // the beam of each channel in its cell.
+        await carta.loadImage('conv-perplane-beam.fits');
+        await carta.selectMenuItem('Widgets', 'Channel Map Control');
+        await page
+            .locator('.channel-map-control-containers .bp6-form-group')
+            .filter({ hasText: 'Enable channel map mode' })
+            .locator('.bp6-control-indicator')
+            .first()
+            .click();
+        await expect(page.locator('.channel-map-label-span')).not.toHaveCount(
+            0,
+        );
+        expect(
+            await page.evaluate(
+                () =>
+                    (window as any).app.activeFrame
+                        .shouldShowBeamForAllChannels,
+            ),
+        ).toBe(true);
+        await settle(page);
+        const { scenes } = await compareScene(
+            page,
+            testInfo,
+            'channel-map-beams',
+            () => [wholeView()],
+            ['svg'],
+        );
+        const cells = (
+            scenes[0].exported.other
+                .toString('utf8')
+                .match(
+                    /<g transform="translate\([^)]*\)" clip-path="url\(#[^)]*beam-cell-clip/g,
+                ) ?? []
+        ).length;
+        expect(cells, 'cells with a beam').toBe(
+            await page.locator('.channel-map-label-span').count(),
+        );
+    });
+
     test('a thick contour has no gap where it closes', async ({
         page,
         carta,
@@ -852,7 +1152,7 @@ test.describe('Vector export matches the screen', () => {
         await carta.setZoom(0, 4);
         await settle(page);
         await compareScene(page, testInfo, 'thick-contours', (view) => [
-            rasterArea(view),
+            shaderArea(view),
         ]);
     });
 
@@ -860,35 +1160,22 @@ test.describe('Vector export matches the screen', () => {
         page,
         carta,
     }, testInfo) => {
-        await carta.loadImage('cube.fits');
-        await carta.plotContour(0, [-0.5, 0, 0.5, 1, 1.5], 0, 1);
-        await page.evaluate(() =>
-            (window as any).app.activeFrame.contourConfig.setThickness(4),
-        );
-        await carta.selectMenuItem('File', 'Import Catalog');
-        const dialog = page.getByTestId('file-browser-dialog');
-        await dialog.locator('.edit-path-button').click();
-        const directory = dialog.getByPlaceholder(
-            'Input directory path with respect to the top level folder',
-        );
-        await directory.fill(`${fixtureBrowserPath}/catalogs`);
-        await directory.press('Enter');
-        const filter = dialog.getByRole('textbox', {
-            name: 'Filter by filename with fuzzy',
+        await plotCatalog(page, carta);
+        await setCatalogShape(page, catalogShapes.circle);
+        // Five contour levels across the data range of the image.
+        await page.evaluate(async () => {
+            const app = (window as any).app;
+            const { scaleMinVal, scaleMaxVal } = app.activeFrame.renderConfig;
+            const levels = [1, 2, 3, 4, 5].map(
+                (i) => scaleMinVal + ((scaleMaxVal - scaleMinVal) * i) / 6,
+            );
+            app.activeFrame.contourConfig.setContourConfiguration(levels, 0, 1);
+            app.activeFrame.contourConfig.setThickness(4);
+            await app.contourDataSource.applyContours();
         });
-        await filter.fill('cat-sources.fits');
-        await filter.press('Enter');
-        await dialog
-            .getByText('cat-sources.fits', { exact: true })
-            .first()
-            .click();
-        await dialog
-            .getByRole('button', { name: 'Load catalog', exact: true })
-            .click();
-        await expect(dialog).toBeHidden();
         await settle(page);
         await compareScene(page, testInfo, 'catalog-contours', (view) => [
-            rasterArea(view),
+            shaderArea(view),
         ]);
     });
 
