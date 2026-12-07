@@ -48,9 +48,10 @@ Viewer controls, settings, layouts and raster appearance.
 
 ## Colorbar unit
 
-| Case                 | Interaction                                        | Expected result                          |
-| -------------------- | -------------------------------------------------- | ---------------------------------------- |
-| Image without a unit | Hover over the colorbar of `minimal_header1.fits`. | The text shows the value without a unit. |
+| Case                             | Interaction                                                                                                                                         | Expected result                                                                                                                                                                                             |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Image without a unit             | Hover over the colorbar of `minimal_header1.fits`.                                                                                                  | The text shows the value without a unit.                                                                                                                                                                    |
+| Image viewer settings: scale bar | Show the scale bar; check the automatic length; set fixed 4", 1000" and 5000 au with and without a distance of 1000 pc; switch the corner; hide it. | Bar widths match 12.5 px per arcsec at zoom 5; a bar longer than the image or an au length without a distance is hidden with its note; the bar stays 10 px inside the panel corner; compare the viewer PNG. |
 
 ## Run
 
