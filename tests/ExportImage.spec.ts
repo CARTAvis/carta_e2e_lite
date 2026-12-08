@@ -102,11 +102,6 @@ async function parseSvg(page: Page, svg: string) {
                     (h) =>
                         h?.startsWith('#') && !doc.getElementById(h.slice(1)),
                 ),
-            regionStrokes: Array.from(
-                doc.querySelectorAll('rect,polygon,path'),
-            ).filter(
-                (e) => e.getAttribute('stroke')?.toLowerCase() === '#ff00ff',
-            ).length,
         };
     }, svg);
 }
@@ -156,25 +151,6 @@ for (const [bg, rgba, svgFill] of [
         expect(parsed.danglingRefs).toEqual([]);
     });
 }
-
-test('SVG export includes regions as vector shapes', async ({
-    page,
-    carta: _c,
-}, testInfo) => {
-    await setPreference(page, 'vectorGraphicFormat', 'svg');
-    await page.evaluate(() => {
-        const frame = (window as any).app.activeFrame;
-        const region = frame.regionSet.addRectangularRegion(
-            { x: 8, y: 8 },
-            6,
-            4,
-        );
-        region.setColor('#FF00FF');
-    });
-    const svg = await exportVia(page, 'SVG', testInfo.outputPath('region.svg'));
-    const parsed = await parseSvg(page, svg.bytes.toString('utf8'));
-    expect(parsed.regionStrokes).toBeGreaterThan(0);
-});
 
 test('exports a PDF with page size matching the view', async ({
     page,

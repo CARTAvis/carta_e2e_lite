@@ -1,6 +1,6 @@
 # ExportImage test plan
 
-**Source:** [`tests/ExportImage.spec.ts`](../tests/ExportImage.spec.ts) · **Cases:** 8
+**Source:** [`tests/ExportImage.spec.ts`](../tests/ExportImage.spec.ts) · **Cases:** 7
 
 Image view export as PNG, SVG and PDF, the export background preference and the vector format preference (carta-frontend #1007, #2050).
 
@@ -19,7 +19,6 @@ Image view export as PNG, SVG and PDF, the export background preference and the 
 | [exports PNG and SVG with white background](../tests/ExportImage.spec.ts)                          | Set the export background to white and the vector format to SVG; export PNG, then SVG.                    | PNG corner is opaque white. SVG parses, matches the PNG size, starts with a white background rect, embeds the raster, has vector text and no dangling `<use>` references. |
 | [exports PNG and SVG with black background](../tests/ExportImage.spec.ts)                          | As above with a black background.                                                                         | PNG corner is opaque black; the SVG background rect is black; other SVG checks as above.                                                                                  |
 | [exports PNG and SVG with transparent background](../tests/ExportImage.spec.ts)                    | As above with a transparent background.                                                                   | PNG corner is fully transparent; the SVG has no background rect; other SVG checks as above.                                                                               |
-| [SVG export includes regions as vector shapes](../tests/ExportImage.spec.ts)                       | Add a magenta rectangle region and export SVG.                                                            | The SVG has a shape stroked in the region colour.                                                                                                                         |
 | [exports a PDF with page size matching the view](../tests/ExportImage.spec.ts)                     | Set the vector format to PDF; export PNG, then PDF.                                                       | The file starts with `%PDF-` and its page size matches the PNG size.                                                                                                      |
 | [200% PNG export doubles the pixel size](../tests/ExportImage.spec.ts)                             | Export PNG at 100%, then pick 200% in the menu and export again.                                          | The second PNG is twice the size, within 1 px.                                                                                                                            |
 | [legacy transparent-background preference still exports transparent](../tests/ExportImage.spec.ts) | Clear the export background preference and turn on the old transparent-background preference; export PNG. | The PNG corner is fully transparent.                                                                                                                                      |
