@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { test as base, expect, type Page } from '@playwright/test';
+import { test as base, expect, type Page } from '../fixtures';
 import { PlaywrightDevPage, load } from '../utilities';
 
 // Image view export (PNG, SVG, PDF) and the export background preference
