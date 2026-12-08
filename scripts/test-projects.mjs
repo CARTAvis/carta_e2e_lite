@@ -22,6 +22,7 @@ const testGroups = [
     {
         name: 'test-group2',
         testMatch: [
+            '**/ExportImage.spec.ts',
             '**/FileBrowser.spec.ts',
             '**/FileFormats.spec.ts',
             '**/ImageFitting.spec.ts',
