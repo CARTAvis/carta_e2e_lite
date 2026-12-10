@@ -1,6 +1,6 @@
 # ExportImage test plan
 
-**Source:** [`tests/ExportImage.spec.ts`](../tests/ExportImage.spec.ts) · **Cases:** 7
+**Source:** [`tests/ExportImage.spec.ts`](../tests/ExportImage.spec.ts) · **Cases:** 8
 
 Image view export as PNG, SVG and PDF, the export background preference and the vector format preference (carta-frontend #1007, #2050).
 
@@ -23,6 +23,7 @@ Image view export as PNG, SVG and PDF, the export background preference and the 
 | [200% PNG export doubles the pixel size](../tests/ExportImage.spec.ts)                             | Export PNG at 100%, then pick 200% in the menu and export again.                                          | The second PNG is twice the size, within 1 px.                                                                                                                            |
 | [legacy transparent-background preference still exports transparent](../tests/ExportImage.spec.ts) | Clear the export background preference and turn on the old transparent-background preference; export PNG. | The PNG corner is fully transparent.                                                                                                                                      |
 | [menu shows the vector format chosen in preferences](../tests/ExportImage.spec.ts)                 | Set the vector format to SVG, then PDF, opening the export menu each time.                                | The menu shows only the chosen vector button next to PNG.                                                                                                                 |
+| [an export closes the toolbar export menu](../tests/ExportImage.spec.ts)                           | Open the toolbar export menu, pick 200%, then export PNG; repeat with SVG.                                | The menu stays open while a resolution is picked and closes once the export starts.                                                                                       |
 
 ## Run
 

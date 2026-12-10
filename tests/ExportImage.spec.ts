@@ -235,3 +235,30 @@ test('menu shows the vector format chosen in preferences', async ({
         ).toHaveCount(0);
     }
 });
+
+test('an export closes the toolbar export menu', async ({
+    page,
+    carta: _c,
+}, testInfo) => {
+    await setPreference(page, 'vectorGraphicFormat', 'svg');
+    const menu = page.locator('.bp6-popover-content').filter({
+        has: page.getByRole('button', { name: 'PNG', exact: true }),
+    });
+    for (const button of ['PNG', 'SVG'] as const) {
+        await page.getByTestId('export-image-view-button').click();
+        await expect(menu).toBeVisible();
+        // Choosing a resolution keeps the menu open.
+        await menu
+            .locator('label')
+            .filter({ hasText: /^\s*200%\s*$/ })
+            .click();
+        await expect(
+            menu.getByRole('radio', { name: '200%', exact: true }),
+        ).toBeChecked();
+        await expect(menu).toBeVisible();
+        const pending = page.waitForEvent('download');
+        await menu.getByRole('button', { name: button, exact: true }).click();
+        await (await pending).saveAs(testInfo.outputPath(`export.${button}`));
+        await expect(menu).toHaveCount(0);
+    }
+});
