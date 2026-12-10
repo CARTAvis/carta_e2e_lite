@@ -376,9 +376,10 @@ async function colorbarSamples(
     reference: Buffer,
     other: Buffer,
     area: Rect,
+    ends = false,
 ) {
     return page.evaluate(
-        async ({ reference, other, area }) => {
+        async ({ reference, other, area, ends }) => {
             const load = async (base64: string) => {
                 const image = new Image();
                 image.src = `data:image/png;base64,${base64}`;
@@ -417,8 +418,12 @@ async function colorbarSamples(
                     Math.abs(r - r2) + Math.abs(g - g2) + Math.abs(bl - b2) < 12
                 );
             });
-            const top = inside[Math.floor(inside.length * 0.05)];
-            const bottom = inside[Math.floor(inside.length * 0.95)];
+            const top = ends
+                ? inside[1]
+                : inside[Math.floor(inside.length * 0.05)];
+            const bottom = ends
+                ? inside[inside.length - 2]
+                : inside[Math.floor(inside.length * 0.95)];
             const samples = [];
             for (let k = 0; k <= 8; k++) {
                 const y = Math.round(top + ((bottom - top) * k) / 8);
@@ -434,6 +439,7 @@ async function colorbarSamples(
             reference: reference.toString('base64'),
             other: other.toString('base64'),
             area,
+            ends,
         },
     );
 }
@@ -658,13 +664,13 @@ async function compareScene(
                 results[Object.keys(results)[0]].otherWidth,
                 `${format} width`,
             )
-            .toBe(view.width);
+            .toBe(results[Object.keys(results)[0]].width);
         expect
             .soft(
                 results[Object.keys(results)[0]].otherHeight,
                 `${format} height`,
             )
-            .toBe(view.height);
+            .toBe(results[Object.keys(results)[0]].height);
         scenes.push({ format, exported, results });
     }
     return { view, scenes };
@@ -788,6 +794,96 @@ async function applyVectors(page: Page, angle: string, intensity: string) {
         .toBe(1);
     await page.getByTestId('vector-dialog-header-close-button').click();
     await expect(dialog).toBeHidden();
+}
+
+// Plots contours of one image. applyContours works on the contour data source,
+// so it is set to that image first.
+async function plotContourOf(
+    page: Page,
+    carta: PlaywrightDevPage,
+    frame: number,
+    levels: number[],
+    smoothMode?: number,
+    smoothFactor?: number,
+) {
+    await page.evaluate((frame) => {
+        const app = (window as any).app;
+        app.setContourDataSource(app.frames[frame]);
+    }, frame);
+    await carta.plotContour(frame, levels, smoothMode, smoothFactor);
+}
+
+// Finds contour lines in the SVG that look closed but are drawn open. Such a
+// line starts and ends inside the image, away from its edges, so it is a loop.
+// A loop without `Z` shows a gap or a notch where it closes.
+async function openLoops(page: Page, svg: string, view: Layout) {
+    return page.evaluate(
+        ({ svg, raster }) => {
+            const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+            const paths = Array.from(
+                doc.querySelectorAll('g[id*="contour"] path'),
+            );
+            const open: string[] = [];
+            let loops = 0;
+            const inside = (x: number, y: number) =>
+                x > raster.x + 3 &&
+                x < raster.x + raster.width - 3 &&
+                y > raster.y + 3 &&
+                y < raster.y + raster.height - 3;
+            for (const path of paths) {
+                const d = path.getAttribute('d') ?? '';
+                for (const sub of d.split(/(?=M)/)) {
+                    const points = Array.from(
+                        sub.matchAll(/[ML](-?[\d.]+),(-?[\d.]+)/g),
+                        ([, x, y]) => [Number(x), Number(y)],
+                    );
+                    if (points.length < 3) continue;
+                    const [x0, y0] = points[0];
+                    const [x1, y1] = points[points.length - 1];
+                    if (/Z\s*$/.test(sub)) {
+                        loops++;
+                        continue;
+                    }
+                    if (inside(x0, y0) && inside(x1, y1))
+                        open.push(
+                            `${points.length} points from ${x0},${y0} to ${x1},${y1}`,
+                        );
+                }
+            }
+            return { loops, open };
+        },
+        { svg, raster: view.raster },
+    );
+}
+
+// The words of the PDF whose place across the reading direction differs from
+// the SVG by more than `limit` pixels. The PDF font has other widths, so the
+// place along the text is not compared.
+function offsetWords(words: TextBox[], texts: TextBox[], limit: number) {
+    const far: string[] = [];
+    for (const word of words) {
+        const vertical = word.box.height > word.box.width * 1.5;
+        const centre = (box: Rect) =>
+            vertical ? box.x + box.width / 2 : box.y + box.height / 2;
+        const along = (box: Rect) =>
+            vertical ? box.y + box.height / 2 : box.x + box.width / 2;
+        const candidates = texts.filter(({ text }) =>
+            text.split(/\s+/).includes(word.text),
+        );
+        if (!candidates.length) continue;
+        const nearest = candidates.reduce((best, text) =>
+            Math.abs(along(text.box) - along(word.box)) +
+                Math.abs(centre(text.box) - centre(word.box)) <
+            Math.abs(along(best.box) - along(word.box)) +
+                Math.abs(centre(best.box) - centre(word.box))
+                ? text
+                : best,
+        );
+        const offset = centre(word.box) - centre(nearest.box);
+        if (Math.abs(offset) > limit)
+            far.push(`${word.text}: ${offset.toFixed(1)} px`);
+    }
+    return far;
 }
 
 test.describe('Vector export matches the screen', () => {
@@ -1362,6 +1458,145 @@ test.describe('Konva text is where the screen draws it', () => {
             [0, 255, 0],
             // The numbers are rotated, so x is across them.
             'x',
+        );
+    });
+
+    for (const colormap of ['nipy_spectral', 'RdBu']) {
+        test(`both ends of the ${colormap} colorbar`, async ({
+            page,
+            carta,
+        }, testInfo) => {
+            await carta.loadImage('M17_SWex.fits');
+            await page.evaluate(
+                (colormap) =>
+                    (window as any).app.activeFrame.renderConfig.setColorMap(
+                        colormap,
+                    ),
+                colormap,
+            );
+            await settle(page);
+            const view = await layout(page);
+            for (const format of ['svg', 'pdf'] as const) {
+                const exported = await exportBoth(
+                    page,
+                    testInfo,
+                    `colorbar-${colormap}-${format}`,
+                    format,
+                );
+                const { samples } = await colorbarSamples(
+                    page,
+                    exported.png,
+                    exported.otherPng,
+                    view.colorbar!,
+                    true,
+                );
+                console.log(format, colormap, JSON.stringify(samples));
+                for (const sample of [samples[0], samples.at(-1)!])
+                    for (let c = 0; c < 3; c++)
+                        expect
+                            .soft(
+                                Math.abs(sample.reference[c] - sample.other[c]),
+                                `${format.toUpperCase()} ${colormap} colorbar end at y=${sample.y}: ${sample.other} instead of ${sample.reference}`,
+                            )
+                            .toBeLessThanOrEqual(8);
+            }
+        });
+    }
+
+    test('negative contours of two matched images', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        await carta.loadImage('M17_SWex.fits');
+        await carta.loadImage('M17_SWex-channel0-addOneGaussian.fits', true);
+        await carta.setMultiPanelLayout(1, 2);
+        await page.evaluate(async () => {
+            const app = (window as any).app;
+            await app.setSpatialMatchingEnabled(app.frames[1], true);
+        });
+        // Negative levels are dashed on screen by default.
+        await plotContourOf(page, carta, 0, [-0.002, 0.02, 0.1]);
+        await plotContourOf(page, carta, 1, [-0.002, 0.02, 0.1]);
+        await settle(page);
+        const counts = await page.evaluate(() =>
+            (window as any).app.frames.map(
+                (frame: any) => frame.contourStores.size,
+            ),
+        );
+        expect(counts, 'contour levels of each image').toEqual([3, 3]);
+        await compareScene(page, testInfo, 'matched-contours', () => [
+            { ...wholeView(), tolerance: 64 },
+        ]);
+    });
+
+    for (const matched of [false, true]) {
+        test(`small closed contours have no gap${matched ? ' in a matched panel' : ''}`, async ({
+            page,
+            carta,
+        }, testInfo) => {
+            await carta.loadImage('M17_SWex.fits');
+            let frame = 0;
+            if (matched) {
+                await carta.loadImage(
+                    'M17_SWex-channel0-addOneGaussian.fits',
+                    true,
+                );
+                await carta.setMultiPanelLayout(1, 2);
+                await page.evaluate(async () => {
+                    const app = (window as any).app;
+                    await app.setSpatialMatchingEnabled(app.frames[1], true);
+                });
+                frame = 1;
+            }
+            await plotContourOf(page, carta, frame, [0.15, 0.25, 0.35], 0, 1);
+            await page.evaluate((frame) => {
+                const config = (window as any).app.frames[frame].contourConfig;
+                config.setThickness(4);
+            }, frame);
+            await carta.setZoom(frame, 3);
+            await settle(page);
+            await setVectorFormat(page, 'svg');
+            const svg = await download(
+                page,
+                'SVG',
+                testInfo.outputPath('small-contours.svg'),
+            );
+            const view = await layout(page);
+            const { loops, open } = await openLoops(
+                page,
+                svg.toString('utf8'),
+                view,
+            );
+            console.log('loops', loops, 'open', JSON.stringify(open));
+            expect(
+                loops + open.length,
+                'contour lines inside the image',
+            ).toBeGreaterThan(0);
+            expect(open, 'loops drawn without closing').toEqual([]);
+        });
+    }
+
+    test('axis and colorbar text keep their padding in the PDF', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        await carta.loadImage('M17_SWex.fits');
+        await settle(page);
+        await setVectorFormat(page, 'svg');
+        const svg = await download(
+            page,
+            'SVG',
+            testInfo.outputPath('text.svg'),
+        );
+        await setVectorFormat(page, 'pdf');
+        await download(page, 'PDF', testInfo.outputPath('text.pdf'));
+        const words = pdfWords(testInfo.outputPath('text.pdf'));
+        const texts = await svgTexts(page, svg.toString('utf8'));
+        const far = offsetWords(words, texts, 1);
+        console.log('words', words.length, 'offsets', JSON.stringify(far));
+        expect(words.length).toBeGreaterThan(5);
+        expect(far, 'PDF text away from its SVG place across the line').toEqual(
+            [],
         );
     });
 });
