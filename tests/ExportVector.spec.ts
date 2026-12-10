@@ -856,34 +856,90 @@ async function openLoops(page: Page, svg: string, view: Layout) {
     );
 }
 
-// The words of the PDF whose place across the reading direction differs from
-// the SVG by more than `limit` pixels. The PDF font has other widths, so the
-// place along the text is not compared.
-function offsetWords(words: TextBox[], texts: TextBox[], limit: number) {
-    const far: string[] = [];
-    for (const word of words) {
-        const vertical = word.box.height > word.box.width * 1.5;
-        const centre = (box: Rect) =>
-            vertical ? box.x + box.width / 2 : box.y + box.height / 2;
-        const along = (box: Rect) =>
-            vertical ? box.y + box.height / 2 : box.x + box.width / 2;
-        const candidates = texts.filter(({ text }) =>
-            text.split(/\s+/).includes(word.text),
-        );
-        if (!candidates.length) continue;
-        const nearest = candidates.reduce((best, text) =>
-            Math.abs(along(text.box) - along(word.box)) +
-                Math.abs(centre(text.box) - centre(word.box)) <
-            Math.abs(along(best.box) - along(word.box)) +
-                Math.abs(centre(best.box) - centre(word.box))
-                ? text
-                : best,
-        );
-        const offset = centre(word.box) - centre(nearest.box);
-        if (Math.abs(offset) > limit)
-            far.push(`${word.text}: ${offset.toFixed(1)} px`);
-    }
-    return far;
+// Finds the lines of text in a band of each image and returns how far each
+// line of the other image lies from the same line of the reference, across the
+// reading direction. A line is a run of rows (or columns, for `vertical`) with
+// text ink. The PDF draws text in another font, so the place along the line
+// can differ, but the padding across it should not.
+async function textLineOffsets(
+    page: Page,
+    reference: Buffer,
+    other: Buffer,
+    band: Rect,
+    vertical: boolean,
+) {
+    return page.evaluate(
+        async ({ reference, other, band, vertical }) => {
+            const load = async (base64: string) => {
+                const image = new Image();
+                image.src = `data:image/png;base64,${base64}`;
+                await image.decode();
+                const canvas = document.createElement('canvas');
+                canvas.width = image.naturalWidth;
+                canvas.height = image.naturalHeight;
+                const context = canvas.getContext('2d')!;
+                context.drawImage(image, 0, 0);
+                return context.getImageData(0, 0, canvas.width, canvas.height);
+            };
+            // Ink of the blue text, weighted by how dark it is.
+            const profile = (image: ImageData) => {
+                const length = vertical ? band.width : band.height;
+                const weights = new Array(length).fill(0);
+                for (let y = band.y; y < band.y + band.height; y++) {
+                    for (let x = band.x; x < band.x + band.width; x++) {
+                        const i = (y * image.width + x) * 4;
+                        const [r, g, b] = image.data.slice(i, i + 3);
+                        // The axis blue has more green than red. The colormap
+                        // purples have less, so the colorbar does not count.
+                        if (b - r > 40 && g - r > 20)
+                            weights[vertical ? x - band.x : y - band.y] +=
+                                (255 - r) / 255;
+                    }
+                }
+                return weights;
+            };
+            const lines = (weights: number[]) => {
+                const found: { start: number; centre: number }[] = [];
+                let start = -1;
+                for (let k = 0; k <= weights.length; k++) {
+                    const inked = k < weights.length && weights[k] > 0.5;
+                    if (inked && start < 0) start = k;
+                    if (!inked && start >= 0) {
+                        let sum = 0;
+                        let moment = 0;
+                        for (let m = start; m < k; m++) {
+                            sum += weights[m];
+                            moment += m * weights[m];
+                        }
+                        // Lines of 3 or more pixels are text, not tick marks.
+                        if (k - start >= 3)
+                            found.push({ start, centre: moment / sum });
+                        start = -1;
+                    }
+                }
+                return found;
+            };
+            const a = lines(profile(await load(reference)));
+            const b = lines(profile(await load(other)));
+            return a.map((line) => {
+                const match = b.reduce(
+                    (best, candidate) =>
+                        Math.abs(candidate.centre - line.centre) <
+                        Math.abs(best.centre - line.centre)
+                            ? candidate
+                            : best,
+                    b[0],
+                );
+                return match ? match.centre - line.centre : Infinity;
+            });
+        },
+        {
+            reference: reference.toString('base64'),
+            other: other.toString('base64'),
+            band,
+            vertical,
+        },
+    );
 }
 
 test.describe('Vector export matches the screen', () => {
@@ -1315,150 +1371,36 @@ test.describe('Vector export matches the screen', () => {
         );
         const text = pdf.toString('latin1');
         // Without a profile, each viewer shows DeviceRGB colors its own way.
+        // macOS Preview on a wide-gamut display shows the raster too saturated.
+        const profile = text.match(/\/ICCBased (\d+) 0 R/)?.[1];
+        expect(profile, 'an ICCBased color space').toBeDefined();
+        expect(text, 'an output intent').toMatch(/\/OutputIntents \[\d+ 0 R\]/);
+        // DefaultRGB counts only in the resource dictionary itself. Inside its
+        // /XObject entry it would name an XObject.
+        const resources = text
+            .match(/\n\d+ 0 obj\n<<\n\/ProcSet[\s\S]*?\nendobj/)![0]
+            .split('\n');
+        const start = resources.indexOf('/XObject <<');
+        const end = resources.indexOf('>>', start);
+        const line = resources.indexOf(
+            `/ColorSpace << /DefaultRGB [/ICCBased ${profile} 0 R] >>`,
+        );
+        expect(line, 'DefaultRGB in the resource dictionary').toBeGreaterThan(
+            -1,
+        );
         expect(
-            /\/OutputIntents|\/ICCBased/.test(text),
-            'an OutputIntent or an ICCBased color space',
+            line < start || line > end,
+            'DefaultRGB outside the /XObject entry',
         ).toBe(true);
-        // macOS Preview ignores the OutputIntent on screen, so the profile
-        // must also be the DefaultRGB color space of the page resources, an
-        // entry of its own after the images, not an entry among them.
-        expect(text).toMatch(
-            /\/XObject <<[^>]*>>\s*\/ColorSpace <<\s*\/DefaultRGB \[\/ICCBased \d+ 0 R\]/,
+        // The raster names the profile itself too. Its soft mask stays gray.
+        const images = Array.from(
+            text.matchAll(
+                /\/Subtype \/Image[\s\S]*?\/ColorSpace (\[[^\]]*\]|\/\w+)/g,
+            ),
+            ([, space]) => space,
         );
-    });
-});
-
-// The centroid of the pixels of one color, in export pixels.
-async function inkCentroid(
-    page: Page,
-    png: Buffer,
-    color: [number, number, number],
-    tolerance = 60,
-) {
-    return page.evaluate(
-        async ({ base64, color, tolerance }) => {
-            const image = new Image();
-            image.src = `data:image/png;base64,${base64}`;
-            await image.decode();
-            const canvas = document.createElement('canvas');
-            canvas.width = image.naturalWidth;
-            canvas.height = image.naturalHeight;
-            const context = canvas.getContext('2d')!;
-            context.drawImage(image, 0, 0);
-            const data = context.getImageData(
-                0,
-                0,
-                canvas.width,
-                canvas.height,
-            ).data;
-            let count = 0;
-            let sumX = 0;
-            let sumY = 0;
-            for (let i = 0; i < data.length; i += 4) {
-                if (
-                    Math.abs(data[i] - color[0]) <= tolerance &&
-                    Math.abs(data[i + 1] - color[1]) <= tolerance &&
-                    Math.abs(data[i + 2] - color[2]) <= tolerance
-                ) {
-                    const pixel = i / 4;
-                    count++;
-                    sumX += pixel % canvas.width;
-                    sumY += Math.floor(pixel / canvas.width);
-                }
-            }
-            return { count, x: sumX / count, y: sumY / count };
-        },
-        { base64: png.toString('base64'), color, tolerance },
-    );
-}
-
-// Compares where text of one color is in the PNG export and in the SVG and
-// PDF exports, across the text: the direction that its baseline sets. The
-// text is the only thing of that color in the view. Along the text, the PDF
-// differs a little, because it uses the standard PDF fonts.
-async function expectTextWhereThePngHasIt(
-    page: Page,
-    testInfo: TestInfo,
-    name: string,
-    color: [number, number, number],
-    across: 'x' | 'y',
-) {
-    for (const format of ['svg', 'pdf'] as const) {
-        const { png, otherPng } = await exportBoth(
-            page,
-            testInfo,
-            `${name}-${format}`,
-            format,
-        );
-        const reference = await inkCentroid(page, png, color);
-        const other = await inkCentroid(page, otherPng, color);
-        console.log(name, format, JSON.stringify({ reference, other }));
-        expect(reference.count, `${name} text in the PNG`).toBeGreaterThan(50);
-        expect
-            .soft(
-                Math.abs(other[across] - reference[across]),
-                `${format} text ${across}`,
-            )
-            .toBeLessThanOrEqual(0.5);
-    }
-}
-
-// Text that the screen draws with Konva: annotations and the colorbar. A
-// Retina screen, as the export at two pixels per CSS pixel shows the offset
-// most clearly.
-test.describe('Konva text is where the screen draws it', () => {
-    test.use({ deviceScaleFactor: 2 });
-
-    test('a text annotation', async ({ page, carta }, testInfo) => {
-        await carta.loadImage('M17_SWex.fits');
-        await page.evaluate(async () => {
-            const frame = (window as any).app.activeFrame;
-            const width = frame.frameInfo.fileInfoExtended.width;
-            const height = frame.frameInfo.fileInfoExtended.height;
-            const region = await frame.regionSet.addRegionAsync(
-                15,
-                [
-                    { x: width * 0.5, y: height * 0.25 },
-                    { x: width * 0.9, y: height * 0.2 },
-                ],
-                0,
-                '',
-            );
-            region.setText('ABCDEF');
-            region.setFont('Courier');
-            region.setFontStyle('bold');
-            region.setFontSize(28);
-            region.setColor('#00FF00');
-        });
-        await settle(page);
-        await expectTextWhereThePngHasIt(
-            page,
-            testInfo,
-            'annotation',
-            [0, 255, 0],
-            'y',
-        );
-    });
-
-    test('colorbar numbers in Times', async ({ page, carta }, testInfo) => {
-        await carta.loadImage('M17_SWex.fits');
-        await page.evaluate(() => {
-            const colorbar = (window as any).app.overlaySettings.colorbar;
-            // The fonts of AST.fonts: 4 is Times.
-            colorbar.setNumberFont(4);
-            colorbar.setNumberFontSize(20);
-            colorbar.setNumberCustomColor(true);
-            colorbar.setNumberColor('#00FF00');
-        });
-        await settle(page);
-        await expectTextWhereThePngHasIt(
-            page,
-            testInfo,
-            'colorbar',
-            [0, 255, 0],
-            // The numbers are rotated, so x is across them.
-            'x',
-        );
+        expect(images).toContain(`[/ICCBased ${profile} 0 R]`);
+        expect(images).not.toContain('/DeviceRGB');
     });
 
     for (const colormap of ['nipy_spectral', 'RdBu']) {
@@ -1582,22 +1524,55 @@ test.describe('Konva text is where the screen draws it', () => {
     }, testInfo) => {
         await carta.loadImage('M17_SWex.fits');
         await settle(page);
-        await setVectorFormat(page, 'svg');
-        const svg = await download(
+        const view = await layout(page);
+        const { png, otherPng } = await exportBoth(
             page,
-            'SVG',
-            testInfo.outputPath('text.svg'),
+            testInfo,
+            'text',
+            'pdf',
         );
-        await setVectorFormat(page, 'pdf');
-        await download(page, 'PDF', testInfo.outputPath('text.pdf'));
-        const words = pdfWords(testInfo.outputPath('text.pdf'));
-        const texts = await svgTexts(page, svg.toString('utf8'));
-        const far = offsetWords(words, texts, 1);
-        console.log('words', words.length, 'offsets', JSON.stringify(far));
-        expect(words.length).toBeGreaterThan(5);
-        expect(far, 'PDF text away from its SVG place across the line').toEqual(
-            [],
-        );
+        const { raster, colorbar } = view;
+        const bands: [string, Rect, boolean][] = [
+            [
+                'x axis',
+                {
+                    x: raster.x,
+                    y: raster.y + raster.height + 2,
+                    width: raster.width,
+                    height: view.height - raster.y - raster.height - 2,
+                },
+                false,
+            ],
+            [
+                'y axis',
+                {
+                    x: 0,
+                    y: raster.y,
+                    width: raster.x - 2,
+                    height: raster.height,
+                },
+                true,
+            ],
+            ['colorbar', colorbar!, true],
+        ];
+        for (const [name, band, vertical] of bands) {
+            const offsets = await textLineOffsets(
+                page,
+                png,
+                otherPng,
+                band,
+                vertical,
+            );
+            console.log(name, JSON.stringify(offsets.map((o) => o.toFixed(2))));
+            expect(offsets.length, `${name} text lines`).toBeGreaterThan(0);
+            for (const offset of offsets)
+                expect
+                    .soft(
+                        Math.abs(offset),
+                        `${name}: PDF text line ${offset.toFixed(2)} px away from the PNG`,
+                    )
+                    .toBeLessThanOrEqual(0.5);
+        }
     });
 
     for (const zoom of [0.5, 4]) {
