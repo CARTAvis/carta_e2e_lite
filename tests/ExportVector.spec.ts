@@ -1331,6 +1331,104 @@ test.describe('Vector export matches the screen', () => {
         ]);
     });
 
+    test('contours are drawn above catalog markers, as on the screen', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        await plotCatalog(page, carta);
+        await setCatalogShape(page, catalogShapes.circle);
+        await page.evaluate(async () => {
+            const app = (window as any).app;
+            const display = [
+                ...app.catalogStore.catalogDisplayStores.values(),
+            ][0];
+            display.setCatalogColor('#ff0000');
+            display.setThickness(6);
+            const frame = app.activeFrame;
+            const { scaleMinVal, scaleMaxVal } = frame.renderConfig;
+            const levels = [1, 2, 3, 4, 5].map(
+                (i) => scaleMinVal + ((scaleMaxVal - scaleMinVal) * i) / 6,
+            );
+            frame.contourConfig.setContourConfiguration(levels, 0, 1);
+            frame.contourConfig.setColormapEnabled(false);
+            frame.contourConfig.setColor('#00ff00');
+            frame.contourConfig.setThickness(6);
+            await app.contourDataSource.applyContours();
+        });
+        await settle(page);
+        const setContoursVisible = (isVisible: boolean) =>
+            page.evaluate(
+                (isVisible) =>
+                    (window as any).app.activeFrame.contourConfig.setVisible(
+                        isVisible,
+                    ),
+                isVisible,
+            );
+        // The red markers alone, then with the green contours. Where a contour
+        // crosses a marker, the screen shows the contour.
+        await setContoursVisible(false);
+        await settle(page);
+        const markers = await exportBoth(page, testInfo, 'markers', 'svg');
+        await setContoursVisible(true);
+        await settle(page);
+        const both = await exportBoth(
+            page,
+            testInfo,
+            'markers-contours',
+            'svg',
+        );
+        for (const [format, alone, together] of [
+            ['PNG', markers.png, both.png],
+            ['SVG', markers.otherPng, both.otherPng],
+        ] as const) {
+            const counts = await page.evaluate(
+                async ({ alone, together }) => {
+                    const load = async (base64: string) => {
+                        const image = new Image();
+                        image.src = `data:image/png;base64,${base64}`;
+                        await image.decode();
+                        const canvas = document.createElement('canvas');
+                        canvas.width = image.naturalWidth;
+                        canvas.height = image.naturalHeight;
+                        const context = canvas.getContext('2d')!;
+                        context.drawImage(image, 0, 0);
+                        return context.getImageData(
+                            0,
+                            0,
+                            canvas.width,
+                            canvas.height,
+                        ).data;
+                    };
+                    const a = await load(alone);
+                    const b = await load(together);
+                    const isRed = (d: Uint8ClampedArray, i: number) =>
+                        d[i] > 220 && d[i + 1] < 40 && d[i + 2] < 40;
+                    const isGreen = (d: Uint8ClampedArray, i: number) =>
+                        d[i] < 40 && d[i + 1] > 220 && d[i + 2] < 40;
+                    let marker = 0;
+                    let covered = 0;
+                    for (let i = 0; i < a.length; i += 4) {
+                        if (!isRed(a, i)) continue;
+                        marker++;
+                        if (isGreen(b, i)) covered++;
+                    }
+                    return { marker, covered };
+                },
+                {
+                    alone: alone.toString('base64'),
+                    together: together.toString('base64'),
+                },
+            );
+            console.log(format, 'marker pixels covered by contours', counts);
+            expect(counts.marker, `${format} marker pixels`).toBeGreaterThan(
+                500,
+            );
+            expect
+                .soft(counts.covered, `${format} marker pixels under a contour`)
+                .toBeGreaterThan(counts.marker * 0.02);
+        }
+    });
+
     test('a hidden coordinate overlay is not exported', async ({
         page,
         carta,
