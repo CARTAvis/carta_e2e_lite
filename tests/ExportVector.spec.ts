@@ -1599,4 +1599,70 @@ test.describe('Konva text is where the screen draws it', () => {
             [],
         );
     });
+
+    for (const zoom of [0.5, 4]) {
+        test(`negative contours keep their dashes at zoom ${zoom}`, async ({
+            page,
+            carta,
+        }, testInfo) => {
+            await carta.loadImage('M17_SWex.fits');
+            await carta.plotContour(0, [-0.002, 0.02]);
+            await carta.setZoom(0, zoom);
+            await settle(page);
+            await compareScene(
+                page,
+                testInfo,
+                `dashed-contours-${zoom}`,
+                (view) => [shaderArea(view)],
+            );
+        });
+    }
+
+    test('negative contours in a matched panel with other pixel sizes', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        await carta.loadImage('M17_SWex.fits');
+        await carta.loadImage('export-M17-binned3.fits', true);
+        await carta.setMultiPanelLayout(1, 2);
+        await page.evaluate(async () => {
+            const app = (window as any).app;
+            await app.setSpatialMatchingEnabled(app.frames[1], true);
+        });
+        // Negative levels are dashed. Each panel shows the contours of both
+        // images, and the second panel has 3 times larger pixels.
+        await plotContourOf(page, carta, 0, [-0.006, 0.05]);
+        await plotContourOf(page, carta, 1, [-0.006, 0.05]);
+        await settle(page);
+        // The image area of the second panel, in export pixels.
+        const second = await page.evaluate(() => {
+            const app = (window as any).app;
+            const ratio = app.pixelRatio;
+            const origin = document
+                .getElementById('image-panel-0-0')!
+                .getBoundingClientRect();
+            const panel = document
+                .getElementById('image-panel-1-0')!
+                .getBoundingClientRect();
+            const frame = app.frames[1];
+            const padding = frame.overlayStore.padding;
+            return {
+                x: Math.round(
+                    (panel.left - origin.left + padding.left) * ratio,
+                ),
+                y: Math.round((panel.top - origin.top + padding.top) * ratio),
+                width: Math.round(frame.renderWidth * ratio),
+                height: Math.round(frame.renderHeight * ratio),
+            };
+        });
+        await compareScene(page, testInfo, 'pixel-sizes', (view) => [
+            { ...shaderArea(view), name: 'first image', maxRatio: 0.0001 },
+            {
+                name: 'second image',
+                area: second,
+                tolerance: 64,
+                maxRatio: 0.0001,
+            },
+        ]);
+    });
 });
