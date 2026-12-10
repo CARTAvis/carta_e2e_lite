@@ -1223,5 +1223,145 @@ test.describe('Vector export matches the screen', () => {
             /\/OutputIntents|\/ICCBased/.test(text),
             'an OutputIntent or an ICCBased color space',
         ).toBe(true);
+        // macOS Preview ignores the OutputIntent on screen, so the profile
+        // must also be the DefaultRGB color space of the page resources, an
+        // entry of its own after the images, not an entry among them.
+        expect(text).toMatch(
+            /\/XObject <<[^>]*>>\s*\/ColorSpace <<\s*\/DefaultRGB \[\/ICCBased \d+ 0 R\]/,
+        );
+    });
+});
+
+// The centroid of the pixels of one color, in export pixels.
+async function inkCentroid(
+    page: Page,
+    png: Buffer,
+    color: [number, number, number],
+    tolerance = 60,
+) {
+    return page.evaluate(
+        async ({ base64, color, tolerance }) => {
+            const image = new Image();
+            image.src = `data:image/png;base64,${base64}`;
+            await image.decode();
+            const canvas = document.createElement('canvas');
+            canvas.width = image.naturalWidth;
+            canvas.height = image.naturalHeight;
+            const context = canvas.getContext('2d')!;
+            context.drawImage(image, 0, 0);
+            const data = context.getImageData(
+                0,
+                0,
+                canvas.width,
+                canvas.height,
+            ).data;
+            let count = 0;
+            let sumX = 0;
+            let sumY = 0;
+            for (let i = 0; i < data.length; i += 4) {
+                if (
+                    Math.abs(data[i] - color[0]) <= tolerance &&
+                    Math.abs(data[i + 1] - color[1]) <= tolerance &&
+                    Math.abs(data[i + 2] - color[2]) <= tolerance
+                ) {
+                    const pixel = i / 4;
+                    count++;
+                    sumX += pixel % canvas.width;
+                    sumY += Math.floor(pixel / canvas.width);
+                }
+            }
+            return { count, x: sumX / count, y: sumY / count };
+        },
+        { base64: png.toString('base64'), color, tolerance },
+    );
+}
+
+// Compares where text of one color is in the PNG export and in the SVG and
+// PDF exports, across the text: the direction that its baseline sets. The
+// text is the only thing of that color in the view. Along the text, the PDF
+// differs a little, because it uses the standard PDF fonts.
+async function expectTextWhereThePngHasIt(
+    page: Page,
+    testInfo: TestInfo,
+    name: string,
+    color: [number, number, number],
+    across: 'x' | 'y',
+) {
+    for (const format of ['svg', 'pdf'] as const) {
+        const { png, otherPng } = await exportBoth(
+            page,
+            testInfo,
+            `${name}-${format}`,
+            format,
+        );
+        const reference = await inkCentroid(page, png, color);
+        const other = await inkCentroid(page, otherPng, color);
+        console.log(name, format, JSON.stringify({ reference, other }));
+        expect(reference.count, `${name} text in the PNG`).toBeGreaterThan(50);
+        expect
+            .soft(
+                Math.abs(other[across] - reference[across]),
+                `${format} text ${across}`,
+            )
+            .toBeLessThanOrEqual(0.5);
+    }
+}
+
+// Text that the screen draws with Konva: annotations and the colorbar. A
+// Retina screen, as the export at two pixels per CSS pixel shows the offset
+// most clearly.
+test.describe('Konva text is where the screen draws it', () => {
+    test.use({ deviceScaleFactor: 2 });
+
+    test('a text annotation', async ({ page, carta }, testInfo) => {
+        await carta.loadImage('M17_SWex.fits');
+        await page.evaluate(async () => {
+            const frame = (window as any).app.activeFrame;
+            const width = frame.frameInfo.fileInfoExtended.width;
+            const height = frame.frameInfo.fileInfoExtended.height;
+            const region = await frame.regionSet.addRegionAsync(
+                15,
+                [
+                    { x: width * 0.5, y: height * 0.25 },
+                    { x: width * 0.9, y: height * 0.2 },
+                ],
+                0,
+                '',
+            );
+            region.setText('ABCDEF');
+            region.setFont('Courier');
+            region.setFontStyle('bold');
+            region.setFontSize(28);
+            region.setColor('#00FF00');
+        });
+        await settle(page);
+        await expectTextWhereThePngHasIt(
+            page,
+            testInfo,
+            'annotation',
+            [0, 255, 0],
+            'y',
+        );
+    });
+
+    test('colorbar numbers in Times', async ({ page, carta }, testInfo) => {
+        await carta.loadImage('M17_SWex.fits');
+        await page.evaluate(() => {
+            const colorbar = (window as any).app.overlaySettings.colorbar;
+            // The fonts of AST.fonts: 4 is Times.
+            colorbar.setNumberFont(4);
+            colorbar.setNumberFontSize(20);
+            colorbar.setNumberCustomColor(true);
+            colorbar.setNumberColor('#00FF00');
+        });
+        await settle(page);
+        await expectTextWhereThePngHasIt(
+            page,
+            testInfo,
+            'colorbar',
+            [0, 255, 0],
+            // The numbers are rotated, so x is across them.
+            'x',
+        );
     });
 });

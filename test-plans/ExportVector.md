@@ -1,6 +1,6 @@
 # ExportVector test plan
 
-**Source:** [`tests/ExportVector.spec.ts`](../tests/ExportVector.spec.ts) · **Cases:** 15
+**Source:** [`tests/ExportVector.spec.ts`](../tests/ExportVector.spec.ts) · **Cases:** 17
 
 SVG and PDF exports of the image view compared with the PNG export, which composites the canvases on the screen.
 
@@ -14,6 +14,7 @@ SVG and PDF exports of the image view compared with the PNG export, which compos
 - Contours and catalog markers allow 64 levels per channel. The screen draws them in shaders, with harder edges than an SVG or PDF reader.
 - The PDF uses base-14 fonts, so its pixel checks leave out the text boxes of the PDF (`pdftotext -bbox`) and of the SVG. Each word of the PDF must match a word of the SVG and lie inside that text's box, and the other way round. Text that the view edge cuts is left out.
 - Each check attaches a diff image, with the different pixels in red.
+- Text that the screen draws with Konva, such as annotations and the colorbar, is checked by the centroid of its color across the text, where its baseline sets it. Along the text the PDF differs a little, because of its base-14 fonts.
 - Referenced FITS fixtures: `M17_SWex.fits`, `IRCp10216_sci.spw0.cube.IQUV.manual.pbcor.subimage.fits`, `blend-red.fits`, `blend-green.fits`, `blend-blue.fits`, `cube.fits`, `HD163296_13CO_2-1_subimage.fits`, `conv-perplane-beam.fits`, `catalogs/catalog-image.fits`, `catalogs/catalog-sky.vot`.
 
 ## Cases
@@ -34,7 +35,9 @@ SVG and PDF exports of the image view compared with the PNG export, which compos
 | [a thick contour has no gap where it closes](../tests/ExportVector.spec.ts)             | Plot two contour levels with thickness 5 at zoom 4.                                                | The image area is within the limit.                                                                                                                            |
 | [catalog markers keep the screen order against contours](../tests/ExportVector.spec.ts) | Plot the catalog as circles, then five thick contour levels.                                       | The image area is within the limit.                                                                                                                            |
 | [a hidden coordinate overlay is not exported](../tests/ExportVector.spec.ts)            | Hide the coordinate overlay and export SVG.                                                        | The screen has no overlay canvas, and the SVG has no AST layer.                                                                                                |
-| [the PDF declares an sRGB color profile](../tests/ExportVector.spec.ts)                 | Export PDF.                                                                                        | The PDF has an OutputIntent or an ICCBased color space.                                                                                                        |
+| [the PDF declares an sRGB color profile](../tests/ExportVector.spec.ts)                 | Export PDF.                                                                                        | The PDF has an OutputIntent or an ICCBased color space, and its page resources have a DefaultRGB color space of their own, after the images (macOS Preview).   |
+| [a text annotation](../tests/ExportVector.spec.ts)                                      | At 2 pixels per CSS pixel, add a 28 px bold Courier text annotation in green and export.           | Across the text (y), the green pixels of the SVG and the PDF are within 0.5 px of the PNG.                                                                     |
+| [colorbar numbers in Times](../tests/ExportVector.spec.ts)                              | At 2 pixels per CSS pixel, show the colorbar numbers in 20 px Times, in green, and export.         | Across the rotated numbers (x), the green pixels of the SVG and the PDF are within 0.5 px of the PNG.                                                          |
 
 ## Run
 
