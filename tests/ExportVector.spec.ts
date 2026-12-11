@@ -1738,4 +1738,113 @@ test.describe('Vector export matches the screen', () => {
             },
         ]);
     });
+
+    test('vectors in a matched panel with other pixel sizes keep their size', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        // The second panel's image has 3 times smaller pixels than the
+        // reference, so its spatial scale is 1/3.
+        await carta.loadImage('export-M17-binned3.fits');
+        await carta.loadImage('M17_SWex.fits', true);
+        await carta.setMultiPanelLayout(1, 2);
+        await page.evaluate(async () => {
+            const app = (window as any).app;
+            await app.setSpatialMatchingEnabled(app.frames[1], true);
+            for (const frame of app.frames) {
+                frame.renderConfig.setColorMap('greys');
+                // Intensity blocks of one fixed length, spaced apart.
+                frame.vectorOverlayConfig.setVectorOverlayConfiguration(
+                    -1,
+                    0,
+                    frame.frameInfo.fileInfoExtended.width > 300 ? 24 : 8,
+                    false,
+                    false,
+                    0,
+                    false,
+                    0,
+                    0,
+                    1,
+                );
+                frame.vectorOverlayConfig.setColor('#00ff00');
+                frame.vectorOverlayConfig.setLengthRange(10, 10);
+                frame.applyVectorOverlay();
+            }
+        });
+        await expect
+            .poll(() =>
+                page.evaluate(() =>
+                    (window as any).app.frames.every(
+                        (f: any) => f.vectorOverlayStore.progress >= 1,
+                    ),
+                ),
+            )
+            .toBe(true);
+        await settle(page);
+        expect(
+            await page.evaluate(
+                () => (window as any).app.frames[1].spatialTransform.scale,
+            ),
+        ).toBeCloseTo(1 / 3, 2);
+        const { png, other } = await exportBoth(
+            page,
+            testInfo,
+            'matched-vectors',
+            'svg',
+        );
+
+        // The most common width of a block, in each half of the PNG.
+        const blockWidths = await page.evaluate(async (b64) => {
+            const img = new Image();
+            img.src = 'data:image/png;base64,' + b64;
+            await img.decode();
+            const canvas = document.createElement('canvas');
+            canvas.width = img.width;
+            canvas.height = img.height;
+            const context = canvas.getContext('2d')!;
+            context.drawImage(img, 0, 0);
+            const data = context.getImageData(0, 0, img.width, img.height).data;
+            const half = Math.floor(img.width / 2);
+            return [0, half].map((start) => {
+                const counts = new Map<number, number>();
+                for (let y = 0; y < img.height; y++) {
+                    let run = 0;
+                    for (let x = start; x <= start + half; x++) {
+                        const i = (y * img.width + x) * 4;
+                        const isGreen =
+                            x < start + half &&
+                            data[i + 1] - Math.max(data[i], data[i + 2]) > 120;
+                        if (isGreen) run++;
+                        else if (run) {
+                            counts.set(run, (counts.get(run) ?? 0) + 1);
+                            run = 0;
+                        }
+                    }
+                }
+                return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
+            });
+        }, png.toString('base64'));
+        expect(blockWidths[0], 'blocks of the reference panel').toBeGreaterThan(
+            5,
+        );
+        expect(
+            Math.abs(blockWidths[1] - blockWidths[0]),
+            `block widths ${blockWidths.join(' and ')} px`,
+        ).toBeLessThanOrEqual(1);
+
+        // In the SVG, every block has the same size.
+        const svgWidths = await page.evaluate((text) => {
+            const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+            return [
+                ...new Set(
+                    Array.from(
+                        doc.querySelectorAll('g[id*="vector-overlay-"] rect'),
+                    ).map((rect) => rect.getAttribute('width')),
+                ),
+            ];
+        }, other.toString('utf8'));
+        expect(svgWidths.length, `block widths ${svgWidths.join(', ')}`).toBe(
+            1,
+        );
+    });
 });

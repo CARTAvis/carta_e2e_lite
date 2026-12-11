@@ -1,6 +1,6 @@
 # CARTA E2E test plans
 
-This directory maps every currently collected Playwright test to its action and expected result. The collector reports **386 cases in 34 spec files**. The Playwright configuration splits Chromium specs into five projects, `test-group1` through `test-group5`. These are plans derived from the current source, not execution results.
+This directory maps every currently collected Playwright test to its action and expected result. The collector reports **387 cases in 34 spec files**. The Playwright configuration splits Chromium specs into five projects, `test-group1` through `test-group5`. These are plans derived from the current source, not execution results.
 
 ## Shared execution plan
 
@@ -48,7 +48,7 @@ Use concise Title Case names for `test.describe()` groups. Write individual test
 | [Conversions](./Conversions.md)               |    24 | Cursor and region-dialog conversion from FK5/ICRS/FK4/Galactic images, native spectral axes, CTYPE suffixes, reference and rest frames, per-plane beams, time labels (three expected failures). |
 | [CursorInfo](./CursorInfo.md)                 |     1 | Cursor values and coordinates across viewer, widget and profilers.                                                                                                                              |
 | [ExportImage](./ExportImage.md)               |     8 | PNG, SVG and PDF image export, export backgrounds and the vector format preference.                                                                                                             |
-| [ExportVector](./ExportVector.md)             |    27 | SVG and PDF exports compared pixel by pixel with the PNG export, and their layers, fonts and color profile.                                                                                     |
+| [ExportVector](./ExportVector.md)             |    28 | SVG and PDF exports compared pixel by pixel with the PNG export, and their layers, fonts and color profile.                                                                                     |
 | [FileBrowser](./FileBrowser.md)               |     6 | Filter modes, path editing, header search and export, HDU selection, multi-file selection and image arithmetic.                                                                                 |
 | [FileFormats](./FileFormats.md)               |    18 | Compressed FITS, CASA complex/integer/PV/UV images, MIRIAD, header value parsing, Stokes and swapped file info, moments from a CASA cube (four expected failures).                              |
 | [Histogram](./Histogram.md)                   |     3 | Channel-dependent histogram and pixel-bound validation.                                                                                                                                         |
