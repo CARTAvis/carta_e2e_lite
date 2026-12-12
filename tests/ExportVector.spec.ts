@@ -1247,6 +1247,49 @@ test.describe('Vector export matches the screen', () => {
         await compareScene(page, testInfo, 'channel-map', () => [wholeView()]);
     });
 
+    test('channel map labels stay inside narrow cells', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        await carta.loadImage('cube.fits');
+        await carta.selectMenuItem('Widgets', 'Channel Map Control');
+        await page
+            .locator('.channel-map-control-containers .bp6-form-group')
+            .filter({ hasText: 'Enable channel map mode' })
+            .locator('.bp6-control-indicator')
+            .first()
+            .click();
+        const labels = page.locator('.channel-map-label-span');
+        await expect(labels).toHaveCount(4);
+        await settle(page);
+        // Isolate one long label in a narrow viewport without resizing the raster.
+        await page.addStyleTag({
+            content:
+                '.channel-map-label-span[data-narrow] {width: 48px !important; color: #ff00ff !important; font-size: 20px !important;}',
+        });
+        const right = await labels.first().evaluate((label: HTMLElement) => {
+            label.dataset.narrow = 'true';
+            label.firstElementChild!.textContent = '12345678901234567890';
+            return (
+                (label.offsetLeft + label.clientLeft + label.clientWidth) *
+                devicePixelRatio
+            );
+        });
+        for (const format of ['svg', 'pdf'] as const) {
+            const { png, otherPng } = await exportBoth(
+                page,
+                testInfo,
+                'narrow-' + format,
+                format,
+            );
+            for (const image of [otherPng, png]) {
+                const ink = await inkCentroid(page, image, [255, 0, 255]);
+                expect(ink.count).toBeGreaterThan(0);
+                expect.soft(ink.maxX, format).toBeLessThan(right);
+            }
+        }
+    });
+
     test('channel map beams of each channel', async ({
         page,
         carta,
@@ -1473,23 +1516,13 @@ test.describe('Vector export matches the screen', () => {
         const profile = text.match(/\/ICCBased (\d+) 0 R/)?.[1];
         expect(profile, 'an ICCBased color space').toBeDefined();
         expect(text, 'an output intent').toMatch(/\/OutputIntents \[\d+ 0 R\]/);
-        // DefaultRGB counts only in the resource dictionary itself. Inside its
-        // /XObject entry it would name an XObject.
-        const resources = text
-            .match(/\n\d+ 0 obj\n<<\n\/ProcSet[\s\S]*?\nendobj/)![0]
-            .split('\n');
-        const start = resources.indexOf('/XObject <<');
-        const end = resources.indexOf('>>', start);
-        const line = resources.indexOf(
-            `/ColorSpace << /DefaultRGB [/ICCBased ${profile} 0 R] >>`,
+        // macOS Preview ignores the OutputIntent on screen, so the profile
+        // must also be the DefaultRGB color space of the page resources, an
+        // entry of its own after the images, not an entry among them, where
+        // it would name an XObject.
+        expect(text).toMatch(
+            /\/XObject <<[^>]*>>\s*\/ColorSpace <<\s*\/DefaultRGB \[\/ICCBased \d+ 0 R\]/,
         );
-        expect(line, 'DefaultRGB in the resource dictionary').toBeGreaterThan(
-            -1,
-        );
-        expect(
-            line < start || line > end,
-            'DefaultRGB outside the /XObject entry',
-        ).toBe(true);
         // The raster names the profile itself too. Its soft mask stays gray.
         const images = Array.from(
             text.matchAll(
@@ -1850,5 +1883,141 @@ test.describe('Vector export matches the screen', () => {
         // so the SVG draws it at that length, with no feather.
         const ratio = await page.evaluate(() => (window as any).app.pixelRatio);
         expect(svgWidths[0]).toBe((10 * ratio).toFixed(2));
+    });
+});
+
+// The centroid of the pixels of one color, in export pixels.
+async function inkCentroid(
+    page: Page,
+    png: Buffer,
+    color: [number, number, number],
+    tolerance = 60,
+) {
+    return page.evaluate(
+        async ({ base64, color, tolerance }) => {
+            const image = new Image();
+            image.src = `data:image/png;base64,${base64}`;
+            await image.decode();
+            const canvas = document.createElement('canvas');
+            canvas.width = image.naturalWidth;
+            canvas.height = image.naturalHeight;
+            const context = canvas.getContext('2d')!;
+            context.drawImage(image, 0, 0);
+            const data = context.getImageData(
+                0,
+                0,
+                canvas.width,
+                canvas.height,
+            ).data;
+            let count = 0;
+            let maxX = -1;
+            let sumX = 0;
+            let sumY = 0;
+            for (let i = 0; i < data.length; i += 4) {
+                if (
+                    Math.abs(data[i] - color[0]) <= tolerance &&
+                    Math.abs(data[i + 1] - color[1]) <= tolerance &&
+                    Math.abs(data[i + 2] - color[2]) <= tolerance
+                ) {
+                    const pixel = i / 4;
+                    count++;
+                    maxX = Math.max(maxX, pixel % canvas.width);
+                    sumX += pixel % canvas.width;
+                    sumY += Math.floor(pixel / canvas.width);
+                }
+            }
+            return { count, maxX, x: sumX / count, y: sumY / count };
+        },
+        { base64: png.toString('base64'), color, tolerance },
+    );
+}
+
+// Compares where text of one color is in the PNG export and in the SVG and
+// PDF exports, across the text: the direction that its baseline sets. The
+// text is the only thing of that color in the view. Along the text, the PDF
+// differs a little, because it uses the standard PDF fonts.
+async function expectTextWhereThePngHasIt(
+    page: Page,
+    testInfo: TestInfo,
+    name: string,
+    color: [number, number, number],
+    across: 'x' | 'y',
+) {
+    for (const format of ['svg', 'pdf'] as const) {
+        const { png, otherPng } = await exportBoth(
+            page,
+            testInfo,
+            `${name}-${format}`,
+            format,
+        );
+        const reference = await inkCentroid(page, png, color);
+        const other = await inkCentroid(page, otherPng, color);
+        console.log(name, format, JSON.stringify({ reference, other }));
+        expect(reference.count, `${name} text in the PNG`).toBeGreaterThan(50);
+        expect
+            .soft(
+                Math.abs(other[across] - reference[across]),
+                `${format} text ${across}`,
+            )
+            .toBeLessThanOrEqual(0.5);
+    }
+}
+
+// Text that the screen draws with Konva: annotations and the colorbar. A
+// Retina screen, as the export at two pixels per CSS pixel shows the offset
+// most clearly.
+test.describe('Konva text is where the screen draws it', () => {
+    test.use({ deviceScaleFactor: 2 });
+
+    test('a text annotation', async ({ page, carta }, testInfo) => {
+        await carta.loadImage('M17_SWex.fits');
+        await page.evaluate(async () => {
+            const frame = (window as any).app.activeFrame;
+            const width = frame.frameInfo.fileInfoExtended.width;
+            const height = frame.frameInfo.fileInfoExtended.height;
+            const region = await frame.regionSet.addRegionAsync(
+                15,
+                [
+                    { x: width * 0.5, y: height * 0.25 },
+                    { x: width * 0.9, y: height * 0.2 },
+                ],
+                0,
+                '',
+            );
+            region.setText('ABCDEF');
+            region.setFont('Courier');
+            region.setFontStyle('bold');
+            region.setFontSize(28);
+            region.setColor('#00FF00');
+        });
+        await settle(page);
+        await expectTextWhereThePngHasIt(
+            page,
+            testInfo,
+            'annotation',
+            [0, 255, 0],
+            'y',
+        );
+    });
+
+    test('colorbar numbers in Times', async ({ page, carta }, testInfo) => {
+        await carta.loadImage('M17_SWex.fits');
+        await page.evaluate(() => {
+            const colorbar = (window as any).app.overlaySettings.colorbar;
+            // The fonts of AST.fonts: 4 is Times.
+            colorbar.setNumberFont(4);
+            colorbar.setNumberFontSize(20);
+            colorbar.setNumberCustomColor(true);
+            colorbar.setNumberColor('#00FF00');
+        });
+        await settle(page);
+        await expectTextWhereThePngHasIt(
+            page,
+            testInfo,
+            'colorbar',
+            [0, 255, 0],
+            // The numbers are rotated, so x is across them.
+            'x',
+        );
     });
 });

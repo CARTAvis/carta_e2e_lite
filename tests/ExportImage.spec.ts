@@ -262,3 +262,32 @@ test('an export closes the toolbar export menu', async ({
         await expect(menu).toHaveCount(0);
     }
 });
+
+test('reports a failed PNG encode and allows retry', async ({
+    page,
+    carta: _c,
+}, testInfo) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await openExportMenu(page);
+    await page.getByLabel('200%').check({ force: true });
+    await page.evaluate(() => {
+        const original = HTMLCanvasElement.prototype.toBlob;
+        HTMLCanvasElement.prototype.toBlob = function (callback) {
+            HTMLCanvasElement.prototype.toBlob = original;
+            callback(null);
+        };
+    });
+    await page.getByRole('button', { name: 'PNG', exact: true }).click();
+    await expect(
+        page.getByText(/Failed to export the image as PNG/),
+    ).toBeVisible();
+    expect(await page.evaluate(() => (window as any).app.imageRatio)).toBe(1);
+    const retry = await exportVia(
+        page,
+        'PNG',
+        testInfo.outputPath('retry.png'),
+    );
+    expect((await pngPixel(page, retry.bytes, 0, 0)).width).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+});
