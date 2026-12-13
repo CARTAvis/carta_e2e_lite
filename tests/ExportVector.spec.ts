@@ -2121,98 +2121,110 @@ async function astTextBoxes(page: Page, png: Buffer, view: Layout) {
 test.describe('AST text is where the screen draws it', () => {
     test.use({ deviceScaleFactor: 2 });
 
-    test('the title, axis labels, numbers and colorbar text', async ({
-        page,
-        carta,
-    }, testInfo) => {
-        await carta.loadImage('M17_SWex.fits');
-        await page.evaluate(() => {
-            const app = (window as any).app;
-            app.activeFrame.renderConfig.setColorMap('greys');
-            const overlay = app.overlaySettings;
-            overlay.grid.setVisible(false);
-            overlay.title.setVisible(true);
-            overlay.title.setCustomColor(true);
-            overlay.title.setColor('#FF0000');
-            overlay.labels.setVisible(true);
-            overlay.labels.setCustomColor(true);
-            overlay.labels.setColor('#00FF00');
-            overlay.numbers.setVisible(true);
-            overlay.numbers.setCustomColor(true);
-            overlay.numbers.setColor('#FF00FF');
-            overlay.colorbar.setVisible(true);
-            overlay.colorbar.setNumberCustomColor(true);
-            overlay.colorbar.setNumberColor('#00FFFF');
-            overlay.colorbar.setLabelVisible(true);
-            overlay.colorbar.setLabelCustomColor(true);
-            overlay.colorbar.setLabelColor('#00FFFF');
+    // AST splits a title at each "%", so the piece after it starts with a
+    // space, which SVG drops unless it preserves spaces.
+    for (const [suffix, title] of [
+        ['', null],
+        [' with a custom title split at "%"', 'M17 & <SW> 100% "quoted" x'],
+    ] as const) {
+        test(`the title, axis labels, numbers and colorbar text${suffix}`, async ({
+            page,
+            carta,
+        }, testInfo) => {
+            await carta.loadImage('M17_SWex.fits');
+            await page.evaluate((title) => {
+                const app = (window as any).app;
+                app.activeFrame.renderConfig.setColorMap('greys');
+                if (title !== null) {
+                    app.activeFrame.setTitleCustomText(title);
+                    app.overlaySettings.title.setCustomText(true);
+                }
+                const overlay = app.overlaySettings;
+                overlay.grid.setVisible(false);
+                overlay.title.setVisible(true);
+                overlay.title.setCustomColor(true);
+                overlay.title.setColor('#FF0000');
+                overlay.labels.setVisible(true);
+                overlay.labels.setCustomColor(true);
+                overlay.labels.setColor('#00FF00');
+                overlay.numbers.setVisible(true);
+                overlay.numbers.setCustomColor(true);
+                overlay.numbers.setColor('#FF00FF');
+                overlay.colorbar.setVisible(true);
+                overlay.colorbar.setNumberCustomColor(true);
+                overlay.colorbar.setNumberColor('#00FFFF');
+                overlay.colorbar.setLabelVisible(true);
+                overlay.colorbar.setLabelCustomColor(true);
+                overlay.colorbar.setLabelColor('#00FFFF');
+            }, title);
+            await settle(page);
+            const view = await layout(page);
+            // The SVG uses the fonts of the screen. The PDF uses the standard PDF
+            // fonts, whose glyphs are a little narrower or wider.
+            for (const [format, tolerance] of [
+                ['svg', 1],
+                ['pdf', 2],
+            ] as const) {
+                const { png, otherPng } = await exportBoth(
+                    page,
+                    testInfo,
+                    `ast-text-${format}`,
+                    format,
+                );
+                const reference = await astTextBoxes(page, png, view);
+                const other = await astTextBoxes(page, otherPng, view);
+                console.log(
+                    'ast text',
+                    format,
+                    JSON.stringify({ reference, other }),
+                );
+                expect(Object.keys(reference.boxes).sort()).toEqual([
+                    'colorbar colorbar area',
+                    'label bottom',
+                    'label left',
+                    'number bottom',
+                    'number left',
+                    'title top',
+                ]);
+                expect(
+                    Object.keys(other.boxes).sort(),
+                    `${format} text`,
+                ).toEqual(Object.keys(reference.boxes).sort());
+                for (const [key, box] of Object.entries(reference.boxes)) {
+                    const otherBox = other.boxes[key];
+                    for (const edge of ['x0', 'x1', 'y0', 'y1'] as const)
+                        expect
+                            .soft(
+                                Math.abs(otherBox[edge] - box[edge]),
+                                `${format} ${key} ${edge}: ${otherBox[edge]} for ${box[edge]}`,
+                            )
+                            .toBeLessThanOrEqual(tolerance);
+                }
+                for (const [name, words] of Object.entries(reference.words)) {
+                    const otherWords = other.words[name] ?? [];
+                    expect
+                        .soft(
+                            otherWords.length,
+                            `${format} ${name} words below the image`,
+                        )
+                        .toBe(words.length);
+                    words.forEach(([start, end], index) => {
+                        const [otherStart, otherEnd] = otherWords[index] ?? [
+                            NaN,
+                            NaN,
+                        ];
+                        expect
+                            .soft(
+                                Math.max(
+                                    Math.abs(otherStart - start),
+                                    Math.abs(otherEnd - end),
+                                ),
+                                `${format} ${name} word ${index}: ${otherStart}-${otherEnd} for ${start}-${end}`,
+                            )
+                            .toBeLessThanOrEqual(tolerance);
+                    });
+                }
+            }
         });
-        await settle(page);
-        const view = await layout(page);
-        // The SVG uses the fonts of the screen. The PDF uses the standard PDF
-        // fonts, whose glyphs are a little narrower or wider.
-        for (const [format, tolerance] of [
-            ['svg', 1],
-            ['pdf', 2],
-        ] as const) {
-            const { png, otherPng } = await exportBoth(
-                page,
-                testInfo,
-                `ast-text-${format}`,
-                format,
-            );
-            const reference = await astTextBoxes(page, png, view);
-            const other = await astTextBoxes(page, otherPng, view);
-            console.log(
-                'ast text',
-                format,
-                JSON.stringify({ reference, other }),
-            );
-            expect(Object.keys(reference.boxes).sort()).toEqual([
-                'colorbar colorbar area',
-                'label bottom',
-                'label left',
-                'number bottom',
-                'number left',
-                'title top',
-            ]);
-            expect(Object.keys(other.boxes).sort(), `${format} text`).toEqual(
-                Object.keys(reference.boxes).sort(),
-            );
-            for (const [key, box] of Object.entries(reference.boxes)) {
-                const otherBox = other.boxes[key];
-                for (const edge of ['x0', 'x1', 'y0', 'y1'] as const)
-                    expect
-                        .soft(
-                            Math.abs(otherBox[edge] - box[edge]),
-                            `${format} ${key} ${edge}: ${otherBox[edge]} for ${box[edge]}`,
-                        )
-                        .toBeLessThanOrEqual(tolerance);
-            }
-            for (const [name, words] of Object.entries(reference.words)) {
-                const otherWords = other.words[name] ?? [];
-                expect
-                    .soft(
-                        otherWords.length,
-                        `${format} ${name} words below the image`,
-                    )
-                    .toBe(words.length);
-                words.forEach(([start, end], index) => {
-                    const [otherStart, otherEnd] = otherWords[index] ?? [
-                        NaN,
-                        NaN,
-                    ];
-                    expect
-                        .soft(
-                            Math.max(
-                                Math.abs(otherStart - start),
-                                Math.abs(otherEnd - end),
-                            ),
-                            `${format} ${name} word ${index}: ${otherStart}-${otherEnd} for ${start}-${end}`,
-                        )
-                        .toBeLessThanOrEqual(tolerance);
-                });
-            }
-        }
-    });
+    }
 });
