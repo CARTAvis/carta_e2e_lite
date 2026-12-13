@@ -2357,3 +2357,116 @@ test.describe('The colorbar is where the screen draws it', () => {
         });
     }
 });
+
+test.describe('Hidden text is left out, and the layout follows', () => {
+    test.use({ deviceScaleFactor: 2 });
+
+    const colors: Record<string, [number, number, number]> = {
+        title: [255, 0, 0],
+        labels: [0, 255, 0],
+        numbers: [255, 0, 255],
+        border: [128, 0, 255],
+        colorbarBorder: [0, 0, 255],
+        colorbarTicks: [255, 128, 0],
+        colorbarNumbers: [0, 255, 255],
+        colorbarLabel: [255, 255, 0],
+    };
+    // Lines are on the same pixels. The PDF draws text in the standard PDF
+    // fonts.
+    const tolerance = (format: 'svg' | 'pdf', name: string) =>
+        ['border', 'colorbarBorder'].includes(name)
+            ? 0
+            : name === 'colorbarTicks'
+              ? format === 'svg'
+                  ? 0
+                  : 1
+              : format === 'svg'
+                ? 1
+                : 2;
+
+    // Hiding text changes the padding around the image, so the image and the
+    // colorbar move.
+    for (const [name, position, hidden] of [
+        ['no axis labels or numbers', 'right', ['labels', 'numbers']],
+        [
+            'no text, with the colorbar on the top',
+            'top',
+            ['labels', 'numbers', 'title', 'colorbarNumbers', 'colorbarLabel'],
+        ],
+    ] as const) {
+        test(name, async ({ page, carta }, testInfo) => {
+            await carta.loadImage('M17_SWex.fits');
+            await page.evaluate(
+                ({ position, hidden }) => {
+                    const app = (window as any).app;
+                    app.activeFrame.renderConfig.setColorMap('greys');
+                    const overlay = app.overlaySettings;
+                    const shown = (part: string) => !hidden.includes(part);
+                    overlay.grid.setVisible(false);
+                    overlay.title.setVisible(shown('title'));
+                    overlay.title.setCustomColor(true);
+                    overlay.title.setColor('#FF0000');
+                    overlay.labels.setVisible(shown('labels'));
+                    overlay.labels.setCustomColor(true);
+                    overlay.labels.setColor('#00FF00');
+                    overlay.numbers.setVisible(shown('numbers'));
+                    overlay.numbers.setCustomColor(true);
+                    overlay.numbers.setColor('#FF00FF');
+                    overlay.border.setCustomColor(true);
+                    overlay.border.setColor('#8000FF');
+                    const colorbar = overlay.colorbar;
+                    colorbar.setVisible(true);
+                    colorbar.setPosition(position);
+                    colorbar.setBorderCustomColor(true);
+                    colorbar.setBorderColor('#0000FF');
+                    colorbar.setTickCustomColor(true);
+                    colorbar.setTickColor('#FF8000');
+                    colorbar.setNumberVisible(shown('colorbarNumbers'));
+                    colorbar.setNumberCustomColor(true);
+                    colorbar.setNumberColor('#00FFFF');
+                    colorbar.setLabelVisible(shown('colorbarLabel'));
+                    colorbar.setLabelCustomColor(true);
+                    colorbar.setLabelColor('#FFFF00');
+                },
+                { position, hidden: [...hidden] as string[] },
+            );
+            await settle(page);
+            const expected = Object.keys(colors)
+                .filter((part) => !(hidden as readonly string[]).includes(part))
+                .sort();
+            for (const format of ['svg', 'pdf'] as const) {
+                const { png, otherPng } = await exportBoth(
+                    page,
+                    testInfo,
+                    `hidden-${position}-${format}`,
+                    format,
+                );
+                const reference = await colorInkBoxes(page, png, colors);
+                const other = await colorInkBoxes(page, otherPng, colors);
+                console.log(
+                    'hidden',
+                    name,
+                    format,
+                    JSON.stringify({ reference, other }),
+                );
+                expect(Object.keys(reference).sort(), 'PNG parts').toEqual(
+                    expected,
+                );
+                expect(Object.keys(other).sort(), `${format} parts`).toEqual(
+                    expected,
+                );
+                for (const part of expected) {
+                    for (const edge of ['x0', 'x1', 'y0', 'y1'] as const)
+                        expect
+                            .soft(
+                                Math.abs(
+                                    other[part][edge] - reference[part][edge],
+                                ),
+                                `${format} ${part} ${edge}: ${other[part][edge]} for ${reference[part][edge]}`,
+                            )
+                            .toBeLessThanOrEqual(tolerance(format, part));
+                }
+            }
+        });
+    }
+});
