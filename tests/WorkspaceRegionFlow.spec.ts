@@ -243,6 +243,7 @@ test.describe('Workspace Region Flow', () => {
                             ]),
                     }),
                 );
+                await recorder.stage('restore-end', atEnd);
                 expect(atEnd).toEqual({
                     system: 'ICRS',
                     selected: [TARGET.name],
@@ -251,13 +252,13 @@ test.describe('Workspace Region Flow', () => {
                         [TARGET.name, TARGET.x, TARGET.y],
                     ],
                 });
-                await recorder.stage('restore-end', atEnd);
                 await expectTargetInIcrs(page);
             }
             await recorder.stage(
                 'first-observation',
                 await readApp(page, readRegions),
                 crops(),
+                ['viewer', 'dialog'],
             );
 
             // First action: switch the dialog to image coordinates. The WCS fields become read only.
@@ -305,6 +306,7 @@ test.describe('Workspace Region Flow', () => {
                 'after-move',
                 await readApp(page, readRegions),
                 crops(),
+                ['viewer'],
             );
 
             // Back to world coordinates in ICRS: the dialog shows the new place.

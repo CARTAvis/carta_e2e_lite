@@ -331,23 +331,6 @@ async function plotPixels(
                     box.top - origin.top,
                 );
             }
-            console.log(
-                'DEBUGIMG ' +
-                    type +
-                    ' ' +
-                    JSON.stringify({
-                        area,
-                        canvases: canvases.map((c) => [
-                            c.width,
-                            c.height,
-                            c.getBoundingClientRect().left - origin.left,
-                            c.getBoundingClientRect().top - origin.top,
-                            c === reference,
-                        ]),
-                    }) +
-                    ' ' +
-                    image.toDataURL(),
-            );
             const { data } = context.getImageData(
                 0,
                 0,
@@ -917,6 +900,7 @@ test.describe('Workspace Catalog Flow', () => {
                         plots: app.widgetsStore.catalogPlotWidgets.size,
                     }),
                 );
+                await recorder.stage('restore-end', atEnd);
                 // The restore ends with the catalog, its selection and both plots.
                 expect(atEnd).toEqual({
                     catalogs: [
@@ -925,7 +909,6 @@ test.describe('Workspace Catalog Flow', () => {
                     ],
                     plots: 2,
                 });
-                await recorder.stage('restore-end', atEnd);
                 // The checks below only read the app, and wait for the rows and the overlay to arrive.
                 await expectLinkedSelection(page);
                 await expect(() =>
@@ -939,6 +922,7 @@ test.describe('Workspace Catalog Flow', () => {
                     plots: await readApp(page, readPlots),
                 },
                 crops(),
+                ['scatter', 'histogram'],
             );
 
             // First action: close the histogram. The scatter and the table keep the selection.
@@ -1583,6 +1567,23 @@ async function buildMappingScene(page: Page) {
     await mapColumn(page, 'color', 'Temp');
     await mapColumn(page, 'orientation', 'PA');
     await closeCatalogSettings(page);
+    // Dock the table, so that it does not cover the marks in the viewer.
+    await dock(
+        page
+            .locator(
+                '[data-testid^="catalog-overlay-component-"][data-testid$="-header-title"]',
+            )
+            .first(),
+        'Image List',
+    );
+    await expect
+        .poll(() =>
+            readApp(
+                page,
+                (app: any) => app.widgetsStore.floatingWidgets.length,
+            ),
+        )
+        .toBe(0);
     await page.mouse.move(0, 0);
 }
 
@@ -1763,11 +1764,11 @@ test.describe('Workspace Catalog Mapping Flow', () => {
                         },
                     ),
                 );
+                await recorder.stage('restore-end', atEnd);
                 expect(atEnd).toEqual([
                     [OTHER, 'Size', 'None', 'None'],
                     [MAPPING, 'Major', 'Temp', 'PA'],
                 ]);
-                await recorder.stage('restore-end', atEnd);
                 expect(await readApp(page, readMappings)).toMatchObject(
                     mappingState,
                 );
@@ -1791,6 +1792,7 @@ test.describe('Workspace Catalog Mapping Flow', () => {
                     marks: await measureMarks(page, mapped),
                 },
                 crops(),
+                ['viewer'],
             );
 
             // First action: Reset filter on the mapped catalog.
@@ -1841,6 +1843,7 @@ test.describe('Workspace Catalog Mapping Flow', () => {
                     marks: replotted,
                 },
                 crops(),
+                ['viewer'],
             );
         });
     }

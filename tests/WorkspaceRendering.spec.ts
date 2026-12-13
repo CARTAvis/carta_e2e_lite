@@ -442,6 +442,7 @@ test.describe('Workspace Rendering Flow', () => {
                 'first-observation',
                 firstObservation,
                 crops(),
+                ['viewer'],
             );
 
             // First action: open the Contour dialog. It shows Per-cube and the histogram of the cube of Q.
@@ -787,6 +788,7 @@ test.describe('Workspace Vector Flow', () => {
                 'other-channel',
                 await readApp(page, readVectors),
                 crops(),
+                ['viewer'],
             );
             await page.getByTestId('animator-next-button').click();
             await expectBlocks(page, VECTOR_CHANNEL);

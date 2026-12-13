@@ -6,7 +6,7 @@ import {
     type Page,
     type TestInfo,
 } from '../../fixtures';
-import { PlaywrightDevPage } from '../../utilities';
+import { PlaywrightDevPage, waitForTiles } from '../../utilities';
 import {
     BackendGate,
     expectBackendStoresUserData,
@@ -138,7 +138,14 @@ export class FlowRecorder {
                     `the crop ${crop.name} of ${name} is on the screen`,
                 ).not.toContain(crop.name);
         }
-        const shot = await this.page.screenshot({ animations: 'disabled' });
+        // A crop that is compared waits for the tiles and a paint, so that it is settled. This
+        // only reads the app.
+        if (compare.length) await waitForTiles(this.page);
+        const shot = await this.page.screenshot({
+            animations: 'disabled',
+            // The image-ratio popup shows for a moment after the viewer resizes.
+            style: '.image-ratio-popup { visibility: hidden !important; }',
+        });
         const shotPath = this.info.outputPath(`${name}-viewport.png`);
         writeFileSync(shotPath, shot);
         await this.info.attach(`${name}-viewport`, {

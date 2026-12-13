@@ -2,7 +2,7 @@
 
 `workspace-stream.vot` has 125 deterministic sky sources and five columns, derived from the lightweight catalog fixture. Its row count crosses CARTA's 50-row initial preview and later chunks so Workspace tests can check loaded-row persistence and plots that depend on hidden columns.
 
-Regenerate with:
+`node test_data/create.mjs` regenerates it, after `catalogs/catalog-sky.vot`, which it is made from. To regenerate only these files:
 
 ```sh
 node test_data/workspaces/generate.mjs
