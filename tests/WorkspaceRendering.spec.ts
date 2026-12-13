@@ -1,6 +1,13 @@
+import { writeFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '../fixtures';
 import { load, PlaywrightDevPage } from '../utilities';
-import { newSession } from './helpers/workspace';
+import { BackendGate, newSession } from './helpers/workspace';
+import {
+    vectorEvent,
+    vectorMessages,
+    vectorProblems,
+    vectorSummary,
+} from './helpers/vectorTraffic';
 import {
     FLOW_PATHS,
     FlowRecorder,
@@ -782,45 +789,6 @@ async function blockSize(page: Page, x: number, y: number) {
 }
 
 /**
- * Records each vector overlay response that the frontend receives, from the start of each page
- * load. A response is kept as its file, channel, progress and the intensity values of its tiles.
- */
-async function recordVectorResponses(page: Page) {
-    await page.addInitScript(() => {
-        const w = window as any;
-        w.__vectorResponses = [];
-        const timer = setInterval(() => {
-            const stream = w.app?.backendService?.vectorTileStream;
-            if (!stream) return;
-            clearInterval(timer);
-            stream.subscribe((message: any) => {
-                w.__vectorResponses.push({
-                    file: message.fileId,
-                    channel: message.channel,
-                    progress: message.progress,
-                    tiles: (message.intensityTiles ?? []).map((tile: any) => ({
-                        x: tile.x,
-                        y: tile.y,
-                        width: tile.width,
-                        height: tile.height,
-                        values: Array.from(
-                            new Float32Array(
-                                tile.imageData.buffer.slice(
-                                    tile.imageData.byteOffset,
-                                    tile.imageData.byteOffset +
-                                        tile.imageData.byteLength,
-                                ),
-                            ),
-                            (value) => (Number.isFinite(value) ? value : null),
-                        ),
-                    })),
-                });
-            });
-        }, 5);
-    });
-}
-
-/**
  * The intensity that a complete response for channel `z` carries at each pixel: the value of the
  * cube, or null below the threshold.
  */
@@ -830,43 +798,70 @@ const expectedIntensity = (z: number) =>
         return value >= THRESHOLD ? value : null;
     });
 
+/** The settings that each vector overlay request of W5 must carry. */
+const VECTOR_SETTINGS = {
+    smoothingFactor: 1,
+    threshold: THRESHOLD,
+    stokesIntensity: 0,
+    stokesAngle: -1,
+    compressionType: 0,
+};
+
+/** The vector overlay traffic of one stage: the gate of the page, and where the stage starts. */
+type Traffic = { gate: BackendGate; since: number };
+const startTraffic = (gate: BackendGate): Traffic => ({
+    gate,
+    since: gate.mark(),
+});
+
 /**
- * Checks every complete response that the page has received so far: each must carry the values of
- * the channel that it names. One wrong response, before or after a right one, fails.
+ * The problems of the vector overlay traffic for a stage on `channel`: see `vectorProblems`. The
+ * file ID is read from the session, because a restore over an open session gives the image another
+ * ID.
  */
-async function expectVectorResponses(page: Page) {
-    const responses: any[] = await page.evaluate(
-        () => (window as any).__vectorResponses,
+async function trafficProblems(page: Page, traffic: Traffic, channel: number) {
+    const fileId = await page.evaluate(
+        () => (window as any).app.activeFrame.frameInfo.fileId,
     );
-    const complete = responses.filter((response) => response.progress === 1);
-    expect(complete.length, 'complete vector responses').toBeGreaterThan(0);
-    for (const [k, response] of complete.entries()) {
-        const label = `complete vector response ${k + 1} of ${complete.length}, channel ${response.channel}`;
-        expect(
-            response.tiles.map((tile: any) => [
-                tile.x,
-                tile.y,
-                tile.width,
-                tile.height,
-            ]),
-            label,
-        ).toEqual([[0, 0, 16, 16]]);
-        const values = response.tiles[0].values.map((value: number | null) =>
-            value === null ? null : Math.round(value * 1e4) / 1e4,
-        );
-        expect(values, label).toEqual(
-            expectedIntensity(response.channel).map((value) =>
-                value === null ? null : Math.round(value * 1e4) / 1e4,
-            ),
-        );
-    }
+    return vectorProblems(vectorMessages(traffic.gate.traffic), {
+        since: traffic.since,
+        fileId,
+        channel,
+        settings: VECTOR_SETTINGS,
+        expected: expectedIntensity,
+        tile: { x: 0, y: 0, width: 16, height: 16, layer: -1, mip: 1 },
+    });
+}
+
+/**
+ * Checks the vector overlay traffic of a stage. With `wait`, it first waits for a response to the
+ * stage. Then every response so far must be right.
+ */
+async function expectVectorTraffic(
+    page: Page,
+    traffic: Traffic,
+    channel: number,
+    wait: boolean,
+) {
+    const label = `the vector overlay traffic of channel ${channel}`;
+    if (wait)
+        await expect
+            .poll(
+                async () =>
+                    (await trafficProblems(page, traffic, channel)).filter(
+                        (problem) => problem.startsWith('no response'),
+                    ),
+                { message: label },
+            )
+            .toEqual([]);
+    expect(await trafficProblems(page, traffic, channel), label).toEqual([]);
 }
 
 /**
  * Checks the vector overlay of channel `channel` once its data is complete: the store, every
  * response received so far, and what the canvas draws.
  */
-async function expectBlocks(page: Page, channel: number) {
+async function expectBlocks(page: Page, channel: number, traffic: Traffic) {
     await expect
         .poll(
             async () => {
@@ -887,7 +882,7 @@ async function expectBlocks(page: Page, channel: number) {
     expect((await readApp(page, readVectors)).vertices, 'vertices').toBe(
         countOf(blockMask(channel)),
     );
-    await expectVectorResponses(page);
+    await expectVectorTraffic(page, traffic, channel, true);
     if (countOf(blockMask(channel)) > 0)
         for (const y of SIDE_ROWS) {
             const size = await blockSize(page, 8, y);
@@ -900,7 +895,7 @@ async function expectBlocks(page: Page, channel: number) {
 }
 
 /** The checks of `expectBlocks`, read once, without waiting for the data or the canvas. */
-async function expectBlocksNow(page: Page, channel: number) {
+async function expectBlocksNow(page: Page, channel: number, traffic: Traffic) {
     const state = await readApp(page, readVectors);
     expect([state.channel, state.progress, state.vertices]).toEqual([
         channel,
@@ -912,7 +907,7 @@ async function expectBlocksNow(page: Page, channel: number) {
             row.map((block) => (block ? 'block' : 'none')),
         ),
     );
-    await expectVectorResponses(page);
+    await expectVectorTraffic(page, traffic, channel, false);
 }
 
 function readVectors(app: any) {
@@ -941,8 +936,8 @@ function readVectors(app: any) {
 }
 const vectorDialog = (page: Page) => page.getByTestId('vector-dialog');
 
-async function buildVectorScene(page: Page) {
-    await recordVectorResponses(page);
+/** Builds the W5 scene. Returns the traffic of the Apply of the overlay. */
+async function buildVectorScene(page: Page, gate: BackendGate) {
     await new PlaywrightDevPage(page).goto();
     await load(page, CUBE);
     await page.evaluate(
@@ -981,6 +976,7 @@ async function buildVectorScene(page: Page) {
     await dialog.locator('.parameter-length input').first().fill('10');
     await dialog.locator('.parameter-length input').first().press('Enter');
     await dialog.getByTestId('vector-field-configuration-tab').click();
+    const applied = startTraffic(gate);
     await dialog.getByTestId('vector-field-apply-button').click();
     await expect
         .poll(async () => (await readApp(page, readVectors)).progress, {
@@ -988,6 +984,7 @@ async function buildVectorScene(page: Page) {
         })
         .toBe(1);
     await page.mouse.move(0, 0);
+    return applied;
 }
 
 /**
@@ -1029,6 +1026,50 @@ async function expectVectorDialog(page: Page) {
 test.describe('Workspace Vector Flow', () => {
     test.setTimeout(120_000);
     const flow = useFlowPage();
+    test.beforeEach(() => flow.gate.keepBodies(...Object.values(vectorEvent)));
+    // A failed test keeps each vector overlay message, the store and what the canvas draws.
+    test.afterEach(async ({ page }, info) => {
+        if (info.status === info.expectedStatus) return;
+        const read = (f: () => unknown) => {
+            try {
+                return f();
+            } catch (error) {
+                return String(error);
+            }
+        };
+        const body = {
+            messages: read(() =>
+                vectorSummary(
+                    vectorMessages(flow.gate.traffic),
+                    expectedIntensity,
+                ),
+            ),
+            store: await readApp(page, readVectors).catch(String),
+            canvas: await drawnBlocks(page)
+                .then((rows) =>
+                    rows.map((row) =>
+                        row
+                            .map((cell) =>
+                                cell === 'block'
+                                    ? '#'
+                                    : cell === 'none'
+                                      ? '.'
+                                      : '?',
+                            )
+                            .join(''),
+                    ),
+                )
+                .catch(String),
+        };
+        const file = info.outputPath('vector-traffic.json');
+        writeFileSync(file, JSON.stringify(body, null, 2));
+        await info
+            .attach('vector-traffic', {
+                path: file,
+                contentType: 'application/json',
+            })
+            .catch(() => undefined);
+    });
 
     for (const path of FLOW_PATHS) {
         test(`W5 ${path} | Intensity-only vectors of a cube without Stokes follow the channel`, async ({
@@ -1038,7 +1079,7 @@ test.describe('Workspace Vector Flow', () => {
             // The fixture gives blocks in channel 2 and none in channel 1, and the blocks are not the whole image.
             expect(countOf(blockMask(VECTOR_CHANNEL))).toBe(8 * 15);
             expect(countOf(blockMask(OTHER_CHANNEL))).toBe(0);
-            await buildVectorScene(page);
+            const applied = await buildVectorScene(page, flow.gate);
             const configured = {
                 file: CUBE,
                 channel: VECTOR_CHANNEL,
@@ -1055,7 +1096,8 @@ test.describe('Workspace Vector Flow', () => {
             };
             expect(await readApp(page, readVectors)).toMatchObject(configured);
             await expectVectorDialog(page);
-            await expectBlocks(page, VECTOR_CHANNEL);
+            await expectBlocks(page, VECTOR_CHANNEL, applied);
+            let shown = applied;
             const crops = () => [
                 { name: 'viewer', locator: page.getByTestId('viewer-div') },
                 { name: 'dialog', locator: vectorDialog(page) },
@@ -1089,6 +1131,7 @@ test.describe('Workspace Vector Flow', () => {
                     { intensitySource: 0, visible: true },
                     'vectorOverlayConfig',
                 );
+                shown = startTraffic(flow.gate);
                 const { atEnd } = await openUntouched(page, 'w5', readVectors);
                 await recorder.stage('restore-end', atEnd);
                 // The data comes later: only the settings are checked at the end of the restore.
@@ -1099,7 +1142,7 @@ test.describe('Workspace Vector Flow', () => {
                 );
                 // The dialog is open again, and shows the configuration of the overlay.
                 await expectVectorDialog(page);
-                await expectBlocks(page, VECTOR_CHANNEL);
+                await expectBlocks(page, VECTOR_CHANNEL, shown);
             }
             await recorder.stage(
                 'first-observation',
@@ -1109,23 +1152,25 @@ test.describe('Workspace Vector Flow', () => {
             );
             // Right before the first action, read once more without waiting: a response that came
             // after the first look must not have changed the store or the canvas.
-            await expectBlocksNow(page, VECTOR_CHANNEL);
+            await expectBlocksNow(page, VECTOR_CHANNEL, shown);
 
             // First action: the previous channel, which has no pixel above the threshold, then back.
             // The Animator is a tab behind the Image List in the default layout.
             await page
                 .locator('.flexlayout__tab_button', { hasText: 'Animator' })
                 .click();
+            const previous = startTraffic(flow.gate);
             await page.getByTestId('animator-previous-button').click();
-            await expectBlocks(page, OTHER_CHANNEL);
+            await expectBlocks(page, OTHER_CHANNEL, previous);
             await recorder.stage(
                 'other-channel',
                 await readApp(page, readVectors),
                 crops(),
                 ['viewer'],
             );
+            const next = startTraffic(flow.gate);
             await page.getByTestId('animator-next-button').click();
-            await expectBlocks(page, VECTOR_CHANNEL);
+            await expectBlocks(page, VECTOR_CHANNEL, next);
             expect(await readApp(page, readVectors)).toMatchObject(configured);
             await expectVectorDialog(page);
             await recorder.stage(
@@ -1133,6 +1178,8 @@ test.describe('Workspace Vector Flow', () => {
                 await readApp(page, readVectors),
                 crops(),
             );
+            // After the last screenshot: nothing that came since changed the overlay.
+            await expectBlocksNow(page, VECTOR_CHANNEL, next);
         });
     }
 
@@ -1141,7 +1188,7 @@ test.describe('Workspace Vector Flow', () => {
     test('W5 side | An open Vector Overlay dialog shows the settings that a restore applies', async ({
         page,
     }) => {
-        await buildVectorScene(page);
+        await buildVectorScene(page, flow.gate);
         await saveThroughUi(page, flow.database, 'w5-open');
         await newSession(page);
         await load(page, CUBE);
@@ -1150,8 +1197,11 @@ test.describe('Workspace Vector Flow', () => {
         await expect(
             vectorDialog(page).getByTestId('vector-field-threshold-toggle'),
         ).not.toBeChecked();
+        const opened = startTraffic(flow.gate);
         await openUntouched(page, 'w5-open', () => 0, { inNewSession: false });
-        await expectBlocks(page, VECTOR_CHANNEL);
+        await expectBlocks(page, VECTOR_CHANNEL, opened);
         await expectVectorDialog(page);
+        // After the last check of the dialog: nothing that came since changed the overlay.
+        await expectBlocksNow(page, VECTOR_CHANNEL, opened);
     });
 });

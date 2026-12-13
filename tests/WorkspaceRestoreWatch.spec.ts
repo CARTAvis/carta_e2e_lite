@@ -164,4 +164,38 @@ test.describe('Workspace Restore Watch', () => {
             page.getByTestId('workspace-recovery-skip-all-button'),
         ).toBeHidden();
     });
+
+    // The Recovery button is a second sign of a pause, beside the store. A look at it that sees
+    // it must fail the wait, whichever look it is. The page is wrapped so that only the look
+    // number `look` sees the button. The load itself ends without a pause.
+    for (const look of [1, 2, 3])
+        test(`W0 watch | fails when only look ${look} sees the Recovery button`, async ({
+            page,
+        }) => {
+            let looks = 0;
+            const wrapped = new Proxy(page, {
+                get(target, key) {
+                    if (key === 'getByTestId')
+                        return (id: string) =>
+                            id === 'workspace-recovery-skip-all-button'
+                                ? { isVisible: async () => ++looks === look }
+                                : target.getByTestId(id);
+                    const value = Reflect.get(target, key, target);
+                    return typeof value === 'function'
+                        ? value.bind(target)
+                        : value;
+                },
+            });
+            const watch = await watchRestore(wrapped, () => 0);
+            await startLoad(page, 'w0');
+            await expect(watch.ended()).rejects.toThrow('paused for Recovery');
+            expect(looks).toBeGreaterThanOrEqual(look);
+            expect(await isDisposed(page)).toBe(true);
+            // The load ended on its own: only the look saw a pause.
+            await expect
+                .poll(() =>
+                    page.evaluate(() => (window as any).app.isLoadingWorkspace),
+                )
+                .toBe(false);
+        });
 });

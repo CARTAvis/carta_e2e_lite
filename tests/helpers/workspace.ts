@@ -547,6 +547,8 @@ export interface GateMessage {
     regionId?: number;
     /** For a statistics requirement, how many statistics configs it asks for. */
     statsConfigs?: number;
+    /** The whole message, header included, for the events that {@link BackendGate.keepBodies} names. */
+    body?: Buffer;
 }
 
 /**
@@ -611,6 +613,7 @@ function describeMessage(
 export class BackendGate {
     private event: number | undefined;
     private held: Array<() => void> = [];
+    private kept = new Set<number>();
     /** Every message through the gate, in the order the page sent or was given it. Kept across reloads. */
     readonly traffic: GateMessage[] = [];
     get pending() {
@@ -622,6 +625,16 @@ export class BackendGate {
     }
     trafficSince(mark: number) {
         return this.traffic.slice(mark);
+    }
+    /** Keeps the whole message of each of these events in the traffic, from now on. */
+    keepBodies(...events: number[]) {
+        events.forEach((event) => this.kept.add(event));
+    }
+    private describe(direction: GateMessage['direction'], message: Buffer) {
+        const described = describeMessage(direction, message);
+        return this.kept.has(described.event)
+            ? { ...described, body: Buffer.from(message) }
+            : described;
     }
     arm(event: number) {
         this.event = event;
@@ -638,7 +651,7 @@ export class BackendGate {
             const server = socket.connectToServer();
             socket.onMessage((message) => {
                 if (Buffer.isBuffer(message) && message.length >= 8)
-                    this.traffic.push(describeMessage('sent', message));
+                    this.traffic.push(this.describe('sent', message));
                 server.send(message);
             });
             server.onMessage((message) => {
@@ -646,7 +659,7 @@ export class BackendGate {
                     Buffer.isBuffer(message) && message.length >= 8;
                 const send = () => {
                     if (isMessage)
-                        this.traffic.push(describeMessage('received', message));
+                        this.traffic.push(this.describe('received', message));
                     socket.send(message);
                 };
                 if (isMessage && message.readUInt16LE(0) === this.event)

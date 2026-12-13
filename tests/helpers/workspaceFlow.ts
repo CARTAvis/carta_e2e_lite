@@ -333,14 +333,16 @@ export async function watchRestore<T>(page: Page, atEnd: (app: any) => T) {
                 'workspace-recovery-skip-all-button',
             );
             const PAUSED = 'paused for Recovery';
+            // A Recovery button that one look sees is kept, as the store's pause is.
+            let paused = false;
             const phase = async () => {
                 const watch = await page.evaluate(() => {
                     const { phase, recovery } = (window as any).__flowWatch;
                     return { phase, recovery };
                 });
-                if (watch.recovery || (await recovery.isVisible()))
-                    return PAUSED;
-                return watch.phase;
+                if (paused || watch.recovery || (await recovery.isVisible()))
+                    paused = true;
+                return paused ? PAUSED : watch.phase;
             };
             const failOnRecovery = async () => {
                 if ((await phase()) === PAUSED) throw new Error(PAUSED);
