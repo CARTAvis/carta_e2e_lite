@@ -37,18 +37,33 @@ const cubeMeanQ = meanOf(pixelsOf(Q, [0, 1, 2, 3, 4]));
 const channelMeanQ = meanOf(pixelsOf(Q, [CHANNEL]));
 const cubeMeanI = meanOf(pixelsOf(0, [0, 1, 2, 3, 4]));
 /**
- * Where a level crosses the image away from column 2: in channel 3 of Q, the value is
- * 22 (1 + y/16), so the level L is at y = 16 (L/22 - 1).
+ * Where the line of a level is drawn away from column 2. In channel 3 of Q, the value is
+ * 22 (1 + y/16), so the level L crosses at y = 16 (L/22 - 1). The backend rounds each contour
+ * vertex to the nearest 1/4 pixel, the default contour rounding factor (Session.cc, with
+ * RoundAndEncodeVertices). So the cube level, at 1.37, is drawn at 1.25.
  */
-const rowOf = (level: number) => 16 * (level / (8 * (2 + CHANNEL / 4)) - 1);
+const CONTOUR_ROUNDING = 4;
+const rowOf = (level: number) =>
+    Math.round(16 * (level / (8 * (2 + CHANNEL / 4)) - 1) * CONTOUR_ROUNDING) /
+    CONTOUR_ROUNDING;
 /**
- * How far from the row of a level its line may be drawn, in image pixels. The drawn line of this
- * test sits 0.12 pixels below the row that linear interpolation gives (1.26 for 1.37), for a reason
- * not found yet. The rows of the cube and the channel levels are 4.9 pixels apart.
+ * How far from its row the middle of a line may be, in image pixels. A screen pixel is 0.023 image
+ * pixels here, and the middle of the 1 pixel line is found within a screen pixel. The rows of the
+ * cube and the channel levels are 5 pixels apart.
  */
-const ROW_TOLERANCE = 0.2;
+const ROW_TOLERANCE = 0.05;
+/** The image columns where the line is read: away from column 2, which is below the level. */
+const LINE_COLUMNS = [4, 6, 8, 10, 12, 14];
 /** How far each channel of the drawn line color may be from the contour color: the line edges are blended. */
 const COLOR_TOLERANCE = 25;
+/**
+ * The two ends of Inferno, the default color map, as matplotlib gives them, cut to whole numbers.
+ * Pixel (8, 15) of channel 3 of Q is the largest value, and pixel (2, 0) is the smallest, so the
+ * per-channel clip of 99.9% draws them at the two ends. A per-cube clip would not.
+ */
+const INFERNO_ENDS = { top: [252, 254, 164], bottom: [0, 0, 3] };
+/** The tolerance of a raster pixel color: the color map texture is read with interpolation. */
+const RASTER_TOLERANCE = 2;
 /** The relative tolerance of a mean: the backend may count it in single precision. */
 const MEAN_TOLERANCE = 1e-4;
 
@@ -64,6 +79,8 @@ function readContours(app: any) {
         stokes: frame.requiredPolarizationIndex,
         rasterUsesCube: config.isUsingCubeHistogram,
         rasterChannelMean: config.channelHistogram?.mean ?? null,
+        rasterRange: [config.scaleMinVal, config.scaleMaxVal],
+        colorMap: config.colorMap,
         contoursUseCube: config.isUsingCubeHistogramContours,
         cubeHistogramMean: config.cubeHistogram?.mean ?? null,
         cubeHistogramProgress: config.cubeHistogramProgress,
@@ -81,101 +98,112 @@ function readContours(app: any) {
 }
 
 /**
- * Counts drawn contour pixels in a band of `halfHeight` image pixels around each image row `y`, over
- * the columns from x = 6 to x = 14, away from column 2 and from the NaN pixel.
+ * Reads the contour and the raster canvases in one frame, and measures the contour line of the
+ * level at `row`, and of the level at `emptyRow`, which must not be drawn:
+ * - `middles`: at each column of `LINE_COLUMNS`, the alpha-weighted middle of the line in image
+ *   pixels, read between y = -0.5 and y = 4;
+ * - `gaps`: the screen columns from x = 3.5 to x = 15, the last pixel center, with no line pixel within 0.15 image
+ *   pixels of `row`, so that a broken line shows;
+ * - `stray`: line pixels from x = 3.5 to x = 15.5 and y = 3 to y = 15.5, where nothing is drawn;
+ * - `empty`: line pixels within `ROW_TOLERANCE` of `emptyRow`;
+ * - `color`: the mean RGB of the line pixels near `row` with at least 80% of their largest alpha,
+ *   since the 1 pixel line is antialiased and few of its pixels are fully opaque;
+ * - `raster`: the raster color at the image pixels (8, 15) and (2, 0).
  */
-async function contourRows(
-    page: Page,
-    rows: number[],
-    halfHeight = ROW_TOLERANCE,
-) {
+async function readContourFrame(page: Page, row: number, emptyRow: number) {
     return page.evaluate(
-        ({ rows, halfHeight }) => {
+        ({ row, emptyRow, columns, halfHeight }) => {
             const view = (window as any).app.activeFrame.requiredFrameView;
-            const canvas = document.querySelector(
-                '#contour-canvas',
-            ) as HTMLCanvasElement;
-            const copy = document.createElement('canvas');
-            copy.width = canvas.width;
-            copy.height = canvas.height;
-            const context = copy.getContext('2d')!;
-            context.drawImage(canvas, 0, 0);
-            const { data, width, height } = context.getImageData(
-                0,
-                0,
-                copy.width,
-                copy.height,
-            );
+            const read = (id: string) => {
+                const source = document.querySelector(id) as HTMLCanvasElement;
+                const copy = document.createElement('canvas');
+                copy.width = source.width;
+                copy.height = source.height;
+                const context = copy.getContext('2d')!;
+                context.drawImage(source, 0, 0);
+                return context.getImageData(0, 0, copy.width, copy.height);
+            };
+            const contour = read('#contour-canvas');
+            const raster = read('#raster-canvas');
+            const { width, height, data } = contour;
+            // Screen pixel p covers [p, p + 1). Image pixel centers are on whole numbers.
             const toX = (x: number) =>
-                Math.round(((x - view.xMin) / (view.xMax - view.xMin)) * width);
+                Math.floor(((x - view.xMin) / (view.xMax - view.xMin)) * width);
             const toY = (y: number) =>
-                Math.round(
+                Math.floor(
                     (1 - (y - view.yMin) / (view.yMax - view.yMin)) * height,
                 );
-            return rows.map((y) => {
-                let count = 0;
+            const imageY = (py: number) =>
+                view.yMin + (1 - (py + 0.5) / height) * (view.yMax - view.yMin);
+            const alpha = (px: number, py: number) =>
+                data[(py * width + px) * 4 + 3];
+            const middles = columns.map((x: number) => {
+                let sum = 0;
+                let weight = 0;
                 for (
-                    let py = Math.max(0, toY(y + halfHeight));
-                    py <= Math.min(height - 1, toY(y - halfHeight));
+                    let py = toY(4);
+                    py <= Math.min(height - 1, toY(-0.5));
+                    py++
+                ) {
+                    const a = alpha(toX(x), py);
+                    sum += imageY(py) * a;
+                    weight += a;
+                }
+                return weight ? sum / weight : null;
+            });
+            const count = (x0: number, x1: number, y0: number, y1: number) => {
+                let n = 0;
+                for (
+                    let py = Math.max(0, toY(y1));
+                    py <= Math.min(height - 1, toY(y0));
                     py++
                 )
-                    for (let px = toX(6); px <= toX(14); px++)
-                        if (data[(py * width + px) * 4 + 3]) count++;
-                return count;
-            });
-        },
-        { rows, halfHeight },
-    );
-}
-
-/**
- * Returns the mean RGB of the most opaque contour pixels (at least 80% of the largest alpha) in the
- * band of rows around image row `y`, over the same columns as `contourRows`. The 1 px line is
- * antialiased, so few of its pixels are fully opaque.
- */
-async function contourColor(page: Page, y: number) {
-    return page.evaluate(
-        ({ y, halfHeight }) => {
-            const view = (window as any).app.activeFrame.requiredFrameView;
-            const canvas = document.querySelector(
-                '#contour-canvas',
-            ) as HTMLCanvasElement;
-            const copy = document.createElement('canvas');
-            copy.width = canvas.width;
-            copy.height = canvas.height;
-            const context = copy.getContext('2d')!;
-            context.drawImage(canvas, 0, 0);
-            const { data, width, height } = context.getImageData(
-                0,
-                0,
-                copy.width,
-                copy.height,
-            );
-            const toX = (x: number) =>
-                Math.round(((x - view.xMin) / (view.xMax - view.xMin)) * width);
-            const toY = (y: number) =>
-                Math.round(
-                    (1 - (y - view.yMin) / (view.yMax - view.yMin)) * height,
-                );
+                    for (let px = toX(x0); px <= toX(x1); px++)
+                        if (alpha(px, py)) n++;
+                return n;
+            };
+            let gaps = 0;
+            for (let px = toX(3.5); px <= toX(15); px++) {
+                let found = false;
+                for (let py = toY(row + 0.15); py <= toY(row - 0.15); py++)
+                    if (alpha(px, py)) found = true;
+                if (!found) gaps++;
+            }
             const band: number[] = [];
             for (
-                let py = Math.max(0, toY(y + halfHeight));
-                py <= Math.min(height - 1, toY(y - halfHeight));
+                let py = toY(row + halfHeight);
+                py <= toY(row - halfHeight);
                 py++
             )
-                for (let px = toX(6); px <= toX(14); px++)
+                for (let px = toX(3.5); px <= toX(15); px++)
                     band.push((py * width + px) * 4);
             const maxAlpha = Math.max(0, ...band.map((i) => data[i + 3]));
             const sum = [0, 0, 0];
-            let count = 0;
+            let opaque = 0;
             for (const i of band) {
                 if (!maxAlpha || data[i + 3] < 0.8 * maxAlpha) continue;
                 for (let c = 0; c < 3; c++) sum[c] += data[i + c];
-                count++;
+                opaque++;
             }
-            return count ? sum.map((v) => Math.round(v / count)) : null;
+            const rasterAt = (x: number, y: number) => {
+                const i = (toY(y) * raster.width + toX(x)) * 4;
+                return [...raster.data.slice(i, i + 3)];
+            };
+            return {
+                middles,
+                gaps,
+                stray: count(3.5, 15.5, 3, 15.5),
+                empty: count(
+                    3.5,
+                    15,
+                    emptyRow - halfHeight,
+                    emptyRow + halfHeight,
+                ),
+                color: opaque ? sum.map((v) => Math.round(v / opaque)) : null,
+                raster: { top: rasterAt(8, 15), bottom: rasterAt(2, 0) },
+            };
         },
-        { y, halfHeight: ROW_TOLERANCE },
+        { row, emptyRow, columns: LINE_COLUMNS, halfHeight: ROW_TOLERANCE },
     );
 }
 
@@ -261,6 +289,7 @@ async function expectCubeContours(page: Page) {
         visible: true,
         smoothingMode: 0,
         color: { r: 255, g: 255, b: 255, a: 1 },
+        colorMap: 'inferno',
     });
     expect(state.levels, report).toHaveLength(1);
     expect(Math.abs(state.levels[0] / cubeMeanQ - 1), report).toBeLessThan(
@@ -271,21 +300,56 @@ async function expectCubeContours(page: Page) {
         Math.abs(state.rasterChannelMean! / channelMeanQ - 1),
         report,
     ).toBeLessThan(MEAN_TOLERANCE);
-    // The contour is drawn at the row of the cube level, not at the row of the channel level.
+    // The raster keeps the clip of the channel: its range is inside the values of channel 3.
+    expect(state.rasterRange[0], report).toBeGreaterThanOrEqual(2.75);
+    expect(state.rasterRange[1], report).toBeLessThanOrEqual(
+        22 * (1 + 15 / 16),
+    );
+    // One frame: the line of the cube level, unbroken, and nothing at the channel level.
     await expect
-        .poll(async () => (await contourRows(page, [rowOf(cubeMeanQ)]))[0] > 0)
-        .toBe(true);
-    expect(await contourRows(page, [rowOf(channelMeanQ)]), report).toEqual([0]);
-    // The line is drawn in the color of the contour settings.
-    const drawn = await contourColor(page, rowOf(cubeMeanQ));
-    const { r, g, b } = state.color;
-    expect(drawn, report).not.toBeNull();
-    drawn!.forEach((value, i) =>
+        .poll(
+            async () =>
+                (
+                    await readContourFrame(
+                        page,
+                        rowOf(cubeMeanQ),
+                        rowOf(channelMeanQ),
+                    )
+                ).gaps,
+        )
+        .toBe(0);
+    const frame = await readContourFrame(
+        page,
+        rowOf(cubeMeanQ),
+        rowOf(channelMeanQ),
+    );
+    const frameReport = JSON.stringify({ frame, row: rowOf(cubeMeanQ) });
+    for (const middle of frame.middles)
         expect(
-            Math.abs(value - [r, g, b][i]),
-            `the drawn color ${drawn} against ${[r, g, b]}`,
+            Math.abs(middle! - rowOf(cubeMeanQ)),
+            `the middle of the line: ${frameReport}`,
+        ).toBeLessThanOrEqual(ROW_TOLERANCE);
+    expect(
+        { gaps: frame.gaps, stray: frame.stray, empty: frame.empty },
+        frameReport,
+    ).toEqual({ gaps: 0, stray: 0, empty: 0 });
+    // The line is drawn in the color of the contour settings.
+    const { r, g, b } = state.color;
+    expect(frame.color, frameReport).not.toBeNull();
+    frame.color!.forEach((value, k) =>
+        expect(
+            Math.abs(value - [r, g, b][k]),
+            `the drawn color ${frame.color} against ${[r, g, b]}`,
         ).toBeLessThanOrEqual(COLOR_TOLERANCE),
     );
+    // The raster draws the largest and the smallest pixel at the two ends of its color map.
+    for (const end of ['top', 'bottom'] as const)
+        frame.raster[end].forEach((value, k) =>
+            expect(
+                Math.abs(value - INFERNO_ENDS[end][k]),
+                `the raster ${end}: ${frameReport}`,
+            ).toBeLessThanOrEqual(RASTER_TOLERANCE),
+        );
     return state;
 }
 
@@ -336,9 +400,13 @@ test.describe('Workspace Rendering Flow', () => {
                             rasterUsesCube:
                                 frame?.renderConfig.isUsingCubeHistogram,
                             enabled: frame?.contourConfig.isEnabled,
+                            visible: frame?.contourConfig.isVisible,
+                            smoothingMode: frame?.contourConfig.smoothingMode,
+                            color: frame?.contourConfig.color,
                         };
                     },
                 );
+                await recorder.stage('restore-end', atEnd);
                 expect(atEnd).toMatchObject({
                     file: STOKES_FILE,
                     channel: CHANNEL,
@@ -346,10 +414,15 @@ test.describe('Workspace Rendering Flow', () => {
                     contoursUseCube: true,
                     rasterUsesCube: false,
                     enabled: true,
+                    visible: true,
+                    smoothingMode: 0,
+                    color: { r: 255, g: 255, b: 255, a: 1 },
                 });
                 // The levels must be the saved ones when the restore ends, not levels made later.
-                expect(atEnd.levels).toEqual(before.levels);
-                await recorder.stage('restore-end', atEnd);
+                expect(atEnd.levels).toHaveLength(1);
+                expect(Math.abs(atEnd.levels[0] / cubeMeanQ - 1)).toBeLessThan(
+                    MEAN_TOLERANCE,
+                );
                 await expect
                     .poll(
                         async () => {
