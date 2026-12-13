@@ -47,6 +47,8 @@ const rowOf = (level: number) => 16 * (level / (8 * (2 + CHANNEL / 4)) - 1);
  * not found yet. The rows of the cube and the channel levels are 4.9 pixels apart.
  */
 const ROW_TOLERANCE = 0.2;
+/** How far each channel of the drawn line color may be from the contour color: the line edges are blended. */
+const COLOR_TOLERANCE = 25;
 /** The relative tolerance of a mean: the backend may count it in single precision. */
 const MEAN_TOLERANCE = 1e-4;
 
@@ -126,6 +128,57 @@ async function contourRows(
     );
 }
 
+/**
+ * Returns the mean RGB of the most opaque contour pixels (at least 80% of the largest alpha) in the
+ * band of rows around image row `y`, over the same columns as `contourRows`. The 1 px line is
+ * antialiased, so few of its pixels are fully opaque.
+ */
+async function contourColor(page: Page, y: number) {
+    return page.evaluate(
+        ({ y, halfHeight }) => {
+            const view = (window as any).app.activeFrame.requiredFrameView;
+            const canvas = document.querySelector(
+                '#contour-canvas',
+            ) as HTMLCanvasElement;
+            const copy = document.createElement('canvas');
+            copy.width = canvas.width;
+            copy.height = canvas.height;
+            const context = copy.getContext('2d')!;
+            context.drawImage(canvas, 0, 0);
+            const { data, width, height } = context.getImageData(
+                0,
+                0,
+                copy.width,
+                copy.height,
+            );
+            const toX = (x: number) =>
+                Math.round(((x - view.xMin) / (view.xMax - view.xMin)) * width);
+            const toY = (y: number) =>
+                Math.round(
+                    (1 - (y - view.yMin) / (view.yMax - view.yMin)) * height,
+                );
+            const band: number[] = [];
+            for (
+                let py = Math.max(0, toY(y + halfHeight));
+                py <= Math.min(height - 1, toY(y - halfHeight));
+                py++
+            )
+                for (let px = toX(6); px <= toX(14); px++)
+                    band.push((py * width + px) * 4);
+            const maxAlpha = Math.max(0, ...band.map((i) => data[i + 3]));
+            const sum = [0, 0, 0];
+            let count = 0;
+            for (const i of band) {
+                if (!maxAlpha || data[i + 3] < 0.8 * maxAlpha) continue;
+                for (let c = 0; c < 3; c++) sum[c] += data[i + c];
+                count++;
+            }
+            return count ? sum.map((v) => Math.round(v / count)) : null;
+        },
+        { y, halfHeight: ROW_TOLERANCE },
+    );
+}
+
 /** Builds the scene of W4: Q channel 3 with a per-channel raster and per-cube Mean-sigma contours, the dialog closed. */
 async function buildContourScene(page: Page) {
     await new PlaywrightDevPage(page).goto();
@@ -176,6 +229,15 @@ async function buildContourScene(page: Page) {
             return state.progress === 1 && state.vertices > 0;
         })
         .toBe(true);
+    // Draw the line in white, not in the default green, so that a restore that drops the color shows.
+    await dialog.getByTestId('contour-dailog-styling-tab-title').click();
+    await dialog
+        .getByRole('tabpanel', { name: 'Styling' })
+        .locator('.color-swatch-button')
+        .click();
+    await page.getByTitle('#FFFFFF').click();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
     await page.getByTestId('contour-dialog-header-close-button').click();
     await expect(dialog).toBeHidden();
     await page.mouse.move(0, 0);
@@ -198,6 +260,7 @@ async function expectCubeContours(page: Page) {
         enabled: true,
         visible: true,
         smoothingMode: 0,
+        color: { r: 255, g: 255, b: 255, a: 1 },
     });
     expect(state.levels, report).toHaveLength(1);
     expect(Math.abs(state.levels[0] / cubeMeanQ - 1), report).toBeLessThan(
@@ -213,6 +276,16 @@ async function expectCubeContours(page: Page) {
         .poll(async () => (await contourRows(page, [rowOf(cubeMeanQ)]))[0] > 0)
         .toBe(true);
     expect(await contourRows(page, [rowOf(channelMeanQ)]), report).toEqual([0]);
+    // The line is drawn in the color of the contour settings.
+    const drawn = await contourColor(page, rowOf(cubeMeanQ));
+    const { r, g, b } = state.color;
+    expect(drawn, report).not.toBeNull();
+    drawn!.forEach((value, i) =>
+        expect(
+            Math.abs(value - [r, g, b][i]),
+            `the drawn color ${drawn} against ${[r, g, b]}`,
+        ).toBeLessThanOrEqual(COLOR_TOLERANCE),
+    );
     return state;
 }
 
@@ -286,7 +359,9 @@ test.describe('Workspace Rendering Flow', () => {
                         { timeout: 20_000 },
                     )
                     .toBe(true);
-                await expectCubeContours(page);
+                expect((await expectCubeContours(page)).color).toEqual(
+                    before.color,
+                );
             }
             const firstObservation = await readApp(page, readContours);
             await recorder.stage(
@@ -325,7 +400,9 @@ test.describe('Workspace Rendering Flow', () => {
             // Opening the dialog changes neither the levels nor the drawing.
             expect(opened.levels).toEqual(firstObservation.levels);
             await page.mouse.move(0, 0);
-            await expectCubeContours(page);
+            expect((await expectCubeContours(page)).color).toEqual(
+                before.color,
+            );
             await recorder.stage('after-open', opened, [
                 ...crops(),
                 { name: 'dialog', locator: dialog },

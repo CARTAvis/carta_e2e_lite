@@ -38,7 +38,8 @@ export const WORKSPACE_VERSION = 2;
 /**
  * Sets up the page for a flow test: in-memory preferences, the workspace proxy that checks each
  * save with the worker's real backend, and a gate on the WebSocket that records the traffic. The
- * gate is released after the test, also when it fails.
+ * gate is released after the test, also when it fails. A failed test also keeps a viewport
+ * screenshot as `failure-viewport.png`.
  */
 export function useFlowPage() {
     const context: {
@@ -56,7 +57,20 @@ export function useFlowPage() {
         context.gate = new BackendGate();
         await context.gate.install(page);
     });
-    test.afterEach(() => context.gate?.release());
+    test.afterEach(async ({ page }, info) => {
+        context.gate?.release();
+        // Keep what the page showed when the test failed. Playwright keeps only the trace.
+        if (info.status !== info.expectedStatus) {
+            const file = info.outputPath('failure-viewport.png');
+            await page.screenshot({ path: file }).catch(() => undefined);
+            await info
+                .attach('failure-viewport', {
+                    path: file,
+                    contentType: 'image/png',
+                })
+                .catch(() => undefined);
+        }
+    });
     return context;
 }
 
