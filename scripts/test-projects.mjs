@@ -36,6 +36,7 @@ const testGroups = [
             '**/WorkspaceFullState.spec.ts',
             '**/WorkspaceRegionFlow.spec.ts',
             '**/WorkspaceRendering.spec.ts',
+            '**/WorkspaceRestoreWatch.spec.ts',
             '**/WorkspaceRoundTrip.spec.ts',
             '**/WorkspaceSnapshot.spec.ts',
             '**/WorkspaceStorage.spec.ts',

@@ -256,6 +256,303 @@ async function plotColorCount(
         return count;
     }, rgb);
 }
+/**
+ * The pixels of a catalog plot at points given in data units. The plot area comes from the plot
+ * component. The x range comes from the caller, and so does the y range of a scatter. A histogram
+ * uses the y axis of its chart. The canvases of the plot are drawn into one
+ * image first, at their places on the screen, so the WebGL points of a scatter and its axes are
+ * read together. Returns the [r, g, b, a] of the 5 x 5 pixels around each point, and whether the
+ * point is on the edge of the plot area.
+ */
+async function plotPixels(
+    page: Page,
+    type: 'histogram' | 'scatter',
+    points: { x: number; y: number }[],
+    xRange: number[],
+    yRange?: number[],
+) {
+    return plot(page, type).evaluate(
+        (element, { type, points, xRange, yRange }) => {
+            const key = Object.keys(element).find((k) =>
+                k.startsWith('__reactFiber'),
+            )!;
+            let fiber = (element as any)[key];
+            while (fiber && !fiber.stateNode?.histogramInteraction)
+                fiber = fiber.return;
+            const component = fiber?.stateNode;
+            if (!component) throw new Error('No catalog plot component');
+            const chart = component.histogramPlotRef;
+            const area =
+                type === 'histogram'
+                    ? chart?.chartArea
+                    : component.scatterChartArea;
+            const canvases = [...element.querySelectorAll('canvas')].filter(
+                (canvas) => canvas.width && canvas.height,
+            );
+            // The plot area is given in the pixels of the canvas that draws the bars or points.
+            const reference =
+                type === 'histogram'
+                    ? chart?.canvas
+                    : canvases.find((canvas) => !canvas.getContext('2d'));
+            if (!area || !reference)
+                throw new Error('The plot has no plot area');
+            const origin = reference.getBoundingClientRect();
+            const image = document.createElement('canvas');
+            image.width = reference.width;
+            image.height = reference.height;
+            const context = image.getContext('2d')!;
+            for (const canvas of canvases) {
+                const box = canvas.getBoundingClientRect();
+                context.drawImage(
+                    canvas,
+                    box.left - origin.left,
+                    box.top - origin.top,
+                );
+            }
+            console.log(
+                'DEBUGIMG ' +
+                    type +
+                    ' ' +
+                    JSON.stringify({
+                        area,
+                        canvases: canvases.map((c) => [
+                            c.width,
+                            c.height,
+                            c.getBoundingClientRect().left - origin.left,
+                            c.getBoundingClientRect().top - origin.top,
+                            c === reference,
+                        ]),
+                    }) +
+                    ' ' +
+                    image.toDataURL(),
+            );
+            const { data } = context.getImageData(
+                0,
+                0,
+                image.width,
+                image.height,
+            );
+            // Without `yRange`, use the y axis of the chart, which may be logarithmic.
+            const log = !yRange && chart.scales.y.type === 'logarithmic';
+            const f = log ? Math.log10 : (value: number) => value;
+            const [yMin, yMax] = (
+                yRange ?? [chart.scales.y.min, chart.scales.y.max]
+            ).map(f);
+            return points.map(({ x, y }) => {
+                const px =
+                    area.left +
+                    ((x - xRange[0]) / (xRange[1] - xRange[0])) *
+                        (area.right - area.left);
+                const py =
+                    area.top +
+                    (1 - (f(y) - yMin) / (yMax - yMin)) *
+                        (area.bottom - area.top);
+                // A pixel i covers [i, i + 1), so the point is in pixel floor(p). A point within 3
+                // pixels of the edge of the plot area is cut by the area, and the axis lines cover
+                // most of it. Read such a point 1 pixel inside, and mark it.
+                const cx = Math.min(
+                    Math.max(Math.floor(px), Math.ceil(area.left) + 1),
+                    Math.floor(area.right) - 2,
+                );
+                const cy = Math.min(
+                    Math.max(Math.floor(py), Math.ceil(area.top) + 1),
+                    Math.floor(area.bottom) - 2,
+                );
+                // The 5 x 5 pixels around the point: a whole point, or the inside of a bar.
+                const pixels: number[][] = [];
+                for (let dy = -2; dy <= 2; dy++)
+                    for (let dx = -2; dx <= 2; dx++) {
+                        const i = ((cy + dy) * image.width + cx + dx) * 4;
+                        pixels.push([
+                            data[i],
+                            data[i + 1],
+                            data[i + 2],
+                            data[i + 3],
+                        ]);
+                    }
+                const edge =
+                    px < area.left + 3 ||
+                    px > area.right - 3 ||
+                    py < area.top + 3 ||
+                    py > area.bottom - 3;
+                return { pixels, edge };
+            });
+        },
+        { type, points, xRange, yRange },
+    );
+}
+
+/**
+ * The inside of a filled bar or point has no anti-aliasing. Its color differs from the color it was
+ * drawn with only by the rounding of the alpha round trip of the canvas: 1 for an alpha of 0.5, so
+ * 2 leaves room. The selection red and the source blue differ by more than 80 in each channel.
+ */
+const INSIDE_TOLERANCE = 2;
+/**
+ * Names the color of the 5 x 5 pixels around a point: the color name that most of them have, other
+ * than `none`, if at least 3 of them have it. A point is a circle 5 pixels across with soft
+ * edges, so about 9 of its pixels have the full color, and a grid line of the plot can cover a
+ * row and a column of them. A single pixel of the right color is not enough. A point on the edge
+ * of the plot area that is not red is named `blue/edge` when 2 of its pixels have the blue hue. A pixel is `red` for
+ * the selection color, `blue/<alpha>` for the bar or point color with its alpha to one decimal,
+ * and `none` for anything else, such as a soft edge or a grid line.
+ */
+function plotColor({ pixels, edge }: { pixels: number[][]; edge: boolean }) {
+    const votes = new Map<string, number>();
+    for (const name of pixels.map(pixelColor))
+        if (name !== 'none') votes.set(name, (votes.get(name) ?? 0) + 1);
+    const [name, count] = [...votes].sort((a, b) => b[1] - a[1])[0] ?? [
+        'none',
+        0,
+    ];
+    // Name a point on the edge by its hue only: its alpha depends on how much of it is covered.
+    if (count >= 3) return edge && name.startsWith('blue') ? 'blue/edge' : name;
+    // Most of a point on the edge is under the axis lines. Its uncovered pixels have the hue of the
+    // point at a lower alpha: name 2 of them `blue/edge`.
+    const hue = (pixel: number[]) => {
+        const top = Math.max(...pixel.slice(0, 3));
+        return (
+            pixel[3] > 0 &&
+            top > 0 &&
+            [0, 1, 2].every(
+                (c) => Math.abs(pixel[c] / top - BAR_RGB[c] / 176) <= 0.05,
+            )
+        );
+    };
+    if (edge && pixels.filter(hue).length >= 2) return 'blue/edge';
+    return 'none';
+}
+function pixelColor([r, g, b, a]: number[]) {
+    const near = (rgb: number[]) =>
+        Math.abs(r - rgb[0]) <= INSIDE_TOLERANCE &&
+        Math.abs(g - rgb[1]) <= INSIDE_TOLERANCE &&
+        Math.abs(b - rgb[2]) <= INSIDE_TOLERANCE;
+    if (a >= 254 && near(SELECTED_RGB)) return 'red';
+    if (a && near(BAR_RGB)) return `blue/${Math.round((a / 255) * 10) / 10}`;
+    return 'none';
+}
+
+/**
+ * Checks each bar of the Flux histogram of `sources` against the fixture. CARTA makes
+ * ceil(sqrt(n)) equal bins over 1.001 times the Flux range. A bar with a selected source is red.
+ * The other bars are blue, at half alpha while there is a selection. Above each bar, there is no
+ * bar color.
+ */
+async function expectHistogramBars(
+    page: Page,
+    sources: typeof linked,
+    selected: string[],
+) {
+    const flux = sources.map((source) => source.flux);
+    const start = Math.min(...flux);
+    const bins = Math.ceil(Math.sqrt(flux.length));
+    const size = ((Math.max(...flux) - start) * 1.001) / bins;
+    const counts = Array.from({ length: bins }, () => 0);
+    const hasSelected = counts.map(() => false);
+    for (const source of sources) {
+        const bin = Math.min(
+            Math.floor((source.flux - start) / size),
+            bins - 1,
+        );
+        counts[bin]++;
+        if (selected.includes(source.name)) hasSelected[bin] = true;
+    }
+    // The counts go on a logarithmic axis from 0.5, as CARTA draws a histogram by default. Read
+    // each bar halfway up, on that axis, and 1.6 times its count above it, where that is on the
+    // axis.
+    const axis = await plot(page, 'histogram').evaluate((element) => {
+        const key = Object.keys(element).find((k) =>
+            k.startsWith('__reactFiber'),
+        )!;
+        let fiber = (element as any)[key];
+        while (fiber && !fiber.stateNode?.histogramInteraction)
+            fiber = fiber.return;
+        const y = fiber?.stateNode?.histogramPlotRef?.scales?.y;
+        return { type: y?.type, min: y?.min, max: y?.max };
+    });
+    expect({ type: axis.type, min: axis.min }, 'the count axis').toEqual({
+        type: 'logarithmic',
+        min: 0.5,
+    });
+    const hasAbove = counts.map((count) => count * 1.6 < axis.max);
+    const pixels = await plotPixels(
+        page,
+        'histogram',
+        counts.flatMap((count, bin) => [
+            { x: start + (bin + 0.5) * size, y: Math.sqrt(0.5 * count) },
+            { x: start + (bin + 0.5) * size, y: count * 1.6 },
+        ]),
+        [start, start + bins * size],
+    );
+    const unselected = selected.length ? 'blue/0.5' : 'blue/1';
+    expect(
+        counts.map((count, bin) => ({
+            bin,
+            count,
+            inside: plotColor(pixels[2 * bin]),
+            above: hasAbove[bin] ? plotColor(pixels[2 * bin + 1]) : 'not read',
+        })),
+        'the histogram bars',
+    ).toEqual(
+        counts.map((count, bin) => ({
+            bin,
+            count,
+            inside: !count ? 'none' : hasSelected[bin] ? 'red' : unselected,
+            above: hasAbove[bin] ? 'none' : 'not read',
+        })),
+    );
+}
+
+/**
+ * Checks the point of each source in the Flux against Size scatter. The axes span the Flux and the
+ * Size range of `sources`. A selected point is red. The others are blue, at an alpha of 0.7 while
+ * there is a selection. Points at the same place add up their alpha. A point in a corner of the
+ * plot area is under two axis lines, so the user does not see it: it must not be selected, and it
+ * is not read.
+ */
+async function expectScatterPoints(
+    page: Page,
+    sources: typeof linked,
+    selected: string[],
+) {
+    const range = (values: number[]) => [
+        Math.min(...values),
+        Math.max(...values),
+    ];
+    const fluxRange = range(sources.map((source) => source.flux));
+    const sizeRange = range(sources.map((source) => source.size));
+    const corners = sources.filter(
+        (source) =>
+            fluxRange.includes(source.flux) && sizeRange.includes(source.size),
+    );
+    expect(
+        corners.filter((source) => selected.includes(source.name)),
+        'no selected source is in a corner of the plot',
+    ).toEqual([]);
+    sources = sources.filter((source) => !corners.includes(source));
+    const pixels = await plotPixels(
+        page,
+        'scatter',
+        sources.map((source) => ({ x: source.flux, y: source.size })),
+        fluxRange,
+        sizeRange,
+    );
+    const alpha = selected.length ? 0.7 : 1;
+    const expected = sources.map((source, i) => {
+        if (selected.includes(source.name)) return 'red';
+        if (pixels[i].edge) return 'blue/edge';
+        // Points at the same place are never on an edge here.
+        const same = sources.filter(
+            (other) => other.flux === source.flux && other.size === source.size,
+        ).length;
+        return `blue/${Math.round((1 - (1 - alpha) ** same) * 10) / 10}`;
+    });
+    expect(
+        sources.map((source, i) => [source.name, plotColor(pixels[i])]),
+        'the scatter points',
+    ).toEqual(sources.map((source, i) => [source.name, expected[i]]));
+}
+
 /** The right edge of the rightmost histogram bar, in CSS pixels from the top left of the canvas. */
 async function topBar(page: Page) {
     return plot(page, 'histogram')
@@ -455,6 +752,8 @@ async function buildLinkedScene(page: Page) {
     await expect
         .poll(async () => (await linkedState(page)).selectedNames)
         .toEqual(topBinNames);
+    // Move the mouse off the bar, so that the bar is not drawn hovered.
+    await page.mouse.move(0, 0);
 }
 
 /** The checks that hold while the top bin is selected, both before the save and after the restore. */
@@ -527,9 +826,9 @@ async function expectLinkedSelection(page: Page) {
     await expect(
         plotWidget(page, 'scatter').getByTestId('catalog-plot-info'),
     ).toContainText(magStatistic(topBin));
-    expect(await plotColorCount(page, 'scatter', SELECTED_RGB)).toBeGreaterThan(
-        0,
-    );
+    await expect(() => expectScatterPoints(page, kept, topBinNames)).toPass({
+        timeout: 10_000,
+    });
     // The scatter is in front of the X profile, which keeps its own tab behind it.
     expect(await stackTabs(page, 'X Profile')).toEqual([
         { title: 'X Profile: Cursor', active: false },
@@ -548,9 +847,7 @@ test.describe('Workspace Catalog Flow', () => {
             const recorder = new FlowRecorder(page, info, path);
             await buildLinkedScene(page);
             await expectLinkedSelection(page);
-            expect(
-                await plotColorCount(page, 'histogram', SELECTED_RGB),
-            ).toBeGreaterThan(0);
+            await expectHistogramBars(page, kept, topBinNames);
             const crops = () => [
                 { name: 'viewer', locator: page.getByTestId('viewer-div') },
                 { name: 'table', locator: catalog(page) },
@@ -609,9 +906,9 @@ test.describe('Workspace Catalog Flow', () => {
                 await recorder.stage('restore-end', atEnd);
                 // The checks below only read the app, and wait for the rows and the overlay to arrive.
                 await expectLinkedSelection(page);
-                expect(
-                    await plotColorCount(page, 'histogram', SELECTED_RGB),
-                ).toBeGreaterThan(0);
+                await expect(() =>
+                    expectHistogramBars(page, kept, topBinNames),
+                ).toPass({ timeout: 10_000 });
             }
             await recorder.stage(
                 'first-observation',
@@ -665,7 +962,10 @@ test.describe('Workspace Catalog Flow', () => {
             expect(await overlayColorAt(page, topBin, SELECTED_RGB)).toEqual([
                 0, 0,
             ]);
-            expect(await plotColorCount(page, 'scatter', SELECTED_RGB)).toBe(0);
+            // The scatter keeps every source, now all 40, and none is selected.
+            await expect(() => expectScatterPoints(page, linked, [])).toPass({
+                timeout: 10_000,
+            });
             expect(
                 (await tableRows(catalog(page))).filter((row) => row.selected),
             ).toEqual([]);

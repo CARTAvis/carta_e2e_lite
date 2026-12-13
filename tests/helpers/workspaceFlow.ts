@@ -39,7 +39,7 @@ export const WORKSPACE_VERSION = 2;
  * Sets up the page for a flow test: in-memory preferences, the workspace proxy that checks each
  * save with the worker's real backend, and a gate on the WebSocket that records the traffic. The
  * gate is released after the test, also when it fails. A failed test also keeps a viewport
- * screenshot as `failure-viewport.png`.
+ * screenshot as `failure-viewport.png`, and the stages that it passed as `flow-stages`.
  */
 export function useFlowPage() {
     const context: {
@@ -59,8 +59,21 @@ export function useFlowPage() {
     });
     test.afterEach(async ({ page }, info) => {
         context.gate?.release();
-        // Keep what the page showed when the test failed. Playwright keeps only the trace.
+        await page
+            .evaluate(() => (window as any).__flowWatch?.dispose())
+            .catch(() => undefined);
+        // Keep what the page showed when the test failed, and the stages that the flow passed.
+        // Playwright keeps only the trace.
         if (info.status !== info.expectedStatus) {
+            const stages = recorders.get(info)?.stages ?? [];
+            await info.attach('flow-stages', {
+                body: JSON.stringify(
+                    { passed: stages, last: stages.at(-1) ?? null },
+                    null,
+                    2,
+                ),
+                contentType: 'application/json',
+            });
             const file = info.outputPath('failure-viewport.png');
             await page.screenshot({ path: file }).catch(() => undefined);
             await info
@@ -74,60 +87,136 @@ export function useFlowPage() {
     return context;
 }
 
+/** The recorder of each running test, so that a failed test can list the stages it passed. */
+const recorders = new WeakMap<TestInfo, FlowRecorder>();
+
 /**
  * Records what a flow sees at its stages: the state as JSON, a viewport screenshot, and crops of
- * it. The crops come from the viewport screenshot, so that no element scrolls into view.
+ * that same screenshot. A stage writes its files before the test checks anything, so a failed
+ * check keeps the state that made it fail. The crops are cut from the one viewport image, so they
+ * show the same frame, and no element scrolls into view.
  */
 export class FlowRecorder {
-    readonly stages: { name: string; state: unknown }[] = [];
+    readonly stages: string[] = [];
     constructor(
         readonly page: Page,
         readonly info: TestInfo,
         readonly path: FlowPath,
-    ) {}
+    ) {
+        recorders.set(info, this);
+    }
 
-    async stage(name: string, state: unknown, crops: Crop[] = []) {
+    /**
+     * Records the stage `name`. Each crop in `compare` is then compared with its PNG baseline,
+     * `<flow>-<path>-<stage>-<crop>.png`.
+     */
+    async stage(
+        name: string,
+        state: unknown,
+        crops: Crop[] = [],
+        compare: string[] = [],
+    ) {
         const copy = structuredClone(state);
-        this.stages.push({ name, state: copy });
         const statePath = this.info.outputPath(`${name}-state.json`);
         writeFileSync(statePath, JSON.stringify(copy, null, 2));
         await this.info.attach(`${name}-state`, {
             path: statePath,
             contentType: 'application/json',
         });
+        // Read the places of the crops first. boundingBox does not scroll.
+        const viewport = this.page.viewportSize()!;
+        const clips: { name: string; clip: Clip }[] = [];
+        for (const crop of crops) {
+            const box = (await crop.locator.count())
+                ? await crop.locator.first().boundingBox()
+                : null;
+            const clip = box && clipInside(box, viewport);
+            if (clip) clips.push({ name: crop.name, clip });
+            else
+                expect(
+                    compare,
+                    `the crop ${crop.name} of ${name} is on the screen`,
+                ).not.toContain(crop.name);
+        }
+        const shot = await this.page.screenshot({ animations: 'disabled' });
         const shotPath = this.info.outputPath(`${name}-viewport.png`);
-        await this.page.screenshot({ animations: 'disabled', path: shotPath });
+        writeFileSync(shotPath, shot);
         await this.info.attach(`${name}-viewport`, {
             path: shotPath,
             contentType: 'image/png',
         });
-        for (const crop of crops) {
-            if (!(await crop.locator.count())) continue;
-            const box = await crop.locator.first().boundingBox();
-            if (!box || box.width < 1 || box.height < 1) continue;
-            const viewport = this.page.viewportSize()!;
-            const x = Math.max(0, Math.floor(box.x));
-            const y = Math.max(0, Math.floor(box.y));
-            const clip = {
-                x,
-                y,
-                width: Math.min(viewport.width - x, Math.ceil(box.width)),
-                height: Math.min(viewport.height - y, Math.ceil(box.height)),
-            };
-            if (clip.width < 1 || clip.height < 1) continue;
-            const cropPath = this.info.outputPath(`${name}-${crop.name}.png`);
-            await this.page.screenshot({
-                clip,
-                animations: 'disabled',
-                path: cropPath,
-            });
-            await this.info.attach(`${name}-${crop.name}`, {
+        const flow = this.info.title.split(' ')[0];
+        for (const { name: cropName, clip } of clips) {
+            const png = await cropPng(this.page, shot, clip);
+            const cropPath = this.info.outputPath(`${name}-${cropName}.png`);
+            writeFileSync(cropPath, png);
+            await this.info.attach(`${name}-${cropName}`, {
                 path: cropPath,
                 contentType: 'image/png',
             });
+            if (compare.includes(cropName))
+                expect(
+                    png,
+                    `${name} ${cropName} matches its baseline`,
+                ).toMatchSnapshot(
+                    `${flow}-${this.path}-${name}-${cropName}.png`,
+                );
         }
+        this.stages.push(name);
         return copy;
     }
+}
+
+type Clip = { x: number; y: number; width: number; height: number };
+
+/** Returns the part of `box` that is inside the viewport, in whole pixels, or undefined. */
+function clipInside(box: Clip, viewport: { width: number; height: number }) {
+    const x = Math.max(0, Math.floor(box.x));
+    const y = Math.max(0, Math.floor(box.y));
+    const clip = {
+        x,
+        y,
+        width: Math.min(viewport.width, Math.ceil(box.x + box.width)) - x,
+        height: Math.min(viewport.height, Math.ceil(box.y + box.height)) - y,
+    };
+    return clip.width >= 1 && clip.height >= 1 ? clip : undefined;
+}
+
+/**
+ * Cuts `clip` out of the PNG `png`, in the browser, and returns it as a PNG. The page is used
+ * only to decode and encode the image. Nothing on it changes.
+ */
+async function cropPng(page: Page, png: Buffer, clip: Clip) {
+    const base64 = await page.evaluate(
+        async ({ data, clip }) => {
+            const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+            const bitmap = await createImageBitmap(
+                new Blob([bytes], { type: 'image/png' }),
+                { colorSpaceConversion: 'none', premultiplyAlpha: 'none' },
+            );
+            const canvas = new OffscreenCanvas(clip.width, clip.height);
+            canvas
+                .getContext('2d')!
+                .drawImage(
+                    bitmap,
+                    clip.x,
+                    clip.y,
+                    clip.width,
+                    clip.height,
+                    0,
+                    0,
+                    clip.width,
+                    clip.height,
+                );
+            const blob = await canvas.convertToBlob({ type: 'image/png' });
+            const out = new Uint8Array(await blob.arrayBuffer());
+            let text = '';
+            for (const byte of out) text += String.fromCharCode(byte);
+            return btoa(text);
+        },
+        { data: png.toString('base64'), clip },
+    );
+    return Buffer.from(base64, 'base64');
 }
 
 /**
@@ -146,14 +235,125 @@ export async function saveThroughUi(
     return structuredClone(workspace);
 }
 
+/** The phases of a restore that `watchRestore` reports. */
+export type RestorePhase = 'waiting' | 'loading' | 'ended' | 'error';
+
+/**
+ * Watches the next workspace load of the page, and reads `atEnd(app)` at the moment it ends.
+ *
+ * The watch listens to `app.isLoadingWorkspace` through MobX, in the same task that changes it.
+ * When it turns false, `atEnd` runs as soon as the action that ended the load is over, before any
+ * MobX reaction, microtask or other task runs. So it reads the store as the restore left it.
+ * React has not rendered that state yet: `atEnd` must not read the DOM. Later data, such as
+ * tiles or contours that the backend sends, is not there yet either.
+ *
+ * `atEnd` must not use names from outside its own body. It is sent to the page as source text.
+ */
+export async function watchRestore<T>(page: Page, atEnd: (app: any) => T) {
+    await page.evaluate((source) => {
+        const read = (0, eval)(`(${source})`);
+        const w = window as any;
+        w.__flowWatch?.dispose();
+        const app = w.app;
+        const mobx = (globalThis as any).__mobxGlobals;
+        const admin =
+            app &&
+            app[
+                Object.getOwnPropertySymbols(app).find(
+                    (key) => key.description === 'mobx administration',
+                )!
+            ];
+        const loading = admin?.values_?.get('isLoadingWorkspace');
+        if (!mobx?.pendingReactions || !loading?.observe_)
+            throw new Error(
+                'The page does not let the test watch app.isLoadingWorkspace',
+            );
+        const watch: any = (w.__flowWatch = {
+            phase: app.isLoadingWorkspace ? 'error' : 'waiting',
+            error: app.isLoadingWorkspace
+                ? 'A workspace load was already running'
+                : undefined,
+            atEnd: undefined,
+            disposed: false,
+        });
+        const finish = () => {
+            try {
+                watch.atEnd = JSON.parse(JSON.stringify(read(app)));
+                watch.phase = 'ended';
+            } catch (error: any) {
+                watch.error = String(error?.stack ?? error);
+                watch.phase = 'error';
+            }
+            watch.dispose();
+        };
+        const stop = loading.observe_((change: any) => {
+            if (change.newValue) {
+                if (watch.phase === 'waiting') watch.phase = 'loading';
+            } else if (watch.phase === 'loading') {
+                watch.phase = 'finishing';
+                // MobX runs its pending reactions when the outermost action ends. Put the read
+                // first, so it sees the state before any reaction changes it.
+                if (mobx.inBatch > 0)
+                    mobx.pendingReactions.unshift({ runReaction_: finish });
+                else finish();
+            }
+        });
+        watch.dispose = () => {
+            stop();
+            watch.disposed = true;
+        };
+    }, atEnd.toString());
+    return {
+        /**
+         * Waits for the load to end and returns what `atEnd` read. Fails when the load does not
+         * start within `startTimeout`, when it pauses for Recovery, when it does not end within
+         * `endTimeout`, or when `atEnd` throws. The watch is removed in each case.
+         */
+        async ended({ startTimeout = 10_000, endTimeout = 60_000 } = {}) {
+            const recovery = page.getByTestId(
+                'workspace-recovery-skip-all-button',
+            );
+            const phase = async () => {
+                if (await recovery.isVisible()) return 'paused for Recovery';
+                return page.evaluate(() => (window as any).__flowWatch.phase);
+            };
+            try {
+                await expect
+                    .poll(phase, {
+                        timeout: startTimeout,
+                        message: 'the workspace load starts',
+                    })
+                    .not.toBe('waiting');
+                await expect
+                    .poll(phase, {
+                        timeout: endTimeout,
+                        message:
+                            'the workspace load ends without Recovery and without an error',
+                    })
+                    .toMatch(/^(ended|error)$/);
+                const watch = await page.evaluate(() => {
+                    const { phase, error, atEnd } = (window as any).__flowWatch;
+                    return { phase, error, atEnd };
+                });
+                expect(watch.error, 'atEnd reads the store').toBeUndefined();
+                return watch.atEnd as T;
+            } finally {
+                await page.evaluate(() =>
+                    (window as any).__flowWatch.dispose(),
+                );
+            }
+        },
+    };
+}
+
 /**
  * Opens the saved workspace `name` in a new session without touching the app while the restore
  * runs or after it ends. The mouse moves to the top left corner before the Open button is pressed
  * with the keyboard, so no hover reaches the app later. The restore must end without a Recovery
  * pause and without a new workspace message: a Skip all would hide a failure.
  *
- * `atEnd` runs in the page when `app.isLoadingWorkspace` turns false, before any test code runs
- * again. It must not use names from outside its own body. Its result is returned as `atEnd`.
+ * `atEnd` reads the store when the restore ends: see `watchRestore`. Its result is returned as
+ * `atEnd`.
  */
 export async function openUntouched<T>(
     page: Page,
@@ -175,52 +375,17 @@ export async function openUntouched<T>(
     await expect(openButton, 'the dialog leaves no item out').toHaveText(
         'Open',
     );
-    // Watch the restore from inside the page. The result is taken in the same task that sees
-    // the restore end, so nothing that the test does can change it first.
-    await page.evaluate((source) => {
-        const read = (0, eval)(`(${source})`);
-        const w = window as any;
-        w.__flowAtEnd = new Promise((resolve, reject) => {
-            let started = false;
-            const timer = setInterval(() => {
-                try {
-                    const app = w.app;
-                    if (app.isLoadingWorkspace) started = true;
-                    else if (started) {
-                        clearInterval(timer);
-                        resolve(JSON.parse(JSON.stringify(read(app))));
-                    }
-                } catch (error) {
-                    clearInterval(timer);
-                    reject(error);
-                }
-            }, 4);
-        });
-    }, atEnd.toString());
+    const watch = await watchRestore(page, atEnd);
     await page.mouse.move(0, 0);
     await openButton.press('Enter');
-    const recovery = page.getByTestId('workspace-recovery-skip-all-button');
-    await expect
-        .poll(
-            async () => {
-                if (await recovery.isVisible()) return 'paused for Recovery';
-                return page.evaluate(() =>
-                    (window as any).app.isLoadingWorkspace
-                        ? 'restoring'
-                        : 'ended',
-                );
-            },
-            { timeout: 60_000, message: 'the restore ends without Recovery' },
-        )
-        .toBe('ended');
-    const ended = await page.evaluate(() => (window as any).__flowAtEnd);
+    const ended = await watch.ended();
     await expect(dialog).toBeHidden();
     const warnings = await workspaceWarnings(page);
     expect(
         warnings.slice(warningsBefore.length),
         'the restore reports no workspace message',
     ).toEqual([]);
-    return { atEnd: ended as T, warnings };
+    return { atEnd: ended, warnings };
 }
 
 /**
