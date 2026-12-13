@@ -1797,31 +1797,32 @@ test.describe('Workspace Catalog Mapping Flow', () => {
 
             // First action: Reset filter on the mapped catalog.
             await catalog(page).getByTestId('catalog-reset-button').click();
-            await expect
-                .poll(() => readApp(page, readMappings))
-                .toMatchObject([
-                    mappingState[0],
-                    {
-                        file: MAPPING,
-                        size: 'None',
-                        sizeRange: [5, 20],
-                        color: 'None',
-                        orientation: 'None',
-                        hasOverlay: false,
-                    },
-                ]);
+            // Wait until the canvas is drawn without the mapped marks. Then read the state once, so
+            // that a change in a later task than the reset is seen too.
             await expect
                 .poll(async () =>
                     (await measureMarks(page, mapped)).map((m) => m.count),
                 )
                 .toEqual([0, 0, 0, 0]);
-            // The other catalog keeps its marks.
-            await expectSkyMarks(page);
+            const afterReset = await readApp(page, readMappings);
             await recorder.stage(
                 'after-reset',
-                { mappings: await readApp(page, readMappings) },
+                { mappings: afterReset },
                 crops(),
             );
+            expect(afterReset).toMatchObject([
+                mappingState[0],
+                {
+                    file: MAPPING,
+                    size: 'None',
+                    sizeRange: [5, 20],
+                    color: 'None',
+                    orientation: 'None',
+                    hasOverlay: false,
+                },
+            ]);
+            // The other catalog keeps its marks.
+            await expectSkyMarks(page);
 
             // Plot again: every source is drawn again, with one color and one size.
             await catalog(page).getByTestId('catalog-plot-button').click();
