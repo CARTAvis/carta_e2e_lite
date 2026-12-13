@@ -353,14 +353,16 @@ export async function watchRestore<T>(page: Page, atEnd: (app: any) => T) {
  * pause and without a new workspace message: a Skip all would hide a failure.
  *
  * `atEnd` reads the store when the restore ends: see `watchRestore`. Its result is returned as
- * `atEnd`.
+ * `atEnd`. With `inNewSession` false, the workspace opens over the session as it is, as when the
+ * user opens a workspace with dialogs already open.
  */
 export async function openUntouched<T>(
     page: Page,
     name: string,
     atEnd: (app: any) => T,
+    { inNewSession = true } = {},
 ): Promise<{ atEnd: T; warnings: string[] }> {
-    await newSession(page);
+    if (inNewSession) await newSession(page);
     const warningsBefore = await workspaceWarnings(page);
     await new PlaywrightDevPage(page).selectMenuItem('File', 'Open Workspace');
     const dialog = workspaceDialog(page);

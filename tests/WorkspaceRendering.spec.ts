@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '../fixtures';
 import { load, PlaywrightDevPage } from '../utilities';
+import { newSession } from './helpers/workspace';
 import {
     FLOW_PATHS,
     FlowRecorder,
@@ -798,4 +799,23 @@ test.describe('Workspace Vector Flow', () => {
             );
         });
     }
+
+    // A Vector Overlay dialog that is open before the restore must show the settings that the
+    // restore applies to the new image. Before 3720bc2319, it showed the defaults of the image.
+    test('W5 side | An open Vector Overlay dialog shows the settings that a restore applies', async ({
+        page,
+    }) => {
+        await buildVectorScene(page);
+        await saveThroughUi(page, flow.database, 'w5-open');
+        await newSession(page);
+        await load(page, CUBE);
+        await page.getByTestId('vector-dialog-button').click();
+        await expect(vectorDialog(page)).toBeVisible();
+        await expect(
+            vectorDialog(page).getByTestId('vector-field-threshold-toggle'),
+        ).not.toBeChecked();
+        await openUntouched(page, 'w5-open', () => 0, { inNewSession: false });
+        await expectBlocks(page, VECTOR_CHANNEL);
+        await expectVectorDialog(page);
+    });
 });
