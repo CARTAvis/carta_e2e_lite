@@ -130,7 +130,7 @@ function readPlots(app: any) {
     );
 }
 
-/** Each table row on screen: its Name cell text, whether it shows as selected, and whether all of it is inside the table viewport. */
+/** Each table row on screen: its Name cell text, whether it shows as selected, and whether all of it is inside the table viewport, below the column headers. */
 async function tableRows(table: Locator) {
     return table.evaluate((widget) =>
         [...widget.querySelectorAll('[data-testid]')]
@@ -148,6 +148,13 @@ async function tableRows(table: Locator) {
                     ) ?? quadrant
                 ).getBoundingClientRect();
                 const box = cell.getBoundingClientRect();
+                // The column headers stay on top of the rows that scroll under them.
+                const headers = [
+                    ...cell
+                        .closest('.bp6-table-container')!
+                        .querySelectorAll('.bp6-table-column-headers'),
+                ].map((header) => header.getBoundingClientRect().bottom);
+                const top = Math.max(view.top, ...headers);
                 return {
                     name: element.textContent,
                     selected: cell.classList.contains('bp6-intent-danger'),
@@ -156,7 +163,7 @@ async function tableRows(table: Locator) {
                             'bp6-table-quadrant-main',
                         ) &&
                         box.height > 0 &&
-                        box.top >= view.top - 1 &&
+                        box.top >= top - 1 &&
                         box.bottom <= view.bottom + 1,
                 };
             })
