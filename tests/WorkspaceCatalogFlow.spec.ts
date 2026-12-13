@@ -1072,6 +1072,195 @@ test.describe('Workspace Catalog Flow', () => {
             ),
         ).toHaveValue('6');
     });
+
+    // kswang's report on #2982: after a restore, the floating histogram and scatter lost their Help
+    // buttons. Then, with one floating window left, check that its header still takes the clicks.
+    test('W1 side restore | Restored floating histogram and scatter keep their Help buttons', async ({
+        page,
+    }) => {
+        await start(page);
+        await importCatalog(page, LINKED, 40, workspacesDirectory);
+        const table = catalog(page);
+        for (const [type, columns] of [
+            ['Histogram', ['Flux']],
+            ['2D scatter', ['Flux', 'Size']],
+        ] as const) {
+            await choose(
+                page,
+                table.getByTestId('catalog-rendering-type-dropdown'),
+                type,
+            );
+            await choose(
+                page,
+                table.getByTestId('catalog-rendering-column-x-dropdown'),
+                columns[0],
+            );
+            if (columns[1])
+                await choose(
+                    page,
+                    table.getByTestId('catalog-rendering-column-y-dropdown'),
+                    columns[1],
+                );
+            await table.getByTestId('catalog-plot-button').click();
+        }
+        // Dock the table, so that the two plots are the only floating windows.
+        await dock(
+            page
+                .locator(
+                    '[data-testid^="catalog-overlay-component-"][data-testid$="-header-title"]',
+                )
+                .first(),
+            'Image List',
+        );
+        await expect
+            .poll(() =>
+                readApp(
+                    page,
+                    (app: any) => app.widgetsStore.floatingWidgets.length,
+                ),
+            )
+            .toBe(2);
+        await saveThroughUi(page, flow.database, 'w1-help');
+        const { atEnd } = await openUntouched(page, 'w1-help', (app: any) =>
+            app.widgetsStore.floatingWidgets.map(
+                (widget: any) => widget.helpType ?? null,
+            ),
+        );
+        // The two plots come back floating, each with the help page of its plot type.
+        expect(atEnd.sort()).toEqual(
+            ['Catalog Histogram Plot', 'Catalog Scatter Plot'].sort(),
+        );
+
+        const header = async (type: 'Histogram' | '2D scatter') =>
+            (await plotTitle(page, type).getAttribute('data-testid'))!.replace(
+                /-title$/,
+                '',
+            );
+        const zIndex = (id: string) =>
+            page
+                .getByTestId(`${id}-title`)
+                .evaluate((element) =>
+                    Number(
+                        getComputedStyle(element.closest('.react-draggable')!)
+                            .zIndex,
+                    ),
+                );
+        /**
+         * Clicks a window where the user sees it: on its title if a part of it shows, otherwise on
+         * a part of the window that shows and is not a control, a plot or a resize handle.
+         */
+        const clickTitle = async (id: string) => {
+            const point = await page
+                .getByTestId(`${id}-title`)
+                .evaluate((title) => {
+                    const window = title.closest('.react-draggable')!;
+                    const shows = (x: number, y: number, inside: Element) => {
+                        const hit = document.elementFromPoint(x, y);
+                        return (
+                            !!hit &&
+                            inside.contains(hit) &&
+                            !hit.closest(
+                                'button, a, input, canvas, .bp6-popover-target, [data-testid$="button"], [class*="button"]',
+                            ) &&
+                            // The resize handles stick out of the window.
+                            !getComputedStyle(hit).cursor.includes('resize')
+                        );
+                    };
+                    for (const inside of [title, window]) {
+                        const box = inside.getBoundingClientRect();
+                        for (let y = box.top + 2; y < box.bottom; y += 4)
+                            for (let x = box.left + 2; x < box.right; x += 4)
+                                if (shows(x, y, inside)) return { x, y };
+                    }
+                    return null;
+                });
+            expect(point, `a part of ${id} shows`).not.toBeNull();
+            await page.mouse.click(point!.x, point!.y);
+        };
+        /** Clicks the Help button where the user sees it, and checks the page that opens. */
+        const expectHelp = async (
+            id: string,
+            title: string,
+            anchor: string,
+        ) => {
+            const help = page.getByTestId(`${id}-help-button`);
+            await expect(help).toBeVisible();
+            // The button itself is under its center, not another window.
+            const box = (await help.boundingBox())!;
+            expect(
+                await page.evaluate(
+                    ({ x, y, id }) =>
+                        !!document
+                            .elementFromPoint(x, y)
+                            ?.closest(`[data-testid="${id}-help-button"]`),
+                    {
+                        x: box.x + box.width / 2,
+                        y: box.y + box.height / 2,
+                        id,
+                    },
+                ),
+                `the Help button of ${title} takes the click`,
+            ).toBe(true);
+            await page.mouse.click(
+                box.x + box.width / 2,
+                box.y + box.height / 2,
+            );
+            const drawer = page.locator('.help-drawer');
+            await expect(drawer).toBeVisible();
+            await expect(drawer.locator('iframe')).toHaveAttribute(
+                'title',
+                title,
+            );
+            await expect(drawer.locator('iframe')).toHaveAttribute(
+                'src',
+                new RegExp(`catalog_widget\\.html#${anchor}$`),
+            );
+            await page.keyboard.press('Escape');
+            await expect(drawer).toBeHidden();
+            await page.mouse.move(0, 0);
+        };
+        const histogram = await header('Histogram');
+        const scatter = await header('2D scatter');
+        // Two floating windows that overlap: a click on a title brings that window to the front,
+        // and then its Help button takes the click.
+        for (const [id, other, title, anchor] of [
+            [
+                histogram,
+                scatter,
+                'Catalog Histogram Plot',
+                'catalog-histogram-plot',
+            ],
+            [
+                scatter,
+                histogram,
+                'Catalog Scatter Plot',
+                'catalog-2d-scatter-plot',
+            ],
+        ]) {
+            await clickTitle(id);
+            await expect
+                .poll(async () => (await zIndex(id)) - (await zIndex(other)))
+                .toBeGreaterThan(0);
+            await expectHelp(id, title, anchor);
+        }
+
+        // One floating window left: its title takes the focus, and its Help button still works.
+        await page.getByTestId(`${histogram}-close-button`).click();
+        await expect(plot(page, 'histogram')).toHaveCount(0);
+        await clickTitle(scatter);
+        await expect(
+            page
+                .getByTestId(`${scatter}-title`)
+                .locator(
+                    'xpath=ancestor::*[contains(@class,"floating-header")][1]',
+                ),
+        ).toHaveClass(/\bselected\b/);
+        await expectHelp(
+            scatter,
+            'Catalog Scatter Plot',
+            'catalog-2d-scatter-plot',
+        );
+    });
 });
 
 // W2: catalog column mapping and reset.
