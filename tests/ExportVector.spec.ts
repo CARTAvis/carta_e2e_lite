@@ -2470,3 +2470,267 @@ test.describe('Hidden text is left out, and the layout follows', () => {
         });
     }
 });
+
+// For each colour, the ink pixels of one PNG with no pixel of that colour
+// within `radius` in the other PNG, both ways.
+async function unmatchedInk(
+    page: Page,
+    reference: Buffer,
+    other: Buffer,
+    colors: Record<string, [number, number, number]>,
+    radius: number,
+) {
+    return page.evaluate(
+        async ({ referenceBase64, otherBase64, colors, radius }) => {
+            const load = async (base64: string) => {
+                const image = new Image();
+                image.src = `data:image/png;base64,${base64}`;
+                await image.decode();
+                const canvas = document.createElement('canvas');
+                canvas.width = image.naturalWidth;
+                canvas.height = image.naturalHeight;
+                const context = canvas.getContext('2d')!;
+                context.drawImage(image, 0, 0);
+                return context.getImageData(0, 0, canvas.width, canvas.height);
+            };
+            const [a, b] = await Promise.all([
+                load(referenceBase64),
+                load(otherBase64),
+            ]);
+            const width = Math.min(a.width, b.width);
+            const height = Math.min(a.height, b.height);
+            const mask = (image: ImageData, color: number[]) => {
+                const result = new Uint8Array(width * height);
+                for (let y = 0; y < height; y++) {
+                    for (let x = 0; x < width; x++) {
+                        const i = (y * image.width + x) * 4;
+                        const data = image.data;
+                        if (
+                            data[i + 3] >= 128 &&
+                            Math.abs(data[i] - color[0]) <= 50 &&
+                            Math.abs(data[i + 1] - color[1]) <= 50 &&
+                            Math.abs(data[i + 2] - color[2]) <= 50
+                        )
+                            result[y * width + x] = 1;
+                    }
+                }
+                return result;
+            };
+            const unmatched = (from: Uint8Array, to: Uint8Array) => {
+                let ink = 0;
+                let alone = 0;
+                for (let y = 0; y < height; y++) {
+                    for (let x = 0; x < width; x++) {
+                        if (!from[y * width + x]) continue;
+                        ink++;
+                        let found = false;
+                        for (let dy = -radius; dy <= radius && !found; dy++) {
+                            for (
+                                let dx = -radius;
+                                dx <= radius && !found;
+                                dx++
+                            ) {
+                                const nx = x + dx;
+                                const ny = y + dy;
+                                found =
+                                    nx >= 0 &&
+                                    ny >= 0 &&
+                                    nx < width &&
+                                    ny < height &&
+                                    to[ny * width + nx] === 1;
+                            }
+                        }
+                        if (!found) alone++;
+                    }
+                }
+                return { ink, alone };
+            };
+            const result: Record<
+                string,
+                {
+                    reference: { ink: number; alone: number };
+                    other: { ink: number; alone: number };
+                }
+            > = {};
+            for (const [name, color] of Object.entries(colors)) {
+                const referenceMask = mask(a, color);
+                const otherMask = mask(b, color);
+                result[name] = {
+                    reference: unmatched(referenceMask, otherMask),
+                    other: unmatched(otherMask, referenceMask),
+                };
+            }
+            return result;
+        },
+        {
+            referenceBase64: reference.toString('base64'),
+            otherBase64: other.toString('base64'),
+            colors,
+            radius,
+        },
+    );
+}
+
+test.describe('Hidden text in a channel map is left out, and the layout follows', () => {
+    test.use({ deviceScaleFactor: 2 });
+
+    const colors: Record<string, [number, number, number]> = {
+        title: [255, 0, 0],
+        labels: [0, 255, 0],
+        numbers: [255, 0, 255],
+        border: [128, 0, 255],
+        channelLabels: [0, 120, 0],
+        colorbarBorder: [0, 0, 255],
+        colorbarTicks: [255, 128, 0],
+        colorbarNumbers: [0, 255, 255],
+        colorbarLabel: [255, 255, 0],
+    };
+
+    // Every ink pixel of each part must have one of the same colour nearby in
+    // the other export: within 1 px in the SVG, and 2 px in the PDF, whose
+    // standard fonts draw strokes a little thinner. A part that is hidden must
+    // be in neither.
+    for (const [name, position, hidden] of [
+        ['no axis labels or numbers', 'right', ['labels', 'numbers']],
+        [
+            'no text, with the colorbar on the top',
+            'top',
+            [
+                'labels',
+                'numbers',
+                'title',
+                'channelLabels',
+                'colorbarNumbers',
+                'colorbarLabel',
+            ],
+        ],
+    ] as const) {
+        test(name, async ({ page, carta }, testInfo) => {
+            await carta.loadImage('cube.fits');
+            await carta.selectMenuItem('Widgets', 'Channel Map Control');
+            await page
+                .locator('.channel-map-control-containers .bp6-form-group')
+                .filter({ hasText: 'Enable channel map mode' })
+                .locator('.bp6-control-indicator')
+                .first()
+                .click();
+            await expect(page.locator('.channel-map-label-span')).toHaveCount(
+                4,
+            );
+            await page.evaluate(
+                ({ position, hidden }) => {
+                    const app = (window as any).app;
+                    const shown = (part: string) => !hidden.includes(part);
+                    app.activeFrame.renderConfig.setColorMap('greys');
+                    const channelMap = app.channelMapStore;
+                    channelMap.setShowChannelString(shown('channelLabels'));
+                    channelMap.setShowVelocityString(shown('channelLabels'));
+                    channelMap.setShowFrequencyString(false);
+                    channelMap.setCustomColor(true);
+                    channelMap.setColor('#007800');
+                    const overlay = app.overlaySettings;
+                    overlay.grid.setVisible(false);
+                    overlay.title.setVisible(shown('title'));
+                    overlay.title.setCustomColor(true);
+                    overlay.title.setColor('#FF0000');
+                    overlay.labels.setVisible(shown('labels'));
+                    overlay.labels.setCustomColor(true);
+                    overlay.labels.setColor('#00FF00');
+                    overlay.numbers.setVisible(shown('numbers'));
+                    overlay.numbers.setCustomColor(true);
+                    overlay.numbers.setColor('#FF00FF');
+                    overlay.border.setCustomColor(true);
+                    overlay.border.setColor('#8000FF');
+                    const colorbar = overlay.colorbar;
+                    colorbar.setVisible(true);
+                    colorbar.setPosition(position);
+                    colorbar.setBorderCustomColor(true);
+                    colorbar.setBorderColor('#0000FF');
+                    colorbar.setTickCustomColor(true);
+                    colorbar.setTickColor('#FF8000');
+                    colorbar.setNumberVisible(shown('colorbarNumbers'));
+                    colorbar.setNumberCustomColor(true);
+                    colorbar.setNumberColor('#00FFFF');
+                    colorbar.setLabelVisible(shown('colorbarLabel'));
+                    colorbar.setLabelCustomColor(true);
+                    colorbar.setLabelColor('#FFFF00');
+                },
+                { position, hidden: [...hidden] as string[] },
+            );
+            await settle(page);
+            for (const [format, radius] of [
+                ['svg', 1],
+                ['pdf', 2],
+            ] as const) {
+                const { png, other, otherPng } = await exportBoth(
+                    page,
+                    testInfo,
+                    `channel-map-hidden-${position}-${format}`,
+                    format,
+                );
+                if (format === 'svg') {
+                    // Hidden text can be placed outside the page, where it
+                    // has no ink, so look for its colour in the SVG itself.
+                    const svg = other.toString('utf8').toLowerCase();
+                    for (const part of hidden) {
+                        const [r, g, b] = colors[part];
+                        const hex = `#${[r, g, b].map((value) => value.toString(16).padStart(2, '0')).join('')}`;
+                        const rgb = new RegExp(
+                            `rgba?\\(\\s*${r}\\s*,\\s*${g}\\s*,\\s*${b}\\b`,
+                        );
+                        expect
+                            .soft(
+                                svg.includes(hex) || rgb.test(svg),
+                                `${part} (${hex}) in the SVG markup`,
+                            )
+                            .toBe(false);
+                    }
+                }
+                const ink = await unmatchedInk(
+                    page,
+                    png,
+                    otherPng,
+                    colors,
+                    radius,
+                );
+                console.log(
+                    'channel map hidden',
+                    name,
+                    format,
+                    JSON.stringify(ink),
+                );
+                for (const [part, { reference, other }] of Object.entries(
+                    ink,
+                )) {
+                    if ((hidden as readonly string[]).includes(part)) {
+                        expect
+                            .soft(reference.ink, `${part} in the PNG`)
+                            .toBe(0);
+                        expect
+                            .soft(other.ink, `${part} in the ${format}`)
+                            .toBe(0);
+                        continue;
+                    }
+                    expect(reference.ink, `${part} in the PNG`).toBeGreaterThan(
+                        0,
+                    );
+                    // A few pixels of a bold stroke may be thinner in the PDF.
+                    const allowance =
+                        format === 'svg' ? 0 : Math.ceil(reference.ink * 0.005);
+                    expect
+                        .soft(
+                            reference.alone,
+                            `${part} in the PNG with none nearby in the ${format}`,
+                        )
+                        .toBeLessThanOrEqual(allowance);
+                    expect
+                        .soft(
+                            other.alone,
+                            `${part} in the ${format} with none nearby in the PNG`,
+                        )
+                        .toBeLessThanOrEqual(allowance);
+                }
+            }
+        });
+    }
+});
