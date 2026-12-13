@@ -2021,3 +2021,198 @@ test.describe('Konva text is where the screen draws it', () => {
         );
     });
 });
+
+// The colours of the text of the coordinate overlay and the colorbar in
+// 'AST text is where the screen draws it'. Each colour is used by one kind of
+// text only, and the image is grey.
+const astTextColors: Record<string, [number, number, number]> = {
+    title: [255, 0, 0],
+    label: [0, 255, 0],
+    number: [255, 0, 255],
+    colorbar: [0, 255, 255],
+};
+
+type InkBox = { x0: number; x1: number; y0: number; y1: number };
+
+// For each text colour, the box of its ink in each region around the raster:
+// above, left, below and the colorbar on the right. The word boxes split the
+// ink below the raster into words, at gaps of more than 4 pixels per CSS
+// pixel, so that a word that moves between the outermost words still counts.
+async function astTextBoxes(page: Page, png: Buffer, view: Layout) {
+    return page.evaluate(
+        async ({ base64, colors, view }) => {
+            const image = new Image();
+            image.src = `data:image/png;base64,${base64}`;
+            await image.decode();
+            const canvas = document.createElement('canvas');
+            canvas.width = image.naturalWidth;
+            canvas.height = image.naturalHeight;
+            const context = canvas.getContext('2d')!;
+            context.drawImage(image, 0, 0);
+            const { width, height } = canvas;
+            const data = context.getImageData(0, 0, width, height).data;
+            const r = view.raster;
+            const colorbarX = view.colorbar?.x ?? width;
+            const region = (x: number, y: number) => {
+                if (x >= colorbarX) return 'colorbar area';
+                if (y < r.y) return 'top';
+                if (y >= r.y + r.height) return 'bottom';
+                if (x < r.x) return 'left';
+                return null;
+            };
+            const boxes: Record<string, InkBox & { count: number }> = {};
+            const columns: Record<string, Set<number>> = {};
+            for (let y = 0; y < height; y++) {
+                for (let x = 0; x < width; x++) {
+                    const where = region(x, y);
+                    const i = (y * width + x) * 4;
+                    if (!where || data[i + 3] < 128) continue;
+                    for (const [name, color] of Object.entries(colors)) {
+                        if (
+                            Math.abs(data[i] - color[0]) > 70 ||
+                            Math.abs(data[i + 1] - color[1]) > 70 ||
+                            Math.abs(data[i + 2] - color[2]) > 70
+                        )
+                            continue;
+                        const key = `${name} ${where}`;
+                        const box = (boxes[key] ??= {
+                            count: 0,
+                            x0: x,
+                            x1: x,
+                            y0: y,
+                            y1: y,
+                        });
+                        box.count++;
+                        box.x0 = Math.min(box.x0, x);
+                        box.x1 = Math.max(box.x1, x);
+                        box.y0 = Math.min(box.y0, y);
+                        box.y1 = Math.max(box.y1, y);
+                        if (where === 'bottom')
+                            (columns[name] ??= new Set()).add(x);
+                    }
+                }
+            }
+            const words: Record<string, [number, number][]> = {};
+            for (const [name, set] of Object.entries(columns)) {
+                const xs = [...set].sort((a, b) => a - b);
+                const runs: [number, number][] = [];
+                for (const x of xs) {
+                    const last = runs.at(-1);
+                    if (last && x - last[1] <= 4 * view.ratio) last[1] = x;
+                    else runs.push([x, x]);
+                }
+                words[name] = runs;
+            }
+            return { boxes, words };
+        },
+        {
+            base64: png.toString('base64'),
+            colors: astTextColors,
+            view: {
+                ...view,
+                ratio: await page.evaluate(
+                    () => (window as any).app.pixelRatio,
+                ),
+            },
+        },
+    );
+}
+
+test.describe('AST text is where the screen draws it', () => {
+    test.use({ deviceScaleFactor: 2 });
+
+    test('the title, axis labels, numbers and colorbar text', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        await carta.loadImage('M17_SWex.fits');
+        await page.evaluate(() => {
+            const app = (window as any).app;
+            app.activeFrame.renderConfig.setColorMap('greys');
+            const overlay = app.overlaySettings;
+            overlay.grid.setVisible(false);
+            overlay.title.setVisible(true);
+            overlay.title.setCustomColor(true);
+            overlay.title.setColor('#FF0000');
+            overlay.labels.setVisible(true);
+            overlay.labels.setCustomColor(true);
+            overlay.labels.setColor('#00FF00');
+            overlay.numbers.setVisible(true);
+            overlay.numbers.setCustomColor(true);
+            overlay.numbers.setColor('#FF00FF');
+            overlay.colorbar.setVisible(true);
+            overlay.colorbar.setNumberCustomColor(true);
+            overlay.colorbar.setNumberColor('#00FFFF');
+            overlay.colorbar.setLabelVisible(true);
+            overlay.colorbar.setLabelCustomColor(true);
+            overlay.colorbar.setLabelColor('#00FFFF');
+        });
+        await settle(page);
+        const view = await layout(page);
+        // The SVG uses the fonts of the screen. The PDF uses the standard PDF
+        // fonts, whose glyphs are a little narrower or wider.
+        for (const [format, tolerance] of [
+            ['svg', 1],
+            ['pdf', 2],
+        ] as const) {
+            const { png, otherPng } = await exportBoth(
+                page,
+                testInfo,
+                `ast-text-${format}`,
+                format,
+            );
+            const reference = await astTextBoxes(page, png, view);
+            const other = await astTextBoxes(page, otherPng, view);
+            console.log(
+                'ast text',
+                format,
+                JSON.stringify({ reference, other }),
+            );
+            expect(Object.keys(reference.boxes).sort()).toEqual([
+                'colorbar colorbar area',
+                'label bottom',
+                'label left',
+                'number bottom',
+                'number left',
+                'title top',
+            ]);
+            expect(Object.keys(other.boxes).sort(), `${format} text`).toEqual(
+                Object.keys(reference.boxes).sort(),
+            );
+            for (const [key, box] of Object.entries(reference.boxes)) {
+                const otherBox = other.boxes[key];
+                for (const edge of ['x0', 'x1', 'y0', 'y1'] as const)
+                    expect
+                        .soft(
+                            Math.abs(otherBox[edge] - box[edge]),
+                            `${format} ${key} ${edge}: ${otherBox[edge]} for ${box[edge]}`,
+                        )
+                        .toBeLessThanOrEqual(tolerance);
+            }
+            for (const [name, words] of Object.entries(reference.words)) {
+                const otherWords = other.words[name] ?? [];
+                expect
+                    .soft(
+                        otherWords.length,
+                        `${format} ${name} words below the image`,
+                    )
+                    .toBe(words.length);
+                words.forEach(([start, end], index) => {
+                    const [otherStart, otherEnd] = otherWords[index] ?? [
+                        NaN,
+                        NaN,
+                    ];
+                    expect
+                        .soft(
+                            Math.max(
+                                Math.abs(otherStart - start),
+                                Math.abs(otherEnd - end),
+                            ),
+                            `${format} ${name} word ${index}: ${otherStart}-${otherEnd} for ${start}-${end}`,
+                        )
+                        .toBeLessThanOrEqual(tolerance);
+                });
+            }
+        }
+    });
+});
