@@ -2228,3 +2228,132 @@ test.describe('AST text is where the screen draws it', () => {
         });
     }
 });
+
+// The box of the ink of each colour in the whole export.
+async function colorInkBoxes(
+    page: Page,
+    png: Buffer,
+    colors: Record<string, [number, number, number]>,
+) {
+    return page.evaluate(
+        async ({ base64, colors }) => {
+            const image = new Image();
+            image.src = `data:image/png;base64,${base64}`;
+            await image.decode();
+            const canvas = document.createElement('canvas');
+            canvas.width = image.naturalWidth;
+            canvas.height = image.naturalHeight;
+            const context = canvas.getContext('2d')!;
+            context.drawImage(image, 0, 0);
+            const { width, height } = canvas;
+            const data = context.getImageData(0, 0, width, height).data;
+            const boxes: Record<string, InkBox> = {};
+            for (let y = 0; y < height; y++) {
+                for (let x = 0; x < width; x++) {
+                    const i = (y * width + x) * 4;
+                    if (data[i + 3] < 128) continue;
+                    for (const [name, color] of Object.entries(colors)) {
+                        if (
+                            Math.abs(data[i] - color[0]) > 50 ||
+                            Math.abs(data[i + 1] - color[1]) > 50 ||
+                            Math.abs(data[i + 2] - color[2]) > 50
+                        )
+                            continue;
+                        const box = (boxes[name] ??= {
+                            x0: x,
+                            x1: x,
+                            y0: y,
+                            y1: y,
+                        });
+                        box.x0 = Math.min(box.x0, x);
+                        box.x1 = Math.max(box.x1, x);
+                        box.y0 = Math.min(box.y0, y);
+                        box.y1 = Math.max(box.y1, y);
+                    }
+                }
+            }
+            return boxes;
+        },
+        { base64: png.toString('base64'), colors },
+    );
+}
+
+test.describe('The colorbar is where the screen draws it', () => {
+    test.use({ deviceScaleFactor: 2 });
+
+    // The screen moves a bar with a 1 px border by half a pixel, away from the
+    // image, and up for a top bar, whose position it mirrors.
+    for (const position of ['right', 'top', 'bottom'] as const) {
+        test(`a colorbar on the ${position}`, async ({
+            page,
+            carta,
+        }, testInfo) => {
+            await carta.loadImage('M17_SWex.fits');
+            await page.evaluate((position) => {
+                const app = (window as any).app;
+                app.activeFrame.renderConfig.setColorMap('greys');
+                app.overlaySettings.grid.setVisible(false);
+                const colorbar = app.overlaySettings.colorbar;
+                colorbar.setVisible(true);
+                colorbar.setPosition(position);
+                colorbar.setBorderCustomColor(true);
+                colorbar.setBorderColor('#0000FF');
+                colorbar.setTickCustomColor(true);
+                colorbar.setTickColor('#FF8000');
+                colorbar.setNumberCustomColor(true);
+                colorbar.setNumberColor('#00FFFF');
+                colorbar.setLabelVisible(true);
+                colorbar.setLabelCustomColor(true);
+                colorbar.setLabelColor('#FFFF00');
+            }, position);
+            await settle(page);
+            const colors: Record<string, [number, number, number]> = {
+                border: [0, 0, 255],
+                ticks: [255, 128, 0],
+                numbers: [0, 255, 255],
+                label: [255, 255, 0],
+            };
+            // The border and ticks are lines, drawn on the same pixels. The
+            // PDF draws text in the standard PDF fonts.
+            const tolerances = {
+                svg: { border: 0, ticks: 0, numbers: 1, label: 1 },
+                pdf: { border: 0, ticks: 1, numbers: 2, label: 2 },
+            };
+            for (const format of ['svg', 'pdf'] as const) {
+                const { png, otherPng } = await exportBoth(
+                    page,
+                    testInfo,
+                    `colorbar-${position}-${format}`,
+                    format,
+                );
+                const reference = await colorInkBoxes(page, png, colors);
+                const other = await colorInkBoxes(page, otherPng, colors);
+                console.log(
+                    'colorbar',
+                    position,
+                    format,
+                    JSON.stringify({ reference, other }),
+                );
+                expect(Object.keys(reference).sort()).toEqual(
+                    Object.keys(colors).sort(),
+                );
+                for (const name of Object.keys(colors)) {
+                    const box = reference[name];
+                    const otherBox = other[name];
+                    expect(otherBox, `${format} ${name}`).toBeDefined();
+                    for (const edge of ['x0', 'x1', 'y0', 'y1'] as const)
+                        expect
+                            .soft(
+                                Math.abs(otherBox[edge] - box[edge]),
+                                `${format} ${name} ${edge}: ${otherBox[edge]} for ${box[edge]}`,
+                            )
+                            .toBeLessThanOrEqual(
+                                tolerances[format][
+                                    name as keyof (typeof tolerances)['svg']
+                                ],
+                            );
+                }
+            }
+        });
+    }
+});
