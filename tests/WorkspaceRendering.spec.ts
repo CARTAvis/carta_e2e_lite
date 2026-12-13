@@ -503,7 +503,14 @@ const blockMask = (z: number) =>
     );
 const countOf = (mask: boolean[][]) => mask.flat().filter(Boolean).length;
 
-/** Whether the vector canvas has a drawn pixel at the center of each image pixel, as a 16x16 mask. */
+/**
+ * Reads what the vector canvas draws at each image pixel, as a 16x16 grid. A block is at least
+ * `lengthMin` = 10 and at most `lengthMax` = 30 screen pixels wide, centered on the pixel, and a
+ * pixel of the image is about 44 screen pixels wide. So a pixel holds a `block` when its center
+ * and the four points 4 screen pixels away are drawn, and the four points 18 screen pixels away are
+ * not. It holds `none` when none of the nine points is drawn. Anything else is `partial`, such as
+ * a single drawn pixel.
+ */
 async function drawnBlocks(page: Page) {
     return page.evaluate(() => {
         const view = (window as any).app.activeFrame.requiredFrameView;
@@ -521,15 +528,33 @@ async function drawnBlocks(page: Page) {
             canvas.width,
             canvas.height,
         );
+        const drawn = (px: number, py: number) =>
+            px >= 0 &&
+            py >= 0 &&
+            px < width &&
+            py < height &&
+            data[(py * width + px) * 4 + 3] > 0;
+        const around = (px: number, py: number, d: number) => [
+            drawn(px - d, py),
+            drawn(px + d, py),
+            drawn(px, py - d),
+            drawn(px, py + d),
+        ];
         return Array.from({ length: 16 }, (_, y) =>
             Array.from({ length: 16 }, (_, x) => {
-                const px = Math.round(
+                // Screen pixel p covers [p, p + 1). Image pixel centers are on whole numbers.
+                const px = Math.floor(
                     ((x - view.xMin) / (view.xMax - view.xMin)) * width,
                 );
-                const py = Math.round(
+                const py = Math.floor(
                     (1 - (y - view.yMin) / (view.yMax - view.yMin)) * height,
                 );
-                return data[(py * width + px) * 4 + 3] > 0;
+                const inside = [drawn(px, py), ...around(px, py, 4)];
+                const outside = around(px, py, 18);
+                if (inside.every(Boolean) && !outside.some(Boolean))
+                    return 'block';
+                if (![...inside, ...outside].some(Boolean)) return 'none';
+                return 'partial';
             }),
         );
     });
@@ -542,7 +567,6 @@ function readVectors(app: any) {
         file: frame.filename,
         channel: frame.requiredChannel,
         hasStokes: frame.hasStokes,
-        source: app.vectorOverlayDataSource?.filename ?? null,
         enabled: config.isEnabled,
         visible: config.isVisible,
         angularSource: config.angularSource,
@@ -557,8 +581,7 @@ function readVectors(app: any) {
             (n: number, tile: any) => n + tile.numVertices,
             0,
         ),
-        dialogOpen:
-            app.dialogStore.dialogVisible.get('vector-overlay-dialog') ?? null,
+        dialogOpen: app.dialogStore.dialogVisible.get('vector-dialog') ?? false,
     };
 }
 const vectorDialog = (page: Page) => page.getByTestId('vector-dialog');
@@ -621,12 +644,47 @@ async function expectBlocks(page: Page, channel: number) {
             { timeout: 30_000 },
         )
         .toBe(true);
-    const expected = blockMask(channel);
+    const expected = blockMask(channel).map((row) =>
+        row.map((block) => (block ? 'block' : 'none')),
+    );
     await expect
         .poll(() => drawnBlocks(page), {
             message: `the blocks of channel ${channel}`,
         })
         .toEqual(expected);
+}
+
+/**
+ * Checks what the Vector Overlay dialog shows, not only what the store holds: the dialog reads the
+ * active image and keeps its own copy of the sources.
+ */
+async function expectVectorDialog(page: Page) {
+    const dialog = vectorDialog(page);
+    await expect(dialog).toBeVisible();
+    await dialog.getByTestId('vector-field-configuration-tab').click();
+    for (const [id, value, label] of [
+        ['vector-field-angular-source-dropdown', '-1', 'None'],
+        ['vector-field-intensity-source-dropdown', '0', 'Current image'],
+    ]) {
+        const select = dialog.getByTestId(id);
+        await expect(select, id).toHaveValue(value);
+        expect(
+            await select.evaluate(
+                (element: HTMLSelectElement) =>
+                    element.selectedOptions[0]?.textContent,
+            ),
+            id,
+        ).toBe(label);
+    }
+    await expect(
+        dialog.getByTestId('vector-field-averaging-width-input'),
+    ).toHaveValue('1');
+    await expect(
+        dialog.getByTestId('vector-field-threshold-toggle'),
+    ).toBeChecked();
+    await expect(
+        dialog.getByTestId('vector-field-threshold-input'),
+    ).toHaveValue(String(THRESHOLD));
 }
 
 test.describe('Workspace Vector Flow', () => {
@@ -657,6 +715,7 @@ test.describe('Workspace Vector Flow', () => {
                 lengthMax: 30,
             };
             expect(await readApp(page, readVectors)).toMatchObject(configured);
+            await expectVectorDialog(page);
             await expectBlocks(page, VECTOR_CHANNEL);
             const crops = () => [
                 { name: 'viewer', locator: page.getByTestId('viewer-div') },
@@ -680,48 +739,34 @@ test.describe('Workspace Vector Flow', () => {
                     'w5',
                     (app: any) => {
                         const frame = app.activeFrame;
+                        const config = frame?.vectorOverlayConfig;
                         return {
                             file: frame?.filename,
                             channel: frame?.requiredChannel,
-                            enabled: frame?.vectorOverlayConfig.isEnabled,
-                            visible: frame?.vectorOverlayConfig.isVisible,
-                            intensitySource:
-                                frame?.vectorOverlayConfig.intensitySource,
-                            angularSource:
-                                frame?.vectorOverlayConfig.angularSource,
-                            threshold: frame?.vectorOverlayConfig.threshold,
-                            dialogOpen: !!document.querySelector(
-                                '[data-testid="vector-dialog"]',
-                            ),
+                            hasStokes: frame?.hasStokes,
+                            enabled: config?.isEnabled,
+                            visible: config?.isVisible,
+                            angularSource: config?.angularSource,
+                            intensitySource: config?.intensitySource,
+                            pixelAveraging: config?.pixelAveraging,
+                            thresholdEnabled: config?.isThresholdEnabled,
+                            threshold: config?.threshold,
+                            lengthMin: config?.lengthMin,
+                            lengthMax: config?.lengthMax,
+                            dialogOpen:
+                                app.dialogStore.dialogVisible.get(
+                                    'vector-dialog',
+                                ) ?? false,
                         };
                     },
                 );
-                expect(atEnd).toMatchObject({
-                    file: CUBE,
-                    channel: VECTOR_CHANNEL,
-                    enabled: true,
-                    angularSource: -1,
-                    intensitySource: 0,
-                    visible: true,
-                    threshold: THRESHOLD,
-                    dialogOpen: true,
-                });
                 await recorder.stage('restore-end', atEnd);
+                expect(atEnd).toEqual({ ...configured, dialogOpen: true });
                 expect(await readApp(page, readVectors)).toMatchObject(
                     configured,
                 );
-                // The dialog is open again on the configuration of the overlay.
-                await expect(vectorDialog(page)).toBeVisible();
-                await expect(
-                    vectorDialog(page).getByTestId(
-                        'vector-field-angular-source-dropdown',
-                    ),
-                ).toHaveValue('-1');
-                await expect(
-                    vectorDialog(page).getByTestId(
-                        'vector-field-threshold-input',
-                    ),
-                ).toHaveValue(String(THRESHOLD));
+                // The dialog is open again, and shows the configuration of the overlay.
+                await expectVectorDialog(page);
                 await expectBlocks(page, VECTOR_CHANNEL);
             }
             await recorder.stage(
@@ -745,6 +790,7 @@ test.describe('Workspace Vector Flow', () => {
             await page.getByTestId('animator-next-button').click();
             await expectBlocks(page, VECTOR_CHANNEL);
             expect(await readApp(page, readVectors)).toMatchObject(configured);
+            await expectVectorDialog(page);
             await recorder.stage(
                 'back',
                 await readApp(page, readVectors),
