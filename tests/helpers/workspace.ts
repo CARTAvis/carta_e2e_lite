@@ -549,6 +549,8 @@ export interface GateMessage {
     statsConfigs?: number;
     /** The whole message, header included, for the events that {@link BackendGate.keepBodies} names. */
     body?: Buffer;
+    /** With a body: the WebSocket connection of the message, counted from 1 for each page. */
+    connection?: number;
 }
 
 /**
@@ -614,6 +616,7 @@ export class BackendGate {
     private event: number | undefined;
     private held: Array<() => void> = [];
     private kept = new Set<number>();
+    private connections = 0;
     /** Every message through the gate, in the order the page sent or was given it. Kept across reloads. */
     readonly traffic: GateMessage[] = [];
     get pending() {
@@ -630,10 +633,14 @@ export class BackendGate {
     keepBodies(...events: number[]) {
         events.forEach((event) => this.kept.add(event));
     }
-    private describe(direction: GateMessage['direction'], message: Buffer) {
+    private describe(
+        direction: GateMessage['direction'],
+        message: Buffer,
+        connection: number,
+    ) {
         const described = describeMessage(direction, message);
         return this.kept.has(described.event)
-            ? { ...described, body: Buffer.from(message) }
+            ? { ...described, body: Buffer.from(message), connection }
             : described;
     }
     arm(event: number) {
@@ -649,9 +656,12 @@ export class BackendGate {
     async install(page: Page) {
         await page.routeWebSocket(/ws:\/\/localhost:\d+\//, (socket) => {
             const server = socket.connectToServer();
+            const connection = ++this.connections;
             socket.onMessage((message) => {
                 if (Buffer.isBuffer(message) && message.length >= 8)
-                    this.traffic.push(this.describe('sent', message));
+                    this.traffic.push(
+                        this.describe('sent', message, connection),
+                    );
                 server.send(message);
             });
             server.onMessage((message) => {
@@ -659,7 +669,9 @@ export class BackendGate {
                     Buffer.isBuffer(message) && message.length >= 8;
                 const send = () => {
                     if (isMessage)
-                        this.traffic.push(this.describe('received', message));
+                        this.traffic.push(
+                            this.describe('received', message, connection),
+                        );
                     socket.send(message);
                 };
                 if (isMessage && message.readUInt16LE(0) === this.event)

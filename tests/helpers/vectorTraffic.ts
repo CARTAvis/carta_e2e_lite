@@ -3,6 +3,8 @@ import type { GateMessage } from './workspace';
 // Checks the vector overlay messages that a BackendGate keeps. It imports no runtime code, so a
 // script outside Playwright can load it too. Event numbers are CARTA protobuf/shared/enums.proto.
 export const vectorEvent = {
+    registerViewer: 1,
+    openFile: 4,
     setImageChannels: 6,
     setVectorOverlayParameters: 81,
     vectorOverlayTileData: 82,
@@ -34,6 +36,8 @@ function fields(body: Buffer): Field[] {
         let value: number | Buffer;
         if (wire === 0) value = varint();
         else if (wire === 1) {
+            if (at + 8 > body.length)
+                throw new Error(`field ${field} runs past the end`);
             value = body.readDoubleLE(at);
             at += 8;
         } else if (wire === 2) {
@@ -44,6 +48,8 @@ function fields(body: Buffer): Field[] {
             at += length;
         } else if (wire === 5) {
             // Kept as raw bytes: the field is a signed or unsigned integer, or a float.
+            if (at + 4 > body.length)
+                throw new Error(`field ${field} runs past the end`);
             value = body.subarray(at, at + 4);
             at += 4;
         } else throw new Error(`field ${field} has wire type ${wire}`);
@@ -53,6 +59,7 @@ function fields(body: Buffer): Field[] {
 }
 
 const int32 = (value: number | Buffer) => (value as Buffer).readInt32LE(0);
+const uint32 = (value: number | Buffer) => (value as Buffer).readUInt32LE(0);
 
 /** A vector overlay tile. `values` is null where the intensity is NaN. */
 export type VectorTile = {
@@ -66,30 +73,31 @@ export type VectorTile = {
     /** The positions of the values that are not finite and not NaN, such as Infinity. */
     infinite: number[];
 };
-export type VectorRequest =
-    | {
-          kind: 'channel';
-          order: number;
-          fileId: number;
-          channel: number;
-          stokes: number;
-      }
-    | {
-          kind: 'parameters';
-          order: number;
-          fileId: number;
-          /** Every scalar setting, as one comparable string. */
-          settings: string;
-          smoothingFactor: number;
-          threshold: number;
-          stokesIntensity: number;
-          stokesAngle: number;
-          compressionType: number;
-      };
-export type VectorResponse = {
+
+/**
+ * Where a message belongs. `image` is "connection/file/opening": the WebSocket connection, the
+ * file ID, and how many times the file ID was opened on that connection. A file that is opened
+ * again, or opened on a new connection, is a new image.
+ */
+type Placed = { order: number; image: string; fileId: number };
+export type VectorOpen = Placed & { kind: 'open' };
+export type VectorChannel = Placed & {
+    kind: 'channel';
+    channel: number;
+    stokes: number;
+};
+export type VectorParameters = Placed & {
+    kind: 'parameters';
+    /** Every scalar field, as one comparable string. */
+    settings: string;
+    smoothingFactor: number;
+    threshold: number;
+    stokesIntensity: number;
+    stokesAngle: number;
+    compressionType: number;
+};
+export type VectorResponse = Placed & {
     kind: 'response';
-    order: number;
-    fileId: number;
     channel: number;
     stokesIntensity: number;
     stokesAngle: number;
@@ -98,7 +106,15 @@ export type VectorResponse = {
     intensityTiles: VectorTile[];
     angleTiles: VectorTile[];
 };
-export type VectorMessage = VectorRequest | VectorResponse;
+/** A kept message that does not parse. Only {@link vectorMessages} with `lenient` returns it. */
+export type VectorUnreadable = {
+    kind: 'unreadable';
+    order: number;
+    event: number;
+    error: string;
+};
+export type VectorMessage =
+    VectorOpen | VectorChannel | VectorParameters | VectorResponse;
 
 function tile(body: Buffer): VectorTile {
     const out: VectorTile = {
@@ -135,105 +151,140 @@ function tile(body: Buffer): VectorTile {
     return out;
 }
 
+/** Decodes one kept message, without its place. */
+function decode(message: GateMessage) {
+    // The header: uint16 event, uint16 ICD version, uint32 request ID.
+    const list = fields(message.body!.subarray(8));
+    const get = (n: number, read: (v: number | Buffer) => number) => {
+        const value = list.find((f) => f.field === n)?.value;
+        // proto3 leaves out a field that is 0.
+        return value === undefined ? 0 : read(value);
+    };
+    const sent = message.direction === 'sent';
+    if (sent && message.event === vectorEvent.openFile)
+        return { kind: 'open' as const, fileId: get(4, int32) };
+    if (sent && message.event === vectorEvent.setImageChannels)
+        return {
+            kind: 'channel' as const,
+            fileId: get(1, int32),
+            channel: get(2, int32),
+            stokes: get(3, int32),
+        };
+    if (sent && message.event === vectorEvent.setVectorOverlayParameters)
+        return {
+            kind: 'parameters' as const,
+            fileId: get(1, uint32),
+            settings: JSON.stringify(
+                list
+                    .filter((f) => !Buffer.isBuffer(f.value) || f.wire === 5)
+                    .map((f) => [
+                        f.field,
+                        Buffer.isBuffer(f.value)
+                            ? f.value.toString('hex')
+                            : f.value,
+                    ]),
+            ),
+            smoothingFactor: get(4, uint32),
+            threshold: get(6, (v) => v as number),
+            stokesIntensity: get(10, int32),
+            stokesAngle: get(11, int32),
+            compressionType: get(12, (v) => v as number),
+        };
+    if (!sent && message.event === vectorEvent.vectorOverlayTileData)
+        return {
+            kind: 'response' as const,
+            fileId: get(1, int32),
+            channel: get(2, int32),
+            stokesIntensity: get(3, int32),
+            stokesAngle: get(4, int32),
+            compressionType: get(5, (v) => v as number),
+            progress: get(9, (v) => v as number),
+            intensityTiles: list
+                .filter((f) => f.field === 7)
+                .map((f) => tile(f.value as Buffer)),
+            angleTiles: list
+                .filter((f) => f.field === 8)
+                .map((f) => tile(f.value as Buffer)),
+        };
+    return undefined;
+}
+
 /**
- * Decodes the vector overlay requests and responses that the gate kept, in the order they passed
- * it. `order` is the position of the message in the whole traffic. A message that does not parse
- * throws, with its position.
+ * Decodes the kept messages about vector overlays, in the order they passed the gate, and places
+ * each on its image. `order` is the position of the message in the whole traffic. A message
+ * without a connection, as in a trace, is on the connection of the last REGISTER_VIEWER. A
+ * message that does not parse throws, with its position. With `lenient`, it is returned as
+ * `unreadable` instead, so that the evidence of a failed test keeps the other messages.
  */
-export function vectorMessages(traffic: GateMessage[]): VectorMessage[] {
-    const out: VectorMessage[] = [];
+export function vectorMessages(traffic: GateMessage[]): VectorMessage[];
+export function vectorMessages(
+    traffic: GateMessage[],
+    options: { lenient: true },
+): (VectorMessage | VectorUnreadable)[];
+export function vectorMessages(
+    traffic: GateMessage[],
+    { lenient = false } = {},
+) {
+    const out: (VectorMessage | VectorUnreadable)[] = [];
+    let registered = 0;
+    const opened = new Map<string, number>();
     traffic.forEach((message, order) => {
+        if (
+            message.direction === 'sent' &&
+            message.event === vectorEvent.registerViewer
+        )
+            registered++;
         if (!message.body) return;
-        // The header: uint16 event, uint16 ICD version, uint32 request ID.
-        const body = message.body.subarray(8);
+        let decoded: ReturnType<typeof decode>;
         try {
-            const list = fields(body);
-            const get = (n: number) => list.find((f) => f.field === n)?.value;
-            if (
-                message.direction === 'sent' &&
-                message.event === vectorEvent.setImageChannels
-            ) {
-                out.push({
-                    kind: 'channel',
-                    order,
-                    fileId: get(1) === undefined ? 0 : int32(get(1)!),
-                    channel: get(2) === undefined ? 0 : int32(get(2)!),
-                    stokes: get(3) === undefined ? 0 : int32(get(3)!),
-                });
-            } else if (
-                message.direction === 'sent' &&
-                message.event === vectorEvent.setVectorOverlayParameters
-            ) {
-                const n = (k: number, read: (v: number | Buffer) => number) =>
-                    get(k) === undefined ? 0 : read(get(k)!);
-                const scalar = list.filter(
-                    (f) => !Buffer.isBuffer(f.value) || f.wire === 5,
-                );
-                out.push({
-                    kind: 'parameters',
-                    order,
-                    fileId: n(1, (v) => (v as Buffer).readUInt32LE(0)),
-                    settings: JSON.stringify(
-                        scalar.map((f) => [
-                            f.field,
-                            Buffer.isBuffer(f.value)
-                                ? f.value.toString('hex')
-                                : f.value,
-                        ]),
-                    ),
-                    smoothingFactor: n(4, (v) => (v as Buffer).readUInt32LE(0)),
-                    threshold: n(6, (v) => v as number),
-                    stokesIntensity: n(10, int32),
-                    stokesAngle: n(11, int32),
-                    compressionType: n(12, (v) => v as number),
-                });
-            } else if (
-                message.direction === 'received' &&
-                message.event === vectorEvent.vectorOverlayTileData
-            ) {
-                const n = (k: number, read: (v: number | Buffer) => number) =>
-                    get(k) === undefined ? 0 : read(get(k)!);
-                out.push({
-                    kind: 'response',
-                    order,
-                    fileId: n(1, int32),
-                    channel: n(2, int32),
-                    stokesIntensity: n(3, int32),
-                    stokesAngle: n(4, int32),
-                    compressionType: n(5, (v) => v as number),
-                    progress: n(9, (v) => v as number),
-                    intensityTiles: list
-                        .filter((f) => f.field === 7)
-                        .map((f) => tile(f.value as Buffer)),
-                    angleTiles: list
-                        .filter((f) => f.field === 8)
-                        .map((f) => tile(f.value as Buffer)),
-                });
-            }
+            decoded = decode(message);
         } catch (error) {
-            throw new Error(
-                `message ${order} (event ${message.event}) does not parse: ${(error as Error).message}`,
-            );
+            const text = `message ${order} (event ${message.event}) does not parse: ${(error as Error).message}`;
+            if (!lenient) throw new Error(text);
+            out.push({
+                kind: 'unreadable',
+                order,
+                event: message.event,
+                error: text,
+            });
+            return;
         }
+        if (!decoded) return;
+        const file = `${message.connection ?? registered}/${decoded.fileId}`;
+        if (decoded.kind === 'open')
+            opened.set(file, (opened.get(file) ?? 0) + 1);
+        out.push({
+            ...decoded,
+            order,
+            image: `${file}/${opened.get(file) ?? 0}`,
+        } as VectorMessage);
     });
     return out;
 }
 
+/** The settings of a vector overlay request that W5 checks. */
+export type VectorSettings = {
+    smoothingFactor: number;
+    threshold: number;
+    stokesIntensity: number;
+    stokesAngle: number;
+    compressionType: number;
+};
+
 /** What a W5 stage of the vector overlay asks for. */
 export type VectorStage = {
+    /**
+     * The action of the stage, and so the requests it must send after `since`: `apply` a vector
+     * request, `open` an OPEN_FILE then a channel request and a vector request in either order,
+     * `channel` a channel request. A stage keeps the requests that it does not send.
+     */
+    action: 'apply' | 'open' | 'channel';
     /** The position in the traffic where the stage starts, before its action. */
     since: number;
-    /** The file ID of the image, read from the session. */
+    /** The file ID of the image, read from the session. The stage is on its last opening. */
     fileId: number;
     channel: number;
-    /** The settings that the last request for the file must carry. */
-    settings: {
-        smoothingFactor: number;
-        threshold: number;
-        stokesIntensity: number;
-        stokesAngle: number;
-        compressionType: number;
-    };
+    settings: VectorSettings;
     /** The intensity of a complete response for a channel: the value, or null below the threshold. */
     expected: (channel: number) => (number | null)[];
     /**
@@ -252,70 +303,114 @@ export type VectorStage = {
 
 const round = (v: number | null) =>
     v === null ? null : Math.round(v * 1e4) / 1e4;
+const settingsOf = (p: VectorParameters): VectorSettings => ({
+    smoothingFactor: p.smoothingFactor,
+    threshold: p.threshold,
+    stokesIntensity: p.stokesIntensity,
+    stokesAngle: p.stokesAngle,
+    compressionType: p.compressionType,
+});
+const sameSettings = (a: VectorSettings, b: VectorSettings) =>
+    JSON.stringify(a) === JSON.stringify(b);
+/** What a response names of its request: the channel, the sources and the compression. */
+const answerKey = (
+    channel: number,
+    p: {
+        stokesIntensity: number;
+        stokesAngle: number;
+        compressionType: number;
+    },
+) =>
+    JSON.stringify([
+        channel,
+        p.stokesIntensity,
+        p.stokesAngle,
+        p.compressionType,
+    ]);
 
 /**
- * The problems of the vector overlay traffic of one stage. Every response that the page was ever
- * sent must answer a pair of a channel and settings that the page asked for earlier, for that
- * file, and carry the values of that channel. A late answer to an earlier pair is allowed. The
- * image has one tile, so each response must be complete (progress 1) and hold that one tile,
- * uncompressed. Then at least one response that came after `since` must answer the stage: the
- * file, the channel and the settings of the last request. An empty list means no problem.
+ * The problems of the vector overlay traffic of one stage. An empty list means no problem.
+ *
+ * Every response must answer what the page asked for its image earlier: a channel and sources and
+ * a compression in effect after some request, on the same connection and opening. A late answer to
+ * an earlier request is allowed and checked like the others. The image has one tile, so each
+ * response must be complete (progress 1) and hold that one uncompressed tile, with the values of
+ * its channel.
+ *
+ * The stage needs the requests of its action after `since` (see {@link VectorStage.action}). It
+ * is answered by a response that comes after `since` and after the last request that changed what
+ * the image asks for, while the image asks for the channel and settings of the stage. At the end,
+ * the image must still ask for them. The backend sends request ID 0, so a response is tied to the
+ * requests by its order only.
  */
 export function vectorProblems(messages: VectorMessage[], stage: VectorStage) {
     const problems: string[] = [];
-    // The pairs that the page asked for, by file: the channel and the settings in effect after
-    // each request. A request that clears the overlay (both sources below 0) asks for nothing.
-    const channel = new Map<number, number>();
-    const parameters = new Map<
-        number,
-        VectorRequest & { kind: 'parameters' }
-    >();
-    const asked = new Set<string>();
-    const askedFiles = new Set<number>();
-    const askedChannels = new Set<string>();
-    const pair = (
-        fileId: number,
-        ch: number,
-        p: {
-            stokesIntensity: number;
-            stokesAngle: number;
-            compressionType: number;
-        },
-    ) =>
-        JSON.stringify([
-            fileId,
-            ch,
-            p.stokesIntensity,
-            p.stokesAngle,
-            p.compressionType,
-        ]);
+    type State = {
+        channel: number;
+        parameters?: VectorParameters;
+        asked: Set<string>;
+        channels: Set<number>;
+    };
+    const states = new Map<string, State>();
+    const state = (image: string) => {
+        if (!states.has(image))
+            states.set(image, {
+                // A file opens at channel 0.
+                channel: 0,
+                asked: new Set(),
+                channels: new Set(),
+            });
+        return states.get(image)!;
+    };
+    // The image of the stage: the last opening of its file ID.
+    const image = messages
+        .filter((m) => m.kind === 'open' && m.fileId === stage.fileId)
+        .at(-1)?.image;
+    if (!image) problems.push(`file ${stage.fileId} was never opened`);
+    const sent = { open: false, channel: false, parameters: false };
+    let changedAt = -1;
     let answered = 0;
-    for (const message of messages) {
-        if (message.kind === 'channel')
-            channel.set(message.fileId, message.channel);
-        if (message.kind === 'parameters')
-            parameters.set(message.fileId, message);
-        if (message.kind !== 'response') {
-            const p = parameters.get(message.fileId);
+    const asksForStage = (s: State) =>
+        s.channel === stage.channel &&
+        !!s.parameters &&
+        sameSettings(settingsOf(s.parameters), stage.settings);
+    for (const m of messages) {
+        const s = state(m.image);
+        const ofStage = m.image === image && m.order >= stage.since;
+        if (m.kind !== 'response') {
+            const before = JSON.stringify([s.channel, s.parameters?.settings]);
+            if (m.kind === 'channel') s.channel = m.channel;
+            if (m.kind === 'parameters') s.parameters = m;
+            const p = s.parameters;
             if (p && (p.stokesIntensity >= 0 || p.stokesAngle >= 0)) {
-                const ch = channel.get(message.fileId) ?? 0;
-                asked.add(pair(message.fileId, ch, p));
-                askedFiles.add(message.fileId);
-                askedChannels.add(JSON.stringify([message.fileId, ch]));
+                s.asked.add(answerKey(s.channel, p));
+                s.channels.add(s.channel);
+            }
+            if (ofStage) {
+                if (m.kind === 'open') sent.open = true;
+                if (m.kind === 'channel' && m.channel === stage.channel)
+                    sent.channel = true;
+                if (m.kind === 'parameters') sent.parameters = true;
+                if (
+                    m.kind === 'open' ||
+                    before !==
+                        JSON.stringify([s.channel, s.parameters?.settings])
+                )
+                    changedAt = m.order;
             }
             continue;
         }
-        const r = message;
-        const name = `response at ${r.order} (file ${r.fileId}, channel ${r.channel}, sources ${r.stokesIntensity}/${r.stokesAngle})`;
-        if (!askedFiles.has(r.fileId))
+        const r = m;
+        const name = `response at ${r.order} (image ${r.image}, channel ${r.channel}, sources ${r.stokesIntensity}/${r.stokesAngle})`;
+        if (!s.asked.size)
             problems.push(
-                `${name}: the page never asked for a vector overlay of file ${r.fileId}`,
+                `${name}: the page never asked for a vector overlay of this image`,
             );
-        else if (!askedChannels.has(JSON.stringify([r.fileId, r.channel])))
+        else if (!s.channels.has(r.channel))
             problems.push(
-                `${name}: the page never asked for channel ${r.channel} of file ${r.fileId}`,
+                `${name}: the page never asked for channel ${r.channel} of this image`,
             );
-        else if (!asked.has(pair(r.fileId, r.channel, r)))
+        else if (!s.asked.has(answerKey(r.channel, r)))
             problems.push(
                 `${name}: the page never asked for these sources or this compression for this channel`,
             );
@@ -336,25 +431,10 @@ export function vectorProblems(messages: VectorMessage[], stage: VectorStage) {
             problems.push(
                 `${name}: angle tiles at ${r.angleTiles.map(place).join(' ')}, not at the intensity tiles`,
             );
-        const shapes = r.intensityTiles.map((t) => [
-            t.x,
-            t.y,
-            t.width,
-            t.height,
-            t.layer,
-            t.mip,
-        ]);
-        const want = [
-            stage.tile.x,
-            stage.tile.y,
-            stage.tile.width,
-            stage.tile.height,
-            stage.tile.layer,
-            stage.tile.mip,
-        ];
-        if (JSON.stringify(shapes) !== JSON.stringify([want]))
+        const want = place({ ...stage.tile, values: [], infinite: [] });
+        if (r.intensityTiles.map(place).join(' ') !== want)
             problems.push(
-                `${name}: intensity tiles ${JSON.stringify(shapes)}, not [${JSON.stringify(want)}]`,
+                `${name}: intensity tiles at ${r.intensityTiles.map(place).join(' ') || 'none'}, not at ${want}`,
             );
         const t = r.intensityTiles[0];
         if (t) {
@@ -370,55 +450,77 @@ export function vectorProblems(messages: VectorMessage[], stage: VectorStage) {
                     `${name}: the intensity is not that of channel ${r.channel}: first difference at ${wrong} (${values[wrong]} for ${expected[wrong]}), ${values.length} values`,
                 );
         }
-        const p = parameters.get(stage.fileId);
+        const needed =
+            stage.action === 'apply'
+                ? sent.parameters
+                : stage.action === 'open'
+                  ? sent.open && sent.channel && sent.parameters
+                  : sent.channel;
         if (
-            r.order >= stage.since &&
-            r.fileId === stage.fileId &&
+            ofStage &&
+            needed &&
+            r.order > changedAt &&
+            asksForStage(s) &&
             r.channel === stage.channel &&
-            p &&
-            channel.get(stage.fileId) === stage.channel &&
-            pair(r.fileId, r.channel, r) ===
-                pair(stage.fileId, stage.channel, p)
+            answerKey(r.channel, r) === answerKey(s.channel, s.parameters!)
         )
             answered++;
     }
-    const p = parameters.get(stage.fileId);
-    const settings = p && {
-        smoothingFactor: p.smoothingFactor,
-        threshold: p.threshold,
-        stokesIntensity: p.stokesIntensity,
-        stokesAngle: p.stokesAngle,
-        compressionType: p.compressionType,
-    };
-    if (JSON.stringify(settings) !== JSON.stringify(stage.settings))
-        problems.push(
-            `the last vector request for file ${stage.fileId}: ${JSON.stringify(settings)}, not ${JSON.stringify(stage.settings)}`,
-        );
-    if (channel.get(stage.fileId) !== stage.channel)
-        problems.push(
-            `the last channel request for file ${stage.fileId}: ${channel.get(stage.fileId)}, not ${stage.channel}`,
-        );
-    if (answered === 0)
-        problems.push(
-            `no response for file ${stage.fileId}, channel ${stage.channel} and the requested settings since ${stage.since}`,
-        );
+    if (image) {
+        const missing = [
+            stage.action === 'open' && !sent.open && 'OPEN_FILE',
+            (stage.action === 'open' || stage.action === 'channel') &&
+                !sent.channel &&
+                `channel request for channel ${stage.channel}`,
+            (stage.action === 'open' || stage.action === 'apply') &&
+                !sent.parameters &&
+                'vector overlay request',
+        ].filter(Boolean);
+        if (missing.length)
+            problems.push(
+                `image ${image}: the stage sent no ${missing.join(', no ')} since ${stage.since}`,
+            );
+        const s = state(image);
+        const settings = s.parameters && settingsOf(s.parameters);
+        if (!settings || !sameSettings(settings, stage.settings))
+            problems.push(
+                `image ${image}: the last vector request asks for ${JSON.stringify(settings)}, not ${JSON.stringify(stage.settings)}`,
+            );
+        if (s.channel !== stage.channel)
+            problems.push(
+                `image ${image}: the last channel request asks for ${s.channel}, not ${stage.channel}`,
+            );
+        if (answered === 0)
+            problems.push(
+                `no response for image ${image}, channel ${stage.channel} and the requested settings after the requests of the stage since ${stage.since}`,
+            );
+    }
     return problems;
 }
 
-/** One line for each message, for the evidence of a failed test. */
+/**
+ * One line for each message, for the evidence of a failed test. A message that does not parse
+ * keeps its place and its error, between the others.
+ */
 export function vectorSummary(
-    messages: VectorMessage[],
+    messages: (VectorMessage | VectorUnreadable)[],
     expected: (channel: number) => (number | null)[],
 ) {
     return messages.map((m) => {
+        if (m.kind === 'unreadable') return `${m.order} ${m.error}`;
+        const at = `${m.order} image ${m.image}:`;
+        if (m.kind === 'open') return `${at} sent OPEN_FILE`;
         if (m.kind === 'channel')
-            return `${m.order} sent channel: file ${m.fileId} channel ${m.channel} stokes ${m.stokes}`;
+            return `${at} sent channel ${m.channel}, stokes ${m.stokes}`;
         if (m.kind === 'parameters')
-            return `${m.order} sent vector parameters: file ${m.fileId} ${m.settings}`;
+            return `${at} sent vector parameters ${m.settings}`;
         const t = m.intensityTiles[0];
         const values = t?.values ?? [];
         const want = expected(m.channel).map(round);
         const wrong = values.map(round).findIndex((v, i) => v !== want[i]);
-        return `${m.order} received: file ${m.fileId} channel ${m.channel} sources ${m.stokesIntensity}/${m.stokesAngle} progress ${m.progress} tiles ${m.intensityTiles.length} finite ${values.filter((v) => v !== null).length} NaN ${values.filter((v) => v === null).length} first wrong ${wrong}`;
+        const finite = values.filter(
+            (v) => v !== null && Number.isFinite(v),
+        ).length;
+        return `${at} received channel ${m.channel}, sources ${m.stokesIntensity}/${m.stokesAngle}, progress ${m.progress}, ${m.intensityTiles.length} intensity tiles, finite ${finite}, infinite ${t?.infinite.length ?? 0}, NaN ${values.filter((v) => v === null).length}, first wrong ${wrong}`;
     });
 }

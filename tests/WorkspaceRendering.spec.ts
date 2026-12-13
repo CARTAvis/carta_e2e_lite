@@ -1,12 +1,13 @@
 import { writeFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '../fixtures';
 import { load, PlaywrightDevPage } from '../utilities';
-import { BackendGate, newSession } from './helpers/workspace';
+import { BackendGate, newSession, type GateMessage } from './helpers/workspace';
 import {
     vectorEvent,
     vectorMessages,
     vectorProblems,
     vectorSummary,
+    type VectorStage,
 } from './helpers/vectorTraffic';
 import {
     FLOW_PATHS,
@@ -798,6 +799,9 @@ const expectedIntensity = (z: number) =>
         return value >= THRESHOLD ? value : null;
     });
 
+/** The one tile of `cube.fits`, as the backend writes it. */
+const VECTOR_TILE = { x: 0, y: 0, width: 16, height: 16, layer: -1, mip: 1 };
+
 /** The settings that each vector overlay request of W5 must carry. */
 const VECTOR_SETTINGS = {
     smoothingFactor: 1,
@@ -807,12 +811,19 @@ const VECTOR_SETTINGS = {
     compressionType: 0,
 };
 
-/** The vector overlay traffic of one stage: the gate of the page, and where the stage starts. */
-type Traffic = { gate: BackendGate; since: number };
-const startTraffic = (gate: BackendGate): Traffic => ({
-    gate,
-    since: gate.mark(),
-});
+/**
+ * The vector overlay traffic of one stage: the gate of the page, where the stage starts, and the
+ * action of the stage (see `VectorStage`).
+ */
+type Traffic = {
+    gate: BackendGate;
+    since: number;
+    action: VectorStage['action'];
+};
+const startTraffic = (
+    gate: BackendGate,
+    action: VectorStage['action'],
+): Traffic => ({ gate, since: gate.mark(), action });
 
 /**
  * The problems of the vector overlay traffic for a stage on `channel`: see `vectorProblems`. The
@@ -824,12 +835,13 @@ async function trafficProblems(page: Page, traffic: Traffic, channel: number) {
         () => (window as any).app.activeFrame.frameInfo.fileId,
     );
     return vectorProblems(vectorMessages(traffic.gate.traffic), {
+        action: traffic.action,
         since: traffic.since,
         fileId,
         channel,
         settings: VECTOR_SETTINGS,
         expected: expectedIntensity,
-        tile: { x: 0, y: 0, width: 16, height: 16, layer: -1, mip: 1 },
+        tile: VECTOR_TILE,
     });
 }
 
@@ -976,7 +988,7 @@ async function buildVectorScene(page: Page, gate: BackendGate) {
     await dialog.locator('.parameter-length input').first().fill('10');
     await dialog.locator('.parameter-length input').first().press('Enter');
     await dialog.getByTestId('vector-field-configuration-tab').click();
-    const applied = startTraffic(gate);
+    const applied = startTraffic(gate, 'apply');
     await dialog.getByTestId('vector-field-apply-button').click();
     await expect
         .poll(async () => (await readApp(page, readVectors)).progress, {
@@ -1040,7 +1052,7 @@ test.describe('Workspace Vector Flow', () => {
         const body = {
             messages: read(() =>
                 vectorSummary(
-                    vectorMessages(flow.gate.traffic),
+                    vectorMessages(flow.gate.traffic, { lenient: true }),
                     expectedIntensity,
                 ),
             ),
@@ -1131,7 +1143,7 @@ test.describe('Workspace Vector Flow', () => {
                     { intensitySource: 0, visible: true },
                     'vectorOverlayConfig',
                 );
-                shown = startTraffic(flow.gate);
+                shown = startTraffic(flow.gate, 'open');
                 const { atEnd } = await openUntouched(page, 'w5', readVectors);
                 await recorder.stage('restore-end', atEnd);
                 // The data comes later: only the settings are checked at the end of the restore.
@@ -1159,7 +1171,7 @@ test.describe('Workspace Vector Flow', () => {
             await page
                 .locator('.flexlayout__tab_button', { hasText: 'Animator' })
                 .click();
-            const previous = startTraffic(flow.gate);
+            const previous = startTraffic(flow.gate, 'channel');
             await page.getByTestId('animator-previous-button').click();
             await expectBlocks(page, OTHER_CHANNEL, previous);
             await recorder.stage(
@@ -1168,7 +1180,7 @@ test.describe('Workspace Vector Flow', () => {
                 crops(),
                 ['viewer'],
             );
-            const next = startTraffic(flow.gate);
+            const next = startTraffic(flow.gate, 'channel');
             await page.getByTestId('animator-next-button').click();
             await expectBlocks(page, VECTOR_CHANNEL, next);
             expect(await readApp(page, readVectors)).toMatchObject(configured);
@@ -1197,11 +1209,308 @@ test.describe('Workspace Vector Flow', () => {
         await expect(
             vectorDialog(page).getByTestId('vector-field-threshold-toggle'),
         ).not.toBeChecked();
-        const opened = startTraffic(flow.gate);
+        const opened = startTraffic(flow.gate, 'open');
         await openUntouched(page, 'w5-open', () => 0, { inNewSession: false });
         await expectBlocks(page, VECTOR_CHANNEL, opened);
         await expectVectorDialog(page);
         // After the last check of the dialog: nothing that came since changed the overlay.
         await expectBlocksNow(page, VECTOR_CHANNEL, opened);
+    });
+});
+
+// The checks of the vector overlay traffic, on messages that the test builds: the W5 restore as it
+// goes (Apply on connection 1; Open, Previous and Next on connection 2), and changes of it that the
+// checks must catch. No page or backend is used.
+test.describe('Vector traffic check', () => {
+    type Field = [
+        number,
+        'int32' | 'double' | 'varint' | 'bytes',
+        number | Buffer,
+    ];
+    const varint = (n: number) => {
+        const out: number[] = [];
+        do {
+            out.push((n & 0x7f) | (n > 0x7f ? 0x80 : 0));
+            n = Math.floor(n / 128);
+        } while (n > 0);
+        return Buffer.from(out);
+    };
+    const encode = (fields: Field[]) =>
+        Buffer.concat(
+            fields.map(([field, type, value]) => {
+                if (type === 'int32') {
+                    const b = Buffer.alloc(4);
+                    b.writeInt32LE(value as number);
+                    return Buffer.concat([varint(field * 8 + 5), b]);
+                }
+                if (type === 'double') {
+                    const b = Buffer.alloc(8);
+                    b.writeDoubleLE(value as number);
+                    return Buffer.concat([varint(field * 8 + 1), b]);
+                }
+                if (type === 'varint')
+                    return Buffer.concat([
+                        varint(field * 8),
+                        varint(value as number),
+                    ]);
+                const b = value as Buffer;
+                return Buffer.concat([
+                    varint(field * 8 + 2),
+                    varint(b.length),
+                    b,
+                ]);
+            }),
+        );
+    const message = (
+        direction: 'sent' | 'received',
+        event: number,
+        connection: number,
+        fields: Field[],
+    ): GateMessage => {
+        const head = Buffer.alloc(8);
+        head.writeUInt16LE(event, 0);
+        head.writeUInt16LE(30, 2);
+        return {
+            direction,
+            event,
+            connection,
+            body: Buffer.concat([head, encode(fields)]),
+        };
+    };
+    const open = (c: number) =>
+        message('sent', vectorEvent.openFile, c, [[4, 'int32', 0]]);
+    const channel = (c: number, z: number) =>
+        message('sent', vectorEvent.setImageChannels, c, [
+            [1, 'int32', 0],
+            [2, 'int32', z],
+        ]);
+    const parameters = (c: number, threshold = THRESHOLD) =>
+        message('sent', vectorEvent.setVectorOverlayParameters, c, [
+            [1, 'int32', 0],
+            [4, 'int32', 1],
+            [6, 'double', threshold],
+            [11, 'int32', -1],
+        ]);
+    const tile = (values: number[]) =>
+        encode([
+            [1, 'int32', -1],
+            [4, 'int32', 16],
+            [5, 'int32', 16],
+            [6, 'bytes', Buffer.from(new Float32Array(values).buffer)],
+            [8, 'int32', 1],
+        ]);
+    const cubeTile = (z: number) => expectedIntensity(z).map((v) => v ?? NaN);
+    const response = (
+        c: number,
+        z: number,
+        {
+            file = 0,
+            label = z,
+            sources = [0, -1],
+            progress = 1,
+            values = cubeTile(z),
+        } = {},
+    ) =>
+        message('received', vectorEvent.vectorOverlayTileData, c, [
+            [1, 'int32', file],
+            [2, 'int32', label],
+            [3, 'int32', sources[0]],
+            [4, 'int32', sources[1]],
+            [7, 'bytes', tile(values)],
+            [8, 'bytes', tile(values)],
+            [9, 'double', progress],
+        ]);
+    // The four stages, each as its requests and then its responses.
+    type Stage = {
+        action: VectorStage['action'];
+        channel: number;
+        requests: GateMessage[];
+        responses: GateMessage[];
+    };
+    const restore = (): Stage[] => [
+        {
+            action: 'apply',
+            channel: 2,
+            requests: [open(1), channel(1, 2), parameters(1)],
+            responses: [response(1, 2)],
+        },
+        {
+            action: 'open',
+            channel: 2,
+            requests: [open(2), channel(2, 2), parameters(2)],
+            responses: [response(2, 2), response(2, 2)],
+        },
+        {
+            action: 'channel',
+            channel: 1,
+            requests: [channel(2, 1)],
+            responses: [response(2, 1)],
+        },
+        {
+            action: 'channel',
+            channel: 2,
+            requests: [channel(2, 2)],
+            responses: [response(2, 2)],
+        },
+    ];
+    /** The problems of each stage, read before the next stage starts, as the test reads them. */
+    const problemsOf = (stages: Stage[]) => {
+        const traffic: GateMessage[] = [];
+        const out: string[] = [];
+        for (const stage of stages) {
+            const since = traffic.length;
+            traffic.push(...stage.requests, ...stage.responses);
+            out.push(
+                ...vectorProblems(vectorMessages(traffic), {
+                    action: stage.action,
+                    since,
+                    fileId: 0,
+                    channel: stage.channel,
+                    settings: VECTOR_SETTINGS,
+                    expected: expectedIntensity,
+                    tile: VECTOR_TILE,
+                }).map(
+                    (problem) => `${stage.action} ${stage.channel}: ${problem}`,
+                ),
+            );
+        }
+        return out;
+    };
+    const nan = Array(256).fill(NaN);
+    const cases: [string, (stages: Stage[]) => void, RegExp | null][] = [
+        ['the restore as it goes', () => {}, null],
+        [
+            'a right response twice',
+            (s) => s[3].responses.push(response(2, 2)),
+            null,
+        ],
+        [
+            'the Open sends its vector request first',
+            (s) => (s[1].requests = [open(2), parameters(2), channel(2, 2)]),
+            null,
+        ],
+        [
+            'an all-NaN response after the right one',
+            (s) => s[1].responses.push(response(2, 2, { values: nan })),
+            /intensity is not that of channel 2/,
+        ],
+        [
+            'an all-NaN response before the right one',
+            (s) => s[1].responses.unshift(response(2, 2, { values: nan })),
+            /intensity is not that of channel 2/,
+        ],
+        [
+            'channel 1 labelled 0',
+            (s) => (s[2].responses = [response(2, 1, { label: 0 })]),
+            /never asked for channel 0/,
+        ],
+        [
+            'channel 1 labelled 99',
+            (s) => (s[2].responses = [response(2, 1, { label: 99 })]),
+            /never asked for channel 99/,
+        ],
+        [
+            'an extra response for file 999',
+            (s) => s[3].responses.push(response(2, 2, { file: 999 })),
+            /image 2\/999\/0.*never asked for a vector overlay/,
+        ],
+        [
+            'sources swapped',
+            (s) => (s[2].responses = [response(2, 1, { sources: [-1, 0] })]),
+            /never asked for these sources/,
+        ],
+        [
+            'no response for channel 1',
+            (s) => (s[2].responses = []),
+            /channel 1: no response/,
+        ],
+        [
+            'progress 0',
+            (s) => (s[3].responses = [response(2, 2, { progress: 0 })]),
+            /progress 0/,
+        ],
+        [
+            'Infinity for a NaN',
+            (s) =>
+                (s[3].responses = [
+                    response(2, 2, {
+                        values: cubeTile(2).map((v, i) =>
+                            i === 0 ? Infinity : v,
+                        ),
+                    }),
+                ]),
+            /infinite intensity at 0/,
+        ],
+        [
+            'the Open without its channel request',
+            (s) => (s[1].requests = [open(2), parameters(2)]),
+            /sent no channel request for channel 2/,
+        ],
+        [
+            'the Open without its vector request',
+            (s) => (s[1].requests = [open(2), channel(2, 2)]),
+            /sent no vector overlay request/,
+        ],
+        [
+            'the Open answered only by the Apply response, before its requests',
+            (s) => {
+                s[1].requests.unshift(response(1, 2));
+                s[1].responses = [];
+            },
+            /open 2: no response/,
+        ],
+        [
+            'the Open asks for threshold 7, is answered, then asks for 6',
+            (s) => {
+                s[1].requests = [open(2), channel(2, 2), parameters(2, 7)];
+                s[1].responses = [response(2, 2), parameters(2)];
+            },
+            /open 2: no response/,
+        ],
+        [
+            'a response on connection 1 after the Open',
+            (s) => s[1].responses.push(response(1, 2)),
+            null,
+        ],
+    ];
+    for (const [name, change, caught] of cases)
+        test(`${caught ? 'catches' : 'accepts'}: ${name}`, () => {
+            const stages = restore();
+            change(stages);
+            const problems = problemsOf(stages);
+            if (caught)
+                expect(
+                    problems.some((p) => caught.test(p)),
+                    problems.join('\n'),
+                ).toBe(true);
+            else expect(problems).toEqual([]);
+        });
+    test('keeps the error of a response cut short, and the other messages in the summary', () => {
+        const traffic = restore().flatMap((s) => [
+            ...s.requests,
+            ...s.responses,
+        ]);
+        const cut = traffic.findIndex(
+            (m) => m.event === vectorEvent.vectorOverlayTileData,
+        );
+        traffic[cut] = {
+            ...traffic[cut],
+            body: traffic[cut].body!.subarray(0, traffic[cut].body!.length - 3),
+        };
+        expect(() => vectorMessages(traffic)).toThrow(
+            `message ${cut} (event 82) does not parse`,
+        );
+        const summary = vectorSummary(
+            vectorMessages(traffic, { lenient: true }),
+            expectedIntensity,
+        );
+        expect(summary[3]).toContain(
+            `${cut} message ${cut} (event 82) does not parse`,
+        );
+        expect(summary.length).toBe(
+            traffic.filter((m) => m.event !== vectorEvent.registerViewer)
+                .length,
+        );
+        expect(summary.at(-1)).toContain('received channel 2');
     });
 });
