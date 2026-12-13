@@ -45,6 +45,19 @@ const topBinNames = topBin.map((source) => source.name);
 const SOURCE_RGB = [0, 163, 150];
 const SELECTED_RGB = [172, 47, 51];
 const BAR_RGB = [33, 93, 176];
+/**
+ * The tolerance of a color compared by hue, as each channel divided by the largest one. A pixel of
+ * at least half alpha reads back within 1 of each channel, which moves a ratio by less than 0.01.
+ * The nearest other color in these scenes, the Viridis teal (49, 104, 142), differs from the source
+ * color by 0.35 in the red ratio. So 0.05 keeps the colors apart.
+ */
+const HUE_TOLERANCE = 0.05;
+/**
+ * The tolerance of the mean color of the solid pixels of a mark, in each channel. Solid pixels have
+ * the color they were drawn with, within the rounding of 1. The nearest two colors that a mark can
+ * have here, the Viridis stops (49, 104, 142) and (68, 1, 84), differ by 58 or more in a channel.
+ */
+const COLOR_TOLERANCE = 4;
 
 /** The statistic line that a plot shows for the Mag column of `sources`, from the fixture values. */
 function magStatistic(sources: typeof linked) {
@@ -159,7 +172,7 @@ async function overlayColorAt(
     radius = 10,
 ) {
     return page.evaluate(
-        ({ points, rgb, radius }) => {
+        ({ points, rgb, radius, hueTolerance }) => {
             const app = (window as any).app;
             const view = app.activeFrame.requiredFrameView;
             const source = document.querySelector(
@@ -177,14 +190,17 @@ async function overlayColorAt(
                 canvas.height,
             );
             const top = Math.max(...rgb);
-            // Edge pixels of the WebGL canvas read back brighter than the color they were drawn
-            // with, so compare colors scaled to their largest channel.
+            // The soft edge of a mark reads back with its alpha. Count only pixels of at least
+            // half alpha, and compare colors scaled to their largest channel.
             const sameHue = (i: number) => {
                 const m = Math.max(data[i], data[i + 1], data[i + 2]);
                 return (
+                    data[i + 3] >= 128 &&
                     m > 0 &&
                     [0, 1, 2].every(
-                        (c) => Math.abs(data[i + c] / m - rgb[c] / top) <= 0.15,
+                        (c) =>
+                            Math.abs(data[i + c] / m - rgb[c] / top) <=
+                            hueTolerance,
                     )
                 );
             };
@@ -213,12 +229,18 @@ async function overlayColorAt(
                 return count;
             });
         },
-        { points: points.map(({ x, y }) => ({ x, y })), rgb, radius },
+        {
+            points: points.map(({ x, y }) => ({ x, y })),
+            rgb,
+            radius,
+            hueTolerance: HUE_TOLERANCE,
+        },
     );
 }
 /**
  * How many pixels of `rgb` the canvases of a plot have. The scatter draws its points in a WebGL
- * canvas, so compare colors scaled to their largest channel, as for the catalog canvas.
+ * canvas, so compare colors scaled to their largest channel. The tests use it only to wait for a
+ * plot to be drawn. The checks read each bar and point with `plotPixels`.
  */
 async function plotColorCount(
     page: Page,
@@ -1277,9 +1299,11 @@ const unit = (value: number, values: number[]) =>
 /**
  * What CARTA should draw for each source, worked out from the fixture and the documented defaults
  * of a mapping: a linear scale from the smallest to the largest value of the column. A size maps
- * to a diameter from 5 to 20 screen pixels, a color to the Viridis color map, and an orientation to
- * 0-720 degrees, counter-clockwise from up. A line segment looks the same after 180 degrees.
+ * to a diameter from Size min to Size max, which the scene sets to 10 and 40 screen pixels. A color
+ * maps to the Viridis color map, and an orientation to 0-720 degrees, counter-clockwise from up. A
+ * line segment looks the same after 180 degrees.
  */
+const SIZE_RANGE = [10, 40];
 const VIRIDIS: [number, number[]][] = [
     [0, [68, 1, 84]],
     [1 / 3, [49, 104, 142]],
@@ -1302,14 +1326,38 @@ const expectedMarks = mapped.map((source) => {
         ) * 720;
     return {
         name: source.name,
-        length: 5 + 15 * size,
+        length: SIZE_RANGE[0] + (SIZE_RANGE[1] - SIZE_RANGE[0]) * size,
         rgb: VIRIDIS.find(([t]) => Math.abs(t - color) < 1e-9)![1],
         axis: angle % 180,
     };
 });
-/** The pixel tolerances of the marker measurements: the feather and line ends add up to 3 pixels to a length, and a short line has a coarse axis. */
+/**
+ * The pixel tolerances of the marker measurements. The feather and the line ends change a length by
+ * up to 3 pixels. The lengths of the scene differ by 10 pixels, so 3.5 keeps them apart. The axis
+ * of a line of 10 pixels or more is within 8 degrees.
+ */
 const LENGTH_TOLERANCE = 3.5;
 const AXIS_TOLERANCE = 8;
+/** What a mark looks like after Reset filter and Plot: the catalog size, color and no rotation. */
+const defaultMark = { length: 10, rgb: SOURCE_RGB, axis: 0 };
+// catalog-sky.vot, as test_data/catalogs/generate-e2e.mjs writes it: the sources on the image, at
+// their 0-based pixels by the inverse of the SIN projection of catalog-image.fits.
+const sky = [
+    { name: 'Alpha', ra: 180.004, dec: -30.003 },
+    { name: 'Beta', ra: 179.999, dec: -30.0 },
+    { name: 'Gamma', ra: 179.995, dec: -29.996 },
+    { name: 'Delta', ra: 180.002, dec: -29.994 },
+].map(({ name, ra, dec }) => {
+    const rad = Math.PI / 180;
+    const delta = (ra - 180) * rad;
+    const d = dec * rad;
+    const d0 = -30 * rad;
+    const l = Math.cos(d) * Math.sin(delta);
+    const m =
+        Math.sin(d) * Math.cos(d0) -
+        Math.cos(d) * Math.sin(d0) * Math.cos(delta);
+    return { name, x: 7 - l / (0.001 * rad), y: 7 + m / (0.001 * rad) };
+});
 
 /**
  * Measures each marker of the mapped catalog on the catalog canvas, in a window around the source:
@@ -1319,7 +1367,7 @@ const AXIS_TOLERANCE = 8;
 async function measureMarks(
     page: Page,
     points: { x: number; y: number }[],
-    radius = 16,
+    radius = 24,
 ) {
     return page.evaluate(
         ({ points, radius }) => {
@@ -1404,38 +1452,60 @@ const axisDifference = (a: number, b: number) => {
     const d = Math.abs(a - b) % 180;
     return Math.min(d, 180 - d);
 };
-const hueDifference = (a: number[], b: number[]) => {
-    const ma = Math.max(...a);
-    const mb = Math.max(...b);
-    return Math.max(...[0, 1, 2].map((c) => Math.abs(a[c] / ma - b[c] / mb)));
-};
 
-/** Checks the marks of the mapped catalog against the fixture. */
-async function expectMappedMarks(page: Page) {
+/**
+ * Checks each mark of the mapped catalog against `expected`: drawn, its length, its color, and
+ * the axis of its line. The lengths must also come in the order of the expected lengths.
+ */
+async function expectMappedMarks(
+    page: Page,
+    expected: {
+        name: string;
+        length: number;
+        rgb: number[];
+        axis: number;
+    }[] = expectedMarks,
+) {
     const marks = await measureMarks(page, mapped);
-    const report = JSON.stringify({ marks, expectedMarks });
-    for (const [index, expected] of expectedMarks.entries()) {
-        const mark = marks[index];
+    const report = JSON.stringify({ marks, expected });
+    for (const [index, mark] of marks.entries()) {
+        const want = expected[index];
+        expect(mark.count, `${want.name} is drawn: ${report}`).toBeGreaterThan(
+            5,
+        );
         expect(
-            mark.count,
-            `${expected.name} is drawn: ${report}`,
-        ).toBeGreaterThan(5);
-        expect(
-            Math.abs(mark.length - expected.length),
-            `${expected.name} length: ${report}`,
+            Math.abs(mark.length - want.length),
+            `${want.name} length: ${report}`,
         ).toBeLessThanOrEqual(LENGTH_TOLERANCE);
         expect(
-            hueDifference(mark.rgb!, expected.rgb),
-            `${expected.name} color: ${report}`,
-        ).toBeLessThanOrEqual(0.15);
-        // The axis of a short line is coarse, so check it on lines of 10 pixels and more.
-        if (expected.length >= 10)
-            expect(
-                axisDifference(mark.axis!, expected.axis),
-                `${expected.name} axis: ${report}`,
-            ).toBeLessThanOrEqual(AXIS_TOLERANCE);
+            Math.max(...want.rgb.map((c, k) => Math.abs(mark.rgb![k] - c))),
+            `${want.name} color: ${report}`,
+        ).toBeLessThanOrEqual(COLOR_TOLERANCE);
+        expect(
+            axisDifference(mark.axis!, want.axis),
+            `${want.name} axis: ${report}`,
+        ).toBeLessThanOrEqual(AXIS_TOLERANCE);
     }
+    const order = (lengths: number[]) =>
+        lengths.map((_, k) => k).sort((a, b) => lengths[a] - lengths[b]);
+    if (new Set(expected.map((mark) => mark.length)).size === expected.length)
+        expect(
+            order(marks.map((mark) => mark.length)),
+            `the order of the lengths: ${report}`,
+        ).toEqual(order(expected.map((mark) => mark.length)));
     return marks;
+}
+
+/**
+ * Checks that the other catalog still draws a mark at each of its sources on the image, in the
+ * source color: a ring of at least 8 pixels.
+ */
+async function expectSkyMarks(page: Page) {
+    const counts = await overlayColorAt(page, sky, SOURCE_RGB);
+    expect(
+        sky.map((source, k) => [source.name, counts[k] >= 8]),
+        `the marks of ${OTHER}: ${JSON.stringify(counts)}`,
+    ).toEqual(sky.map((source) => [source.name, true]));
 }
 
 function readMappings(app: any) {
@@ -1447,6 +1517,7 @@ function readMappings(app: any) {
                 file: profile.catalogInfo.fileInfo.name,
                 shape: display.catalogShape,
                 size: display.sizeMapColumn,
+                sizeRange: [display.sizeMin.diameter, display.sizeMax.diameter],
                 color: display.colorMapColumn,
                 colorMap: display.colorMap,
                 orientation: display.orientationMapColumn,
@@ -1497,6 +1568,18 @@ async function buildMappingScene(page: Page) {
     await page.getByTestId('catalog-settings-shape-dropdown').click();
     await page.getByTestId('catalog-settings-shape-linesegment-filled').click();
     await mapColumn(page, 'size', 'Major');
+    // Longer lines than the default 5-20 pixels, so that the axis of each line can be measured.
+    for (const [placeholder, value] of [
+        ['Min', SIZE_RANGE[0]],
+        ['Max', SIZE_RANGE[1]],
+    ] as const) {
+        const input = page
+            .locator('.catalog-settings')
+            .getByPlaceholder(placeholder, { exact: true })
+            .first();
+        await input.fill(String(value));
+        await input.press('Enter');
+    }
     await mapColumn(page, 'color', 'Temp');
     await mapColumn(page, 'orientation', 'PA');
     await closeCatalogSettings(page);
@@ -1515,11 +1598,113 @@ const mappingState = [
         file: MAPPING,
         shape: 20,
         size: 'Major',
+        sizeRange: SIZE_RANGE,
         color: 'Temp',
         orientation: 'PA',
         hasOverlay: true,
     },
 ];
+
+/**
+ * Matplotlib's Jet at `t`, as CARTA's color map table holds it: 256 entries, each channel cut to
+ * a whole number.
+ */
+function jet(t: number) {
+    const segments = [
+        [
+            [0, 0],
+            [0.35, 0],
+            [0.66, 1],
+            [0.89, 1],
+            [1, 0.5],
+        ],
+        [
+            [0, 0],
+            [0.125, 0],
+            [0.375, 1],
+            [0.64, 1],
+            [0.91, 0],
+            [1, 0],
+        ],
+        [
+            [0, 0.5],
+            [0.11, 1],
+            [0.34, 1],
+            [0.65, 0],
+            [1, 0],
+        ],
+    ];
+    const x = Math.round(t * 255) / 255;
+    return segments.map((points) => {
+        const k = points.findIndex(([at]) => at >= x);
+        const [x1, y1] = points[k];
+        const [x0, y0] = points[Math.max(0, k - 1)];
+        const y = x1 === x0 ? y1 : y0 + ((x - x0) / (x1 - x0)) * (y1 - y0);
+        return Math.floor(y * 255);
+    });
+}
+/** The color of each mapped source under each known color map, from its Temp value. */
+const PALETTES: Record<string, number[][]> = {
+    viridis: expectedMarks.map((mark) => mark.rgb),
+    jet: mapped.map((source) =>
+        jet(
+            unit(
+                source.temp,
+                mapped.map((s) => s.temp),
+            ),
+        ),
+    ),
+};
+
+/**
+ * Plots the mapped catalog, presses Reset filter, plots it again and maps Temp to color. Checks
+ * that the color mapping is bound to Temp, that each source is drawn, and that all four colors come
+ * from one known color map, which the store names too. Returns the name of that color map.
+ */
+async function colorMappingAfterReset(page: Page) {
+    await start(page);
+    await setGrayImage(page);
+    await importCatalog(page, MAPPING, 4, workspacesDirectory);
+    await catalog(page).getByTestId('catalog-plot-button').click();
+    await catalog(page).getByTestId('catalog-reset-button').click();
+    await expect
+        .poll(async () => (await readApp(page, readMappings))[0].hasOverlay)
+        .toBe(false);
+    await catalog(page).getByTestId('catalog-plot-button').click();
+    await catalog(page).getByTestId('catalog-color-button').click();
+    await choose(
+        page,
+        page.getByTestId('catalog-settings-color-column-dropdown'),
+        'Temp',
+    );
+    await closeCatalogSettings(page);
+    await page.mouse.move(0, 0);
+    await expect
+        .poll(async () => (await readApp(page, readMappings))[0])
+        .toMatchObject({ color: 'Temp', hasOverlay: true });
+    await expect
+        .poll(async () =>
+            (await measureMarks(page, mapped)).map((m) => m.count > 5),
+        )
+        .toEqual([true, true, true, true]);
+    const marks = await measureMarks(page, mapped);
+    const matches = Object.entries(PALETTES)
+        .filter(([, colors]) =>
+            colors.every(
+                (rgb, k) =>
+                    Math.max(
+                        ...rgb.map((c, n) => Math.abs(marks[k].rgb![n] - c)),
+                    ) <= COLOR_TOLERANCE,
+            ),
+        )
+        .map(([name]) => name);
+    expect(
+        matches,
+        `the colors come from one known color map: ${JSON.stringify({ marks, PALETTES })}`,
+    ).toHaveLength(1);
+    expect((await readApp(page, readMappings))[0].colorMap).toBe(matches[0]);
+    return matches[0];
+}
 
 test.describe('Workspace Catalog Mapping Flow', () => {
     test.setTimeout(150_000);
@@ -1543,6 +1728,7 @@ test.describe('Workspace Catalog Mapping Flow', () => {
                 )
                 .toEqual([true, true, true, true]);
             const before = await expectMappedMarks(page);
+            await expectSkyMarks(page);
             await recorder.stage(
                 'before-save',
                 { mappings: await readApp(page, readMappings), marks: before },
@@ -1596,6 +1782,7 @@ test.describe('Workspace Catalog Mapping Flow', () => {
                     )
                     .toEqual([true, true, true, true]);
                 await expectMappedMarks(page);
+                await expectSkyMarks(page);
             }
             await recorder.stage(
                 'first-observation',
@@ -1615,6 +1802,7 @@ test.describe('Workspace Catalog Mapping Flow', () => {
                     {
                         file: MAPPING,
                         size: 'None',
+                        sizeRange: [5, 20],
                         color: 'None',
                         orientation: 'None',
                         hasOverlay: false,
@@ -1625,6 +1813,8 @@ test.describe('Workspace Catalog Mapping Flow', () => {
                     (await measureMarks(page, mapped)).map((m) => m.count),
                 )
                 .toEqual([0, 0, 0, 0]);
+            // The other catalog keeps its marks.
+            await expectSkyMarks(page);
             await recorder.stage(
                 'after-reset',
                 { mappings: await readApp(page, readMappings) },
@@ -1639,15 +1829,11 @@ test.describe('Workspace Catalog Mapping Flow', () => {
                     (await measureMarks(page, mapped)).map((m) => m.count > 5),
                 )
                 .toEqual([true, true, true, true]);
-            const replotted = await measureMarks(page, mapped);
-            for (const mark of replotted) {
-                expect(
-                    hueDifference(mark.rgb!, replotted[0].rgb!),
-                ).toBeLessThanOrEqual(0.15);
-                expect(
-                    Math.abs(mark.length - replotted[0].length),
-                ).toBeLessThanOrEqual(LENGTH_TOLERANCE);
-            }
+            const replotted = await expectMappedMarks(
+                page,
+                mapped.map(({ name }) => ({ name, ...defaultMark })),
+            );
+            await expectSkyMarks(page);
             await recorder.stage(
                 'after-replot',
                 {
@@ -1659,41 +1845,21 @@ test.describe('Workspace Catalog Mapping Flow', () => {
         });
     }
 
-    test('W2 side | A color mapping made after Reset filter uses the default color map again', async ({
+    // CARTA defect: CatalogDisplayStore.ts:650 (resetMaps) sets the color map to Jet, but a new
+    // catalog starts with Viridis (CatalogDisplayStore.ts:343). The same lines are on dev. The first
+    // test checks what works, and that the colors come from a known color map. The second test fails
+    // only on the color map. Remove its test.fail when Reset filter restores the default color map.
+    test('W2 side | After Reset filter, a new color mapping draws each source from a known color map', async ({
         page,
     }) => {
-        // CARTA defect: CatalogDisplayStore.ts:650 (resetMaps) sets the color map to Jet, but a new
-        // catalog starts with Viridis (CatalogDisplayStore.ts:343). The same lines are on dev.
-        // Remove test.fail when Reset filter restores the default color map.
+        const palette = await colorMappingAfterReset(page);
+        expect(['jet', 'viridis']).toContain(palette);
+    });
+
+    test('W2 side | After Reset filter, a new color mapping uses the default Viridis color map', async ({
+        page,
+    }) => {
         test.fail();
-        await start(page);
-        await setGrayImage(page);
-        await importCatalog(page, MAPPING, 4, workspacesDirectory);
-        await catalog(page).getByTestId('catalog-plot-button').click();
-        await catalog(page).getByTestId('catalog-reset-button').click();
-        await expect
-            .poll(async () => (await readApp(page, readMappings))[0].hasOverlay)
-            .toBe(false);
-        await catalog(page).getByTestId('catalog-plot-button').click();
-        await catalog(page).getByTestId('catalog-color-button').click();
-        await choose(
-            page,
-            page.getByTestId('catalog-settings-color-column-dropdown'),
-            'Temp',
-        );
-        await closeCatalogSettings(page);
-        await page.mouse.move(0, 0);
-        await expect
-            .poll(async () =>
-                (await measureMarks(page, mapped)).every((m) => m.count > 5),
-            )
-            .toBe(true);
-        const marks = await measureMarks(page, mapped);
-        for (const [index, expected] of expectedMarks.entries())
-            expect(
-                hueDifference(marks[index].rgb!, expected.rgb),
-                JSON.stringify(marks),
-            ).toBeLessThanOrEqual(0.15);
-        expect((await readApp(page, readMappings))[0].colorMap).toBe('viridis');
+        expect(await colorMappingAfterReset(page)).toBe('viridis');
     });
 });
