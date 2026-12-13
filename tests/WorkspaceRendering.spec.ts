@@ -1,10 +1,11 @@
-import { expect, test, type Page } from '../fixtures';
+import { expect, test, type Locator, type Page } from '../fixtures';
 import { load, PlaywrightDevPage } from '../utilities';
 import { newSession } from './helpers/workspace';
 import {
     FLOW_PATHS,
     FlowRecorder,
     openUntouched,
+    expectSaved,
     readApp,
     saveThroughUi,
     useFlowPage,
@@ -63,6 +64,14 @@ const COLOR_TOLERANCE = 25;
  * per-channel clip of 99.9% draws them at the two ends. A per-cube clip would not.
  */
 const INFERNO_ENDS = { top: [252, 254, 164], bottom: [0, 0, 3] };
+/**
+ * The values of channel 3 of Q, and how far the clip of the raster may be inside them. The clip is
+ * the 99.9th percentile of 256 pixels, so it can cut off no more than a sliver: 1% of the range.
+ */
+const CHANNEL_VALUES = pixelsOf(Q, [CHANNEL]).filter(Number.isFinite);
+const CHANNEL_MIN = Math.min(...CHANNEL_VALUES);
+const CHANNEL_MAX = Math.max(...CHANNEL_VALUES);
+const CLIP_TOLERANCE = 0.01 * (CHANNEL_MAX - CHANNEL_MIN);
 /** The tolerance of a raster pixel color: the color map texture is read with interpolation. */
 const RASTER_TOLERANCE = 2;
 /** The relative tolerance of a mean: the backend may count it in single precision. */
@@ -201,7 +210,11 @@ async function readContourFrame(page: Page, row: number, emptyRow: number) {
                     emptyRow + halfHeight,
                 ),
                 color: opaque ? sum.map((v) => Math.round(v / opaque)) : null,
-                raster: { top: rasterAt(8, 15), bottom: rasterAt(2, 0) },
+                raster: {
+                    top: rasterAt(8, 15),
+                    bottom: rasterAt(2, 0),
+                    middle: rasterAt(8, 7),
+                },
             };
         },
         { row, emptyRow, columns: LINE_COLUMNS, halfHeight: ROW_TOLERANCE },
@@ -301,10 +314,14 @@ async function expectCubeContours(page: Page) {
         Math.abs(state.rasterChannelMean! / channelMeanQ - 1),
         report,
     ).toBeLessThan(MEAN_TOLERANCE);
-    // The raster keeps the clip of the channel: its range is inside the values of channel 3.
-    expect(state.rasterRange[0], report).toBeGreaterThanOrEqual(2.75);
-    expect(state.rasterRange[1], report).toBeLessThanOrEqual(
-        22 * (1 + 15 / 16),
+    // The raster keeps the clip of the channel: its range is the values of channel 3, within the clip.
+    expect(state.rasterRange[0], report).toBeGreaterThanOrEqual(CHANNEL_MIN);
+    expect(state.rasterRange[0], report).toBeLessThanOrEqual(
+        CHANNEL_MIN + CLIP_TOLERANCE,
+    );
+    expect(state.rasterRange[1], report).toBeLessThanOrEqual(CHANNEL_MAX);
+    expect(state.rasterRange[1], report).toBeGreaterThanOrEqual(
+        CHANNEL_MAX - CLIP_TOLERANCE,
     );
     // One frame: the line of the cube level, unbroken, and nothing at the channel level.
     await expect
@@ -351,7 +368,63 @@ async function expectCubeContours(page: Page) {
                 `the raster ${end}: ${frameReport}`,
             ).toBeLessThanOrEqual(RASTER_TOLERANCE),
         );
-    return state;
+    return { ...state, rasterMiddle: frame.raster.middle };
+}
+
+/**
+ * Checks that two looks at W4 draw the raster the same way: the same clip, and the same color at
+ * pixel (8, 7), whose value is about 72% up the scale, away from both ends.
+ */
+function expectSameRaster(
+    first: { rasterRange: number[]; rasterMiddle: number[] },
+    second: { rasterRange: number[]; rasterMiddle: number[] },
+    label: string,
+) {
+    expect(second.rasterRange, `the raster range ${label}`).toEqual(
+        first.rasterRange,
+    );
+    second.rasterMiddle.forEach((value, k) =>
+        expect(
+            Math.abs(value - first.rasterMiddle[k]),
+            `the raster at (8, 7) ${label}: ${first.rasterMiddle} and ${second.rasterMiddle}`,
+        ).toBeLessThanOrEqual(RASTER_TOLERANCE),
+    );
+}
+
+/**
+ * Reads the histogram that the Contour dialog draws: for each column of its canvas, the highest
+ * pixel of the blue step line. A drawn distribution has the line at several heights.
+ */
+async function histogramHeights(dialog: Locator) {
+    return dialog
+        .locator('.histogram-plot canvas')
+        .first()
+        .evaluate((source: HTMLCanvasElement) => {
+            const canvas = document.createElement('canvas');
+            canvas.width = source.width;
+            canvas.height = source.height;
+            const context = canvas.getContext('2d')!;
+            context.drawImage(source, 0, 0);
+            const { data, width, height } = context.getImageData(
+                0,
+                0,
+                canvas.width,
+                canvas.height,
+            );
+            const heights: number[] = [];
+            for (let x = 0; x < width; x++)
+                for (let y = 0; y < height; y++) {
+                    const [r, g, b, a] = data.slice(
+                        (y * width + x) * 4,
+                        (y * width + x) * 4 + 4,
+                    );
+                    if (a > 128 && b > 120 && b > r + 60 && b > g + 30) {
+                        heights.push(y);
+                        break;
+                    }
+                }
+            return heights;
+        });
 }
 
 test.describe('Workspace Rendering Flow', () => {
@@ -380,8 +453,29 @@ test.describe('Workspace Rendering Flow', () => {
                     flow.database,
                     'w4',
                 );
-                expect(JSON.stringify(workspace.files[0])).toContain(
-                    '"levels"',
+                const file = workspace.files[0];
+                expect(file.contourConfig.levels).toHaveLength(1);
+                expect(
+                    Math.abs(file.contourConfig.levels[0] / cubeMeanQ - 1),
+                    'the saved level',
+                ).toBeLessThan(MEAN_TOLERANCE);
+                // A new contour configuration is visible. Smoothing defaults to a Gaussian blur and the color to green.
+                expectSaved(
+                    file.contourConfig,
+                    {
+                        smoothingMode: 0,
+                        color: { r: 255, g: 255, b: 255, a: 1 },
+                        visible: true,
+                    },
+                    { visible: true },
+                    'contourConfig',
+                );
+                // A new render configuration uses the histogram of the channel for both.
+                expectSaved(
+                    file.renderConfig,
+                    { useCubeHistogramContours: true, useCubeHistogram: false },
+                    { useCubeHistogram: false },
+                    'renderConfig',
                 );
                 const { atEnd } = await openUntouched(
                     page,
@@ -437,6 +531,13 @@ test.describe('Workspace Rendering Flow', () => {
                     before.color,
                 );
             }
+            const observed = await expectCubeContours(page);
+            if (path === 'restore')
+                expectSameRaster(
+                    before,
+                    observed,
+                    'before the save and after the restore',
+                );
             const firstObservation = await readApp(page, readContours);
             await recorder.stage(
                 'first-observation',
@@ -467,16 +568,39 @@ test.describe('Workspace Rendering Flow', () => {
             expect(
                 Math.abs(opened.cubeHistogramMean! / cubeMeanQ - 1),
             ).toBeLessThan(MEAN_TOLERANCE);
-            await expect(
-                dialog
-                    .getByTestId('contour-config-level-input-form')
-                    .locator('.bp6-tag'),
-            ).toHaveCount(1);
+            // The level tag shows the level, rounded to two decimals.
+            const tags = dialog
+                .getByTestId('contour-config-level-input-form')
+                .locator('.bp6-tag');
+            await expect(tags).toHaveCount(1);
+            const tagValue = Number(
+                (await tags.first().innerText()).replace(/[^0-9.eE+-]/g, ''),
+            );
+            expect(
+                Math.abs(tagValue - cubeMeanQ),
+                `the level tag ${tagValue} against ${cubeMeanQ}`,
+            ).toBeLessThanOrEqual(0.005);
+            // The histogram is drawn: its line is at several heights across the plot.
+            await expect
+                .poll(async () => {
+                    const heights = await histogramHeights(dialog);
+                    return {
+                        columns: heights.length > 100,
+                        levels:
+                            new Set(heights.map((y) => Math.round(y / 3)))
+                                .size >= 4,
+                    };
+                })
+                .toEqual({ columns: true, levels: true });
             // Opening the dialog changes neither the levels nor the drawing.
             expect(opened.levels).toEqual(firstObservation.levels);
             await page.mouse.move(0, 0);
-            expect((await expectCubeContours(page)).color).toEqual(
-                before.color,
+            const afterOpen = await expectCubeContours(page);
+            expect(afterOpen.color).toEqual(before.color);
+            expectSameRaster(
+                observed,
+                afterOpen,
+                'before and after the dialog opens',
             );
             await recorder.stage('after-open', opened, [
                 ...crops(),
@@ -505,81 +629,310 @@ const blockMask = (z: number) =>
     );
 const countOf = (mask: boolean[][]) => mask.flat().filter(Boolean).length;
 
+/** The color of a block: the default vector overlay color of the preferences, Blueprint GREEN3. */
+const VECTOR_RGB = [35, 133, 81];
+/**
+ * The tolerance of the color of a block, in each channel. The inside of a block is drawn solid, so
+ * it reads back within 1 of its color. The nearest other color in the viewer, the gray of the
+ * image, differs by more than 40 in a channel.
+ */
+const VECTOR_COLOR_TOLERANCE = 3;
+/**
+ * The side of the block of a pixel, in screen pixels. The vertex shader maps the intensity linearly
+ * from [intensityMin, intensityMax] = [6, 7.75] onto [lengthMin, lengthMax] = [10, 30]. In channel
+ * 2 the intensity of row y is 4 (1 + y / 16).
+ */
+const blockSide = (y: number) =>
+    10 + (20 * (cubeValue(8, y, VECTOR_CHANNEL) - 6)) / (7.75 - 6);
+/** Anti-aliasing adds at most one screen pixel at each end of a side that is counted at half alpha. */
+const SIDE_TOLERANCE = 2;
+/** Rows with the smallest, a middle and the largest block. */
+const SIDE_ROWS = [8, 11, 15];
+
 /**
  * Reads what the vector canvas draws at each image pixel, as a 16x16 grid. A block is at least
  * `lengthMin` = 10 and at most `lengthMax` = 30 screen pixels wide, centered on the pixel, and a
- * pixel of the image is about 44 screen pixels wide. So a pixel holds a `block` when its center
- * and the four points 4 screen pixels away are drawn, and the four points 18 screen pixels away are
- * not. It holds `none` when none of the nine points is drawn. Anything else is `partial`, such as
- * a single drawn pixel.
+ * pixel of the image is about 44 screen pixels wide. So a pixel holds a `block` when its center,
+ * the four points 4 screen pixels away and the four diagonal points 3 screen pixels away are drawn
+ * opaque in the color of the overlay, and the four points 18 screen pixels away are not drawn. It
+ * holds `none` when none of these points is drawn. Anything else is `partial`, such as a single
+ * pixel, a cross or a block of another color.
  */
 async function drawnBlocks(page: Page) {
-    return page.evaluate(() => {
-        const view = (window as any).app.activeFrame.requiredFrameView;
-        const source = document.querySelector(
-            '#vector-overlay-canvas',
-        ) as HTMLCanvasElement;
-        const canvas = document.createElement('canvas');
-        canvas.width = source.width;
-        canvas.height = source.height;
-        const context = canvas.getContext('2d')!;
-        context.drawImage(source, 0, 0);
-        const { data, width, height } = context.getImageData(
-            0,
-            0,
-            canvas.width,
-            canvas.height,
-        );
-        const drawn = (px: number, py: number) =>
-            px >= 0 &&
-            py >= 0 &&
-            px < width &&
-            py < height &&
-            data[(py * width + px) * 4 + 3] > 0;
-        const around = (px: number, py: number, d: number) => [
-            drawn(px - d, py),
-            drawn(px + d, py),
-            drawn(px, py - d),
-            drawn(px, py + d),
-        ];
-        return Array.from({ length: 16 }, (_, y) =>
-            Array.from({ length: 16 }, (_, x) => {
-                // Screen pixel p covers [p, p + 1). Image pixel centers are on whole numbers.
-                const px = Math.floor(
-                    ((x - view.xMin) / (view.xMax - view.xMin)) * width,
+    return page.evaluate(
+        ({ rgb, tolerance }) => {
+            const view = (window as any).app.activeFrame.requiredFrameView;
+            const source = document.querySelector(
+                '#vector-overlay-canvas',
+            ) as HTMLCanvasElement;
+            const canvas = document.createElement('canvas');
+            canvas.width = source.width;
+            canvas.height = source.height;
+            const context = canvas.getContext('2d')!;
+            context.drawImage(source, 0, 0);
+            const { data, width, height } = context.getImageData(
+                0,
+                0,
+                canvas.width,
+                canvas.height,
+            );
+            const at = (px: number, py: number) =>
+                px >= 0 && py >= 0 && px < width && py < height
+                    ? data.slice(
+                          (py * width + px) * 4,
+                          (py * width + px) * 4 + 4,
+                      )
+                    : [0, 0, 0, 0];
+            const drawn = (px: number, py: number) => at(px, py)[3] > 0;
+            const solid = (px: number, py: number) => {
+                const pixel = at(px, py);
+                return (
+                    pixel[3] === 255 &&
+                    rgb.every((c, k) => Math.abs(pixel[k] - c) <= tolerance)
                 );
-                const py = Math.floor(
-                    (1 - (y - view.yMin) / (view.yMax - view.yMin)) * height,
-                );
-                const inside = [drawn(px, py), ...around(px, py, 4)];
-                const outside = around(px, py, 18);
-                if (inside.every(Boolean) && !outside.some(Boolean))
-                    return 'block';
-                if (![...inside, ...outside].some(Boolean)) return 'none';
-                return 'partial';
-            }),
-        );
+            };
+            return Array.from({ length: 16 }, (_, y) =>
+                Array.from({ length: 16 }, (_, x) => {
+                    // Screen pixel p covers [p, p + 1). Image pixel centers are on whole numbers.
+                    const px = Math.floor(
+                        ((x - view.xMin) / (view.xMax - view.xMin)) * width,
+                    );
+                    const py = Math.floor(
+                        (1 - (y - view.yMin) / (view.yMax - view.yMin)) *
+                            height,
+                    );
+                    const inside = [
+                        [0, 0],
+                        [4, 0],
+                        [-4, 0],
+                        [0, 4],
+                        [0, -4],
+                        [3, 3],
+                        [3, -3],
+                        [-3, 3],
+                        [-3, -3],
+                    ].map(([dx, dy]) => [px + dx, py + dy]);
+                    const outside = [
+                        [18, 0],
+                        [-18, 0],
+                        [0, 18],
+                        [0, -18],
+                    ].map(([dx, dy]) => [px + dx, py + dy]);
+                    if (
+                        inside.every(([qx, qy]) => solid(qx, qy)) &&
+                        !outside.some(([qx, qy]) => drawn(qx, qy))
+                    )
+                        return 'block';
+                    if (
+                        ![...inside, ...outside].some(([qx, qy]) =>
+                            drawn(qx, qy),
+                        )
+                    )
+                        return 'none';
+                    return 'partial';
+                }),
+            );
+        },
+        { rgb: VECTOR_RGB, tolerance: VECTOR_COLOR_TOLERANCE },
+    );
+}
+
+/** The width and the height of the drawn block at image pixel (x, y), counted at half alpha or more. */
+async function blockSize(page: Page, x: number, y: number) {
+    return page.evaluate(
+        ({ x, y }) => {
+            const view = (window as any).app.activeFrame.requiredFrameView;
+            const source = document.querySelector(
+                '#vector-overlay-canvas',
+            ) as HTMLCanvasElement;
+            const canvas = document.createElement('canvas');
+            canvas.width = source.width;
+            canvas.height = source.height;
+            const context = canvas.getContext('2d')!;
+            context.drawImage(source, 0, 0);
+            const { data, width, height } = context.getImageData(
+                0,
+                0,
+                canvas.width,
+                canvas.height,
+            );
+            const px = Math.floor(
+                ((x - view.xMin) / (view.xMax - view.xMin)) * width,
+            );
+            const py = Math.floor(
+                (1 - (y - view.yMin) / (view.yMax - view.yMin)) * height,
+            );
+            const run = (dx: number, dy: number) => {
+                let n = 0;
+                for (let k = 1; k < 40; k++) {
+                    const qx = px + dx * k;
+                    const qy = py + dy * k;
+                    if (data[(qy * width + qx) * 4 + 3] < 128) break;
+                    n++;
+                }
+                return n;
+            };
+            return {
+                width: run(-1, 0) + 1 + run(1, 0),
+                height: run(0, -1) + 1 + run(0, 1),
+            };
+        },
+        { x, y },
+    );
+}
+
+/**
+ * Records each vector overlay response that the frontend receives, from the start of each page
+ * load. A response is kept as its file, channel, progress and the intensity values of its tiles.
+ */
+async function recordVectorResponses(page: Page) {
+    await page.addInitScript(() => {
+        const w = window as any;
+        w.__vectorResponses = [];
+        const timer = setInterval(() => {
+            const stream = w.app?.backendService?.vectorTileStream;
+            if (!stream) return;
+            clearInterval(timer);
+            stream.subscribe((message: any) => {
+                w.__vectorResponses.push({
+                    file: message.fileId,
+                    channel: message.channel,
+                    progress: message.progress,
+                    tiles: (message.intensityTiles ?? []).map((tile: any) => ({
+                        x: tile.x,
+                        y: tile.y,
+                        width: tile.width,
+                        height: tile.height,
+                        values: Array.from(
+                            new Float32Array(
+                                tile.imageData.buffer.slice(
+                                    tile.imageData.byteOffset,
+                                    tile.imageData.byteOffset +
+                                        tile.imageData.byteLength,
+                                ),
+                            ),
+                            (value) => (Number.isFinite(value) ? value : null),
+                        ),
+                    })),
+                });
+            });
+        }, 5);
     });
+}
+
+/**
+ * The intensity that a complete response for channel `z` carries at each pixel: the value of the
+ * cube, or null below the threshold.
+ */
+const expectedIntensity = (z: number) =>
+    Array.from({ length: 256 }, (_, index) => {
+        const value = cubeValue(index % 16, Math.floor(index / 16), z);
+        return value >= THRESHOLD ? value : null;
+    });
+
+/**
+ * Checks every complete response that the page has received so far: each must carry the values of
+ * the channel that it names. One wrong response, before or after a right one, fails.
+ */
+async function expectVectorResponses(page: Page) {
+    const responses: any[] = await page.evaluate(
+        () => (window as any).__vectorResponses,
+    );
+    const complete = responses.filter((response) => response.progress === 1);
+    expect(complete.length, 'complete vector responses').toBeGreaterThan(0);
+    for (const [k, response] of complete.entries()) {
+        const label = `complete vector response ${k + 1} of ${complete.length}, channel ${response.channel}`;
+        expect(
+            response.tiles.map((tile: any) => [
+                tile.x,
+                tile.y,
+                tile.width,
+                tile.height,
+            ]),
+            label,
+        ).toEqual([[0, 0, 16, 16]]);
+        const values = response.tiles[0].values.map((value: number | null) =>
+            value === null ? null : Math.round(value * 1e4) / 1e4,
+        );
+        expect(values, label).toEqual(
+            expectedIntensity(response.channel).map((value) =>
+                value === null ? null : Math.round(value * 1e4) / 1e4,
+            ),
+        );
+    }
+}
+
+/**
+ * Checks the vector overlay of channel `channel` once its data is complete: the store, every
+ * response received so far, and what the canvas draws.
+ */
+async function expectBlocks(page: Page, channel: number) {
+    await expect
+        .poll(
+            async () => {
+                const state = await readApp(page, readVectors);
+                return state.channel === channel && state.progress === 1;
+            },
+            { timeout: 30_000 },
+        )
+        .toBe(true);
+    const expected = blockMask(channel).map((row) =>
+        row.map((block) => (block ? 'block' : 'none')),
+    );
+    await expect
+        .poll(() => drawnBlocks(page), {
+            message: `the blocks of channel ${channel}`,
+        })
+        .toEqual(expected);
+    expect((await readApp(page, readVectors)).vertices, 'vertices').toBe(
+        countOf(blockMask(channel)),
+    );
+    await expectVectorResponses(page);
+    if (countOf(blockMask(channel)) > 0)
+        for (const y of SIDE_ROWS) {
+            const size = await blockSize(page, 8, y);
+            for (const side of [size.width, size.height])
+                expect(
+                    Math.abs(side - blockSide(y)),
+                    `the side of the block at (8, ${y}): ${JSON.stringify(size)}`,
+                ).toBeLessThanOrEqual(SIDE_TOLERANCE);
+        }
+}
+
+/** The checks of `expectBlocks`, read once, without waiting for the data or the canvas. */
+async function expectBlocksNow(page: Page, channel: number) {
+    const state = await readApp(page, readVectors);
+    expect([state.channel, state.progress, state.vertices]).toEqual([
+        channel,
+        1,
+        countOf(blockMask(channel)),
+    ]);
+    expect(await drawnBlocks(page), `the blocks of channel ${channel}`).toEqual(
+        blockMask(channel).map((row) =>
+            row.map((block) => (block ? 'block' : 'none')),
+        ),
+    );
+    await expectVectorResponses(page);
 }
 
 function readVectors(app: any) {
     const frame = app.activeFrame;
-    const config = frame.vectorOverlayConfig;
+    const config = frame?.vectorOverlayConfig;
     return {
-        file: frame.filename,
-        channel: frame.requiredChannel,
-        hasStokes: frame.hasStokes,
-        enabled: config.isEnabled,
-        visible: config.isVisible,
-        angularSource: config.angularSource,
-        intensitySource: config.intensitySource,
-        pixelAveraging: config.pixelAveraging,
-        thresholdEnabled: config.isThresholdEnabled,
-        threshold: config.threshold,
-        lengthMin: config.lengthMin,
-        lengthMax: config.lengthMax,
-        progress: frame.vectorOverlayStore.progress,
-        vertices: frame.vectorOverlayStore.tiles.reduce(
+        file: frame?.filename,
+        channel: frame?.requiredChannel,
+        hasStokes: frame?.hasStokes,
+        enabled: config?.isEnabled,
+        visible: config?.isVisible,
+        angularSource: config?.angularSource,
+        intensitySource: config?.intensitySource,
+        pixelAveraging: config?.pixelAveraging,
+        thresholdEnabled: config?.isThresholdEnabled,
+        threshold: config?.threshold,
+        lengthMin: config?.lengthMin,
+        lengthMax: config?.lengthMax,
+        progress: frame?.vectorOverlayStore.progress,
+        vertices: frame?.vectorOverlayStore.tiles.reduce(
             (n: number, tile: any) => n + tile.numVertices,
             0,
         ),
@@ -589,6 +942,7 @@ function readVectors(app: any) {
 const vectorDialog = (page: Page) => page.getByTestId('vector-dialog');
 
 async function buildVectorScene(page: Page) {
+    await recordVectorResponses(page);
     await new PlaywrightDevPage(page).goto();
     await load(page, CUBE);
     await page.evaluate(
@@ -636,26 +990,6 @@ async function buildVectorScene(page: Page) {
     await page.mouse.move(0, 0);
 }
 
-async function expectBlocks(page: Page, channel: number) {
-    await expect
-        .poll(
-            async () => {
-                const state = await readApp(page, readVectors);
-                return state.channel === channel && state.progress === 1;
-            },
-            { timeout: 30_000 },
-        )
-        .toBe(true);
-    const expected = blockMask(channel).map((row) =>
-        row.map((block) => (block ? 'block' : 'none')),
-    );
-    await expect
-        .poll(() => drawnBlocks(page), {
-            message: `the blocks of channel ${channel}`,
-        })
-        .toEqual(expected);
-}
-
 /**
  * Checks what the Vector Overlay dialog shows, not only what the store holds: the dialog reads the
  * active image and keeps its own copy of the sources.
@@ -663,7 +997,10 @@ async function expectBlocks(page: Page, channel: number) {
 async function expectVectorDialog(page: Page) {
     const dialog = vectorDialog(page);
     await expect(dialog).toBeVisible();
-    await dialog.getByTestId('vector-field-configuration-tab').click();
+    // Read only: a click on the tab could hide a wrong tab or redraw the dialog.
+    await expect(
+        dialog.getByRole('tab', { name: 'Configuration' }),
+    ).toHaveAttribute('aria-selected', 'true');
     for (const [id, value, label] of [
         ['vector-field-angular-source-dropdown', '-1', 'None'],
         ['vector-field-intensity-source-dropdown', '0', 'Current image'],
@@ -735,35 +1072,28 @@ test.describe('Workspace Vector Flow', () => {
                     flow.database,
                     'w5',
                 );
-                expect(JSON.stringify(workspace.files[0])).toContain('vector');
-                const { atEnd } = await openUntouched(
-                    page,
-                    'w5',
-                    (app: any) => {
-                        const frame = app.activeFrame;
-                        const config = frame?.vectorOverlayConfig;
-                        return {
-                            file: frame?.filename,
-                            channel: frame?.requiredChannel,
-                            hasStokes: frame?.hasStokes,
-                            enabled: config?.isEnabled,
-                            visible: config?.isVisible,
-                            angularSource: config?.angularSource,
-                            intensitySource: config?.intensitySource,
-                            pixelAveraging: config?.pixelAveraging,
-                            thresholdEnabled: config?.isThresholdEnabled,
-                            threshold: config?.threshold,
-                            lengthMin: config?.lengthMin,
-                            lengthMax: config?.lengthMax,
-                            dialogOpen:
-                                app.dialogStore.dialogVisible.get(
-                                    'vector-dialog',
-                                ) ?? false,
-                        };
+                // For a cube without linear Stokes, a new overlay takes its intensity from the current
+                // image and is visible (VectorOverlayConfigStore). The other fields differ from the defaults.
+                expectSaved(
+                    workspace.files[0].vectorOverlayConfig,
+                    {
+                        angularSource: -1,
+                        intensitySource: 0,
+                        pixelAveraging: 1,
+                        thresholdEnabled: true,
+                        threshold: THRESHOLD,
+                        visible: true,
+                        lengthMin: 10,
+                        lengthMax: 30,
                     },
+                    { intensitySource: 0, visible: true },
+                    'vectorOverlayConfig',
                 );
+                const { atEnd } = await openUntouched(page, 'w5', readVectors);
                 await recorder.stage('restore-end', atEnd);
-                expect(atEnd).toEqual({ ...configured, dialogOpen: true });
+                // The data comes later: only the settings are checked at the end of the restore.
+                const { progress, vertices, ...settings } = atEnd;
+                expect(settings).toEqual({ ...configured, dialogOpen: true });
                 expect(await readApp(page, readVectors)).toMatchObject(
                     configured,
                 );
@@ -775,7 +1105,11 @@ test.describe('Workspace Vector Flow', () => {
                 'first-observation',
                 await readApp(page, readVectors),
                 crops(),
+                ['viewer'],
             );
+            // Right before the first action, read once more without waiting: a response that came
+            // after the first look must not have changed the store or the canvas.
+            await expectBlocksNow(page, VECTOR_CHANNEL);
 
             // First action: the previous channel, which has no pixel above the threshold, then back.
             // The Animator is a tab behind the Image List in the default layout.

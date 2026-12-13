@@ -123,8 +123,45 @@ test.describe('Workspace Restore Watch', () => {
             'missing.fits';
         const watch = await watchRestore(page, () => 0);
         await startLoad(page, 'w0');
+        // It fails as soon as it sees the pause, not when the end timeout runs out.
+        const started = Date.now();
         await expect(watch.ended()).rejects.toThrow('paused for Recovery');
+        expect(Date.now() - started).toBeLessThan(10_000);
         expect(await isDisposed(page)).toBe(true);
         expect(await finishRestore(page)).toBe(1);
+    });
+
+    test('W0 watch | fails when the restore pauses for Recovery for a moment only', async ({
+        page,
+    }) => {
+        flow.database.entries.get('w0').files[0].source.filename =
+            'missing.fits';
+        // The page itself presses Skip all as soon as it shows, so the pause ends within a few
+        // milliseconds, before the test looks at the page.
+        await page.evaluate(() => {
+            const timer = setInterval(() => {
+                const skip = document.querySelector(
+                    '[data-testid="workspace-recovery-skip-all-button"]',
+                ) as HTMLElement | null;
+                if (!skip) return;
+                skip.click();
+                clearInterval(timer);
+            }, 2);
+        });
+        const watch = await watchRestore(page, () => 0);
+        await startLoad(page, 'w0');
+        const started = Date.now();
+        await expect(watch.ended()).rejects.toThrow('paused for Recovery');
+        expect(Date.now() - started).toBeLessThan(10_000);
+        expect(await isDisposed(page)).toBe(true);
+        // The restore did end: the pause was real and short.
+        await expect
+            .poll(() =>
+                page.evaluate(() => (window as any).app.isLoadingWorkspace),
+            )
+            .toBe(false);
+        await expect(
+            page.getByTestId('workspace-recovery-skip-all-button'),
+        ).toBeHidden();
     });
 });

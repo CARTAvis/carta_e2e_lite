@@ -271,9 +271,14 @@ export async function watchRestore<T>(page: Page, atEnd: (app: any) => T) {
                 )!
             ];
         const loading = admin?.values_?.get('isLoadingWorkspace');
-        if (!mobx?.pendingReactions || !loading?.observe_)
+        const recovery = admin?.values_?.get('workspaceRecovery');
+        if (
+            !mobx?.pendingReactions ||
+            !loading?.observe_ ||
+            !recovery?.observe_
+        )
             throw new Error(
-                'The page does not let the test watch app.isLoadingWorkspace',
+                'The page does not let the test watch app.isLoadingWorkspace and app.workspaceRecovery',
             );
         const watch: any = (w.__flowWatch = {
             phase: app.isLoadingWorkspace ? 'error' : 'waiting',
@@ -281,7 +286,12 @@ export async function watchRestore<T>(page: Page, atEnd: (app: any) => T) {
                 ? 'A workspace load was already running'
                 : undefined,
             atEnd: undefined,
+            recovery: false,
             disposed: false,
+        });
+        // A Recovery pause is kept, even one that ends before the test looks.
+        const stopRecovery = recovery.observe_((change: any) => {
+            if (change.newValue) watch.recovery = true;
         });
         const finish = () => {
             try {
@@ -307,22 +317,33 @@ export async function watchRestore<T>(page: Page, atEnd: (app: any) => T) {
         });
         watch.dispose = () => {
             stop();
+            stopRecovery();
             watch.disposed = true;
         };
     }, atEnd.toString());
     return {
         /**
          * Waits for the load to end and returns what `atEnd` read. Fails when the load does not
-         * start within `startTimeout`, when it pauses for Recovery, when it does not end within
-         * `endTimeout`, or when `atEnd` throws. The watch is removed in each case.
+         * start within `startTimeout`, when it does not end within `endTimeout`, or when
+         * `atEnd` throws. It also fails as soon as it sees that the load paused for Recovery, even
+         * for a moment. The watch is removed in each case.
          */
         async ended({ startTimeout = 10_000, endTimeout = 60_000 } = {}) {
             const recovery = page.getByTestId(
                 'workspace-recovery-skip-all-button',
             );
+            const PAUSED = 'paused for Recovery';
             const phase = async () => {
-                if (await recovery.isVisible()) return 'paused for Recovery';
-                return page.evaluate(() => (window as any).__flowWatch.phase);
+                const watch = await page.evaluate(() => {
+                    const { phase, recovery } = (window as any).__flowWatch;
+                    return { phase, recovery };
+                });
+                if (watch.recovery || (await recovery.isVisible()))
+                    return PAUSED;
+                return watch.phase;
+            };
+            const failOnRecovery = async () => {
+                if ((await phase()) === PAUSED) throw new Error(PAUSED);
             };
             try {
                 await expect
@@ -331,13 +352,15 @@ export async function watchRestore<T>(page: Page, atEnd: (app: any) => T) {
                         message: 'the workspace load starts',
                     })
                     .not.toBe('waiting');
+                await failOnRecovery();
                 await expect
                     .poll(phase, {
                         timeout: endTimeout,
                         message:
                             'the workspace load ends without Recovery and without an error',
                     })
-                    .toMatch(/^(ended|error)$/);
+                    .toMatch(/^(ended|error|paused for Recovery)$/);
+                await failOnRecovery();
                 const watch = await page.evaluate(() => {
                     const { phase, error, atEnd } = (window as any).__flowWatch;
                     return { phase, error, atEnd };
@@ -401,6 +424,29 @@ export async function openUntouched<T>(
  * Runs `read` in the page with the app, and returns what it returns. `read` must not use names
  * from outside its own body: it is sent to the page as source text.
  */
+/**
+ * Checks the fields of a saved configuration. The workspace schema lets a save leave out any of
+ * them. A field that is left out takes the default of the frontend, so it passes only when
+ * `defaults` gives the expected value for it.
+ */
+export function expectSaved(
+    saved: Record<string, unknown> | undefined,
+    expected: Record<string, unknown>,
+    defaults: Record<string, unknown> = {},
+    label = 'the saved configuration',
+) {
+    expect(saved, label).toBeDefined();
+    for (const [key, value] of Object.entries(expected)) {
+        if (key in saved!)
+            expect(saved![key], `${label}: ${key}`).toEqual(value);
+        else
+            expect(
+                defaults[key],
+                `${label}: ${key} is left out, so the default applies`,
+            ).toEqual(value);
+    }
+}
+
 export async function readApp<T>(
     page: Page,
     read: (app: any) => T,

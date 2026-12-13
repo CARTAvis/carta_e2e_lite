@@ -117,18 +117,45 @@ async function linkedState(page: Page) {
         (c: any) => c.file === LINKED,
     )!;
 }
+/** The plots of W1: each one's catalog, type and columns. */
 function readPlots(app: any) {
-    return [...app.widgetsStore.catalogPlotWidgets.entries()].map(
-        ([widgetId, widget]: any) => ({
-            widgetId,
+    // The catalog of each plot, by the file name: the runtime IDs differ between sessions.
+    const files = new Map<string, string | null>();
+    for (const state of app.catalogStore.widgetBindings.plots.values())
+        for (const [fileId, widgetId] of state.plotWidgetIds)
+            files.set(
+                widgetId,
+                app.catalogStore.catalogProfileStores.get(fileId)?.catalogInfo
+                    .fileInfo.name ?? null,
+            );
+    return [...app.widgetsStore.catalogPlotWidgets.entries()]
+        .map(([widgetId, widget]: any) => ({
+            file: files.get(widgetId) ?? null,
             plotType: widget.plotType,
             x: widget.xColumnName,
             y: widget.yColumnName ?? null,
             statistic: widget.statisticColumnName,
             statisticText: widget.statisticString,
-        }),
-    );
+        }))
+        .sort((a: any, b: any) => a.plotType.localeCompare(b.plotType));
 }
+/** Both plots of the W1 scene show the linked catalog, Flux against Size with Mag, and Flux. */
+const PLOTS = [
+    {
+        file: LINKED,
+        plotType: '2D scatter',
+        x: 'Flux',
+        y: 'Size',
+        statistic: 'Mag',
+    },
+    {
+        file: LINKED,
+        plotType: 'Histogram',
+        x: 'Flux',
+        y: null,
+        statistic: 'None',
+    },
+];
 
 /** Each table row on screen: its Name cell text, whether it shows as selected, and whether all of it is inside the table viewport, below the column headers. */
 async function tableRows(table: Locator) {
@@ -801,13 +828,12 @@ async function expectLinkedSelection(page: Page) {
     ).toHaveAttribute('aria-disabled', 'true');
     // The overlay draws the selected sources in the selection color and the others in the source color.
     await expect
-        .poll(() => overlayColorAt(page, topBin, SELECTED_RGB))
-        .toEqual(topBin.map(() => expect.any(Number)));
-    expect(
-        (await overlayColorAt(page, topBin, SELECTED_RGB)).every(
-            (count) => count > 0,
-        ),
-    ).toBe(true);
+        .poll(async () =>
+            (await overlayColorAt(page, topBin, SELECTED_RGB)).map(
+                (count) => count > 0,
+            ),
+        )
+        .toEqual(topBin.map(() => true));
     // A selection from a plot moves the view to the selected sources. Check the other sources that the view shows.
     const view = await readApp(page, (app: any) => ({
         ...app.activeFrame.requiredFrameView,
@@ -866,14 +892,17 @@ test.describe('Workspace Catalog Flow', () => {
                 { name: 'scatter', locator: plot(page, 'scatter') },
                 { name: 'histogram', locator: plot(page, 'histogram') },
             ];
+            const plotsBefore = await readApp(page, readPlots);
             await recorder.stage(
                 'before-save',
                 {
                     linked: await readApp(page, readLinked),
-                    plots: await readApp(page, readPlots),
+                    plots: plotsBefore,
                 },
                 crops(),
             );
+            expect(plotsBefore).toMatchObject(PLOTS);
+            expect(plotsBefore).toHaveLength(PLOTS.length);
 
             if (path === 'restore') {
                 const workspace = await saveThroughUi(
@@ -904,7 +933,35 @@ test.describe('Workspace Catalog Flow', () => {
                             file: profile.catalogInfo.fileInfo.name,
                             selected: profile.selectedPointIndices.length,
                         })),
-                        plots: app.widgetsStore.catalogPlotWidgets.size,
+                        plots: ((app: any) => {
+                            // The catalog of each plot, by the file name: the runtime IDs differ between sessions.
+                            const files = new Map<string, string | null>();
+                            for (const state of app.catalogStore.widgetBindings.plots.values())
+                                for (const [
+                                    fileId,
+                                    widgetId,
+                                ] of state.plotWidgetIds)
+                                    files.set(
+                                        widgetId,
+                                        app.catalogStore.catalogProfileStores.get(
+                                            fileId,
+                                        )?.catalogInfo.fileInfo.name ?? null,
+                                    );
+                            return [
+                                ...app.widgetsStore.catalogPlotWidgets.entries(),
+                            ]
+                                .map(([widgetId, widget]: any) => ({
+                                    file: files.get(widgetId) ?? null,
+                                    plotType: widget.plotType,
+                                    x: widget.xColumnName,
+                                    y: widget.yColumnName ?? null,
+                                    statistic: widget.statisticColumnName,
+                                    statisticText: widget.statisticString,
+                                }))
+                                .sort((a: any, b: any) =>
+                                    a.plotType.localeCompare(b.plotType),
+                                );
+                        })(app).map(({ statisticText, ...plot }: any) => plot),
                     }),
                 );
                 await recorder.stage('restore-end', atEnd);
@@ -914,7 +971,7 @@ test.describe('Workspace Catalog Flow', () => {
                         { file: OTHER, selected: 0 },
                         { file: LINKED, selected: topBin.length },
                     ],
-                    plots: 2,
+                    plots: PLOTS,
                 });
                 // The checks below only read the app, and wait for the rows and the overlay to arrive.
                 await expectLinkedSelection(page);
@@ -922,15 +979,17 @@ test.describe('Workspace Catalog Flow', () => {
                     expectHistogramBars(page, kept, topBinNames),
                 ).toPass({ timeout: 10_000 });
             }
+            const plotsObserved = await readApp(page, readPlots);
             await recorder.stage(
                 'first-observation',
                 {
                     linked: await readApp(page, readLinked),
-                    plots: await readApp(page, readPlots),
+                    plots: plotsObserved,
                 },
                 crops(),
                 ['scatter', 'histogram'],
             );
+            expect(plotsObserved).toEqual(plotsBefore);
 
             // First action: close the histogram. The scatter and the table keep the selection.
             await page
@@ -1870,7 +1929,10 @@ test.describe('Workspace Catalog Mapping Flow', () => {
     test('W2 side | After Reset filter, a new color mapping uses the default Viridis color map', async ({
         page,
     }) => {
+        // The setup and the color map check run first. Any failure there, such as a mark that is not
+        // drawn or a color map that is neither Jet nor Viridis, is an unexpected failure.
+        const palette = await colorMappingAfterReset(page);
         test.fail();
-        expect(await colorMappingAfterReset(page)).toBe('viridis');
+        expect(palette).toBe('viridis');
     });
 });
