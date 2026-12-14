@@ -1,6 +1,6 @@
 # CARTA E2E test plans
 
-This directory maps every currently collected Playwright test to its action and expected result. The collector reports **590 cases in 42 spec files**. The Playwright configuration splits Chromium specs into five projects, `test-group1` through `test-group5`. These are plans derived from the current source, not execution results.
+This directory maps every currently collected Playwright test to its action and expected result. The collector reports **599 cases in 42 spec files**. The Playwright configuration splits Chromium specs into five projects, `test-group1` through `test-group5`. These are plans derived from the current source, not execution results.
 
 ## Shared execution plan
 
@@ -75,7 +75,7 @@ Use concise Title Case names for `test.describe()` groups. Write individual test
 | [WorkspaceCatalogFlow](./WorkspaceCatalogFlow.md)   |     8 | Linked catalog selection across a table, overlay, docked scatter and floating histogram, the Help of restored floating plots, and size, color and orientation mappings, each checked before a save and after an untouched open, then through the first action and Reset (one expected failure). |
 | [WorkspaceFullState](./WorkspaceFullState.md)       |     8 | The whole state of the app before a save and after an open in a new session of a user with other preferences, with moment, PV and PV preview images, and over a used session.                                                                                                                   |
 | [WorkspaceRegionFlow](./WorkspaceRegionFlow.md)     |     2 | A Region dialog left open in World and ICRS for an off-center region, checked after an untouched open, then edited in image coordinates.                                                                                                                                                        |
-| [WorkspaceRendering](./WorkspaceRendering.md)       |    23 | Per-cube contours on a per-channel raster, and intensity-only vectors on a cube without Stokes, also restored into an open Vector dialog, checked after an untouched open and through the first action; and the checks of the vector overlay messages, on built messages.                       |
+| [WorkspaceRendering](./WorkspaceRendering.md)       |    32 | Per-cube contours on a per-channel raster, and intensity-only vectors on a cube without Stokes, also restored into an open Vector dialog, checked after an untouched open and through the first action; and the checks of the vector overlay messages, on built messages.                       |
 | [WorkspaceSnapshot](./WorkspaceSnapshot.md)         |    39 | Session state besides images, regions and catalogs: widget, dialog, toolbar and panel settings, online query forms and generated previews.                                                                                                                                                      |
 | [WorkspaceRestoreWatch](./WorkspaceRestoreWatch.md) |     9 | The watch that reads the store when a workspace load ends: a state that a microtask repairs, a load in one task, a failed load, a load that never starts, and Recovery, also for a moment only.                                                                                                 |
 | [WorkspaceRoundTrip](./WorkspaceRoundTrip.md)       |    11 | Contours, vectors, regions, annotations, pan and zoom, render settings, a color blend, PV axis zoom and the docked layout come back as they looked, checked by screenshot comparison.                                                                                                           |
@@ -83,7 +83,7 @@ Use concise Title Case names for `test.describe()` groups. Write individual test
 
 ## Coverage notes
 
-- The 590-case count is collection output, not a passing-test count. Chromium is the only enabled browser in `playwright.config.mjs`.
+- The 599-case count is collection output, not a passing-test count. Chromium is the only enabled browser in `playwright.config.mjs`.
 - Coverage targets selected functional workflows and recovery paths described in the linked plans. It does not establish exhaustive coverage of every CARTA widget or dialog control, and it does not measure performance.
 - Visual checks are targeted: selected viewer and profiler outputs use reviewed PNG snapshots or direct pixel/RGB assertions. Other cases rely on UI state or data assertions, so a snapshot does not imply that every visible property is compared.
 - Three Moment Map cases are annotated with `test.fail()` to track known defects: generation with no selected moments, the rest-frequency reset control remaining enabled, and a missing warning for malformed generated-image acknowledgments. Check the Playwright report to see how those cases behave in a given run.
