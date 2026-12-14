@@ -591,6 +591,12 @@ test.describe('Workspace PV preview', () => {
             generator?.preview?.request,
             'the saved preview request',
         ).toBeDefined();
+        // The save succeeds with the plane in the preview request, which the schema and the backend
+        // accept, and the plane is the one the preview was made from.
+        expect(
+            generator.preview.request.plane,
+            'the plane that the saved preview request records',
+        ).toEqual(from);
 
         await newSession(page);
         expect(await openWorkspace(page, name, { fresh: false })).toBe(0);
