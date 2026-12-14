@@ -1344,211 +1344,6 @@ test.describe('Workspace Catalog Flow', () => {
     });
 });
 
-// W6b: the W1 scene saved to the worker's real backend and read back from it. Nothing answers or
-// changes a /database/workspace request: the test only watches them, and reads the file that the
-// backend wrote. The W1 tests above keep the proxy, which the fault checks need.
-
-/** The catalogs and plots when the restore ends. It only reads the stores. */
-function readRestoreEnd(app: any) {
-    // The catalog of each plot, by the file name: the runtime IDs differ between sessions.
-    const files = new Map<string, string | null>();
-    for (const state of app.catalogStore.widgetBindings.plots.values())
-        for (const [fileId, widgetId] of state.plotWidgetIds)
-            files.set(
-                widgetId,
-                app.catalogStore.catalogProfileStores.get(fileId)?.catalogInfo
-                    .fileInfo.name ?? null,
-            );
-    return {
-        frames: app.frames.map((frame: any) => frame.filename),
-        catalogs: [...app.catalogStore.catalogProfileStores.values()].map(
-            (profile: any) => ({
-                file: profile.catalogInfo.fileInfo.name,
-                selected: profile.selectedPointIndices.length,
-            }),
-        ),
-        plots: [...app.widgetsStore.catalogPlotWidgets.entries()]
-            .map(([widgetId, widget]: any) => ({
-                file: files.get(widgetId) ?? null,
-                plotType: widget.plotType,
-                x: widget.xColumnName,
-                y: widget.yColumnName ?? null,
-                statistic: widget.statisticColumnName,
-            }))
-            .sort((a: any, b: any) => a.plotType.localeCompare(b.plotType)),
-    };
-}
-
-/**
- * The names of the rows in `rowRanges` of a saved catalog selection. The ranges count the rows of
- * the table as the saved filter and sorting show them, from 0, and include both ends. Here the
- * filter keeps Size >= 2 and the sorting is Mag, descending, which the fixture values give.
- */
-function namesOfRowRanges(rowRanges: [number, number][]) {
-    const shown = [...kept].sort((a, b) => b.mag - a.mag);
-    return rowRanges
-        .flatMap(([first, last]) =>
-            Array.from({ length: last - first + 1 }, (_, i) => first + i),
-        )
-        .map((row) => shown[row]?.name)
-        .sort();
-}
-
-test.describe('Workspace Catalog Flow saved to the backend', () => {
-    test.setTimeout(150_000);
-    const saved = new SavedNames();
-    test.beforeAll(async ({ cartaBackend }) => {
-        await expectBackendStoresUserData(cartaBackend.url);
-    });
-    test.beforeEach(async ({ page }) => {
-        // buildLinkedScene opens the page itself.
-        await new PreferenceStore().install(page);
-        page.setDefaultTimeout(10_000);
-    });
-    test.afterEach(async ({ cartaBackend }, info) => {
-        // Delete the workspace of the test also when it failed, and keep its own failure.
-        const failures = await saved.deleteAll(cartaBackend);
-        if (failures.length)
-            await info.attach('cleanup-failures', {
-                body: failures.join('\n'),
-                contentType: 'text/plain',
-            });
-        expect(failures, 'the workspace of the test is deleted').toEqual([]);
-    });
-
-    test('W6b | Linked catalog selection saved to the backend survives closing a plot', async ({
-        page,
-        cartaBackend,
-    }, info) => {
-        const recorder = new FlowRecorder(page, info, 'restore');
-        await buildLinkedScene(page);
-        await expectLinkedSelection(page);
-        await expectHistogramBars(page, kept, topBinNames);
-        const crops = () => [
-            { name: 'viewer', locator: page.getByTestId('viewer-div') },
-            { name: 'table', locator: catalog(page) },
-            { name: 'scatter', locator: plot(page, 'scatter') },
-            { name: 'histogram', locator: plot(page, 'histogram') },
-        ];
-        const plotsBefore = await readApp(page, readPlots);
-        await recorder.stage(
-            'before-save',
-            { linked: await readApp(page, readLinked), plots: plotsBefore },
-            crops(),
-        );
-        expect(plotsBefore).toMatchObject(PLOTS);
-        expect(plotsBefore).toHaveLength(PLOTS.length);
-
-        const name = saved.newName();
-        const { workspace, put } = await saveToBackend(
-            page,
-            name,
-            cartaBackend.home,
-        );
-        // The file of the backend, read by the catalog file names, not by IDs or places.
-        const imageOf = (id: number) =>
-            workspace.files.find((file: any) => file.id === id)?.source
-                ?.filename;
-        const catalogOf = (file: string) =>
-            workspace.catalogs.find((c: any) => c.source?.filename === file);
-        const onDisk = {
-            catalogs: workspace.catalogs.map((c: any) => c.source?.filename),
-            linked: ((c: any) => ({
-                image: imageOf(c.associatedImageId),
-                sizeFilter: c.tableConfig?.columnSettings?.Size?.filter,
-                sorting: c.tableConfig?.sorting,
-                rowRanges: c.selection?.rowRanges,
-                selectedNames: namesOfRowRanges(c.selection?.rowRanges ?? []),
-            }))(catalogOf(LINKED)),
-            other: ((c: any) => ({
-                image: imageOf(c.associatedImageId),
-                rowRanges: c.selection?.rowRanges ?? [],
-            }))(catalogOf(OTHER)),
-        };
-        await recorder.stage('saved', { put, onDisk });
-        expect(onDisk).toEqual({
-            catalogs: [OTHER, LINKED],
-            linked: {
-                image: 'catalog-image.fits',
-                sizeFilter: '>=2',
-                sorting: expect.objectContaining({
-                    columnName: 'Mag',
-                    sortingType: 1,
-                }),
-                rowRanges: [[34, 35]],
-                selectedNames: topBinNames,
-            },
-            // An empty selection may be left out.
-            other: { image: 'catalog-image.fits', rowRanges: [] },
-        });
-
-        // A new session in the same page and backend, with another image open first, so that the
-        // restore replaces a session that is not the saved one.
-        await newSession(page);
-        await load(page, 'cube.fits');
-        expect(await readApp(page, readRestoreEnd)).toEqual({
-            frames: ['cube.fits'],
-            catalogs: [],
-            plots: [],
-        });
-        const { atEnd, requests } = await openFromBackend(
-            page,
-            name,
-            cartaBackend.home,
-            readRestoreEnd,
-        );
-        await recorder.stage('restore-end', { atEnd, requests });
-        // The restore ends with both catalogs, the selection of the linked one, and both plots of it.
-        expect(atEnd).toEqual({
-            frames: ['catalog-image.fits'],
-            catalogs: [
-                { file: OTHER, selected: 0 },
-                { file: LINKED, selected: topBin.length },
-            ],
-            plots: PLOTS,
-        });
-        // The checks below only read the app, and wait for the rows and the overlay to arrive.
-        await expectLinkedSelection(page);
-        await expect(() => expectHistogramBars(page, kept, topBinNames)).toPass(
-            { timeout: 10_000 },
-        );
-        await expect(
-            plotWidget(page, 'scatter').getByTestId('catalog-plot-info'),
-        ).toContainText(magStatistic(topBin));
-        const plotsObserved = await readApp(page, readPlots);
-        await recorder.stage(
-            'first-observation',
-            { linked: await readApp(page, readLinked), plots: plotsObserved },
-            crops(),
-        );
-        expect(plotsObserved).toEqual(plotsBefore);
-
-        // First action: close the floating histogram. The scatter, the table and the overlay keep
-        // the selection, and the scatter keeps its statistic.
-        await page
-            .getByTestId(
-                (await plotTitle(page, 'Histogram').getAttribute(
-                    'data-testid',
-                ))!.replace(/-title$/, '-close-button'),
-            )
-            .click();
-        await expect(plot(page, 'histogram')).toHaveCount(0);
-        await page.mouse.move(0, 0);
-        await expectLinkedSelection(page);
-        expect(
-            (await readApp(page, readPlots)).map((p: any) => p.plotType),
-        ).toEqual(['2D scatter']);
-        await recorder.stage(
-            'after-close',
-            {
-                linked: await readApp(page, readLinked),
-                plots: await readApp(page, readPlots),
-            },
-            crops(),
-        );
-    });
-});
-
 // W2: catalog column mapping and reset.
 const MAPPING = 'workspace-mapping.vot';
 // workspace-mapping.vot, as test_data/workspaces/generate.mjs writes it.
@@ -2148,5 +1943,210 @@ test.describe('Workspace Catalog Mapping Flow', () => {
         const palette = await colorMappingAfterReset(page);
         test.fail();
         expect(palette).toBe('viridis');
+    });
+});
+
+// W6b: the W1 scene saved to the worker's real backend and read back from it. Nothing answers or
+// changes a /database/workspace request: the test only watches them, and reads the file that the
+// backend wrote. The W1 tests above keep the proxy, which the fault checks need.
+
+/** The catalogs and plots when the restore ends. It only reads the stores. */
+function readRestoreEnd(app: any) {
+    // The catalog of each plot, by the file name: the runtime IDs differ between sessions.
+    const files = new Map<string, string | null>();
+    for (const state of app.catalogStore.widgetBindings.plots.values())
+        for (const [fileId, widgetId] of state.plotWidgetIds)
+            files.set(
+                widgetId,
+                app.catalogStore.catalogProfileStores.get(fileId)?.catalogInfo
+                    .fileInfo.name ?? null,
+            );
+    return {
+        frames: app.frames.map((frame: any) => frame.filename),
+        catalogs: [...app.catalogStore.catalogProfileStores.values()].map(
+            (profile: any) => ({
+                file: profile.catalogInfo.fileInfo.name,
+                selected: profile.selectedPointIndices.length,
+            }),
+        ),
+        plots: [...app.widgetsStore.catalogPlotWidgets.entries()]
+            .map(([widgetId, widget]: any) => ({
+                file: files.get(widgetId) ?? null,
+                plotType: widget.plotType,
+                x: widget.xColumnName,
+                y: widget.yColumnName ?? null,
+                statistic: widget.statisticColumnName,
+            }))
+            .sort((a: any, b: any) => a.plotType.localeCompare(b.plotType)),
+    };
+}
+
+/**
+ * The names of the rows in `rowRanges` of a saved catalog selection. The ranges count the rows of
+ * the table as the saved filter and sorting show them, from 0, and include both ends. Here the
+ * filter keeps Size >= 2 and the sorting is Mag, descending, which the fixture values give.
+ */
+function namesOfRowRanges(rowRanges: [number, number][]) {
+    const shown = [...kept].sort((a, b) => b.mag - a.mag);
+    return rowRanges
+        .flatMap(([first, last]) =>
+            Array.from({ length: last - first + 1 }, (_, i) => first + i),
+        )
+        .map((row) => shown[row]?.name)
+        .sort();
+}
+
+test.describe('Workspace Catalog Flow saved to the backend', () => {
+    test.setTimeout(150_000);
+    const saved = new SavedNames();
+    test.beforeAll(async ({ cartaBackend }) => {
+        await expectBackendStoresUserData(cartaBackend.url);
+    });
+    test.beforeEach(async ({ page }) => {
+        // buildLinkedScene opens the page itself.
+        await new PreferenceStore().install(page);
+        page.setDefaultTimeout(10_000);
+    });
+    test.afterEach(async ({ cartaBackend }, info) => {
+        // Delete the workspace of the test also when it failed, and keep its own failure.
+        const failures = await saved.deleteAll(cartaBackend);
+        if (failures.length)
+            await info.attach('cleanup-failures', {
+                body: failures.join('\n'),
+                contentType: 'text/plain',
+            });
+        expect(failures, 'the workspace of the test is deleted').toEqual([]);
+    });
+
+    test('W6b | Linked catalog selection saved to the backend survives closing a plot', async ({
+        page,
+        cartaBackend,
+    }, info) => {
+        const recorder = new FlowRecorder(page, info, 'restore');
+        await buildLinkedScene(page);
+        await expectLinkedSelection(page);
+        await expectHistogramBars(page, kept, topBinNames);
+        const crops = () => [
+            { name: 'viewer', locator: page.getByTestId('viewer-div') },
+            { name: 'table', locator: catalog(page) },
+            { name: 'scatter', locator: plot(page, 'scatter') },
+            { name: 'histogram', locator: plot(page, 'histogram') },
+        ];
+        const plotsBefore = await readApp(page, readPlots);
+        await recorder.stage(
+            'before-save',
+            { linked: await readApp(page, readLinked), plots: plotsBefore },
+            crops(),
+        );
+        expect(plotsBefore).toMatchObject(PLOTS);
+        expect(plotsBefore).toHaveLength(PLOTS.length);
+
+        const name = saved.newName();
+        const { workspace, put } = await saveToBackend(
+            page,
+            name,
+            cartaBackend.home,
+        );
+        // The file of the backend, read by the catalog file names, not by IDs or places.
+        const imageOf = (id: number) =>
+            workspace.files.find((file: any) => file.id === id)?.source
+                ?.filename;
+        const catalogOf = (file: string) =>
+            workspace.catalogs.find((c: any) => c.source?.filename === file);
+        const onDisk = {
+            catalogs: workspace.catalogs.map((c: any) => c.source?.filename),
+            linked: ((c: any) => ({
+                image: imageOf(c.associatedImageId),
+                sizeFilter: c.tableConfig?.columnSettings?.Size?.filter,
+                sorting: c.tableConfig?.sorting,
+                rowRanges: c.selection?.rowRanges,
+                selectedNames: namesOfRowRanges(c.selection?.rowRanges ?? []),
+            }))(catalogOf(LINKED)),
+            other: ((c: any) => ({
+                image: imageOf(c.associatedImageId),
+                rowRanges: c.selection?.rowRanges ?? [],
+            }))(catalogOf(OTHER)),
+        };
+        await recorder.stage('saved', { put, onDisk });
+        expect(onDisk).toEqual({
+            catalogs: [OTHER, LINKED],
+            linked: {
+                image: 'catalog-image.fits',
+                sizeFilter: '>=2',
+                sorting: expect.objectContaining({
+                    columnName: 'Mag',
+                    sortingType: 1,
+                }),
+                rowRanges: [[34, 35]],
+                selectedNames: topBinNames,
+            },
+            // An empty selection may be left out.
+            other: { image: 'catalog-image.fits', rowRanges: [] },
+        });
+
+        // A new session in the same page and backend, with another image open first, so that the
+        // restore replaces a session that is not the saved one.
+        await newSession(page);
+        await load(page, 'cube.fits');
+        expect(await readApp(page, readRestoreEnd)).toEqual({
+            frames: ['cube.fits'],
+            catalogs: [],
+            plots: [],
+        });
+        const { atEnd, requests } = await openFromBackend(
+            page,
+            name,
+            cartaBackend.home,
+            readRestoreEnd,
+        );
+        await recorder.stage('restore-end', { atEnd, requests });
+        // The restore ends with both catalogs, the selection of the linked one, and both plots of it.
+        expect(atEnd).toEqual({
+            frames: ['catalog-image.fits'],
+            catalogs: [
+                { file: OTHER, selected: 0 },
+                { file: LINKED, selected: topBin.length },
+            ],
+            plots: PLOTS,
+        });
+        // The checks below only read the app, and wait for the rows and the overlay to arrive.
+        await expectLinkedSelection(page);
+        await expect(() => expectHistogramBars(page, kept, topBinNames)).toPass(
+            { timeout: 10_000 },
+        );
+        await expect(
+            plotWidget(page, 'scatter').getByTestId('catalog-plot-info'),
+        ).toContainText(magStatistic(topBin));
+        const plotsObserved = await readApp(page, readPlots);
+        await recorder.stage(
+            'first-observation',
+            { linked: await readApp(page, readLinked), plots: plotsObserved },
+            crops(),
+        );
+        expect(plotsObserved).toEqual(plotsBefore);
+
+        // First action: close the floating histogram. The scatter, the table and the overlay keep
+        // the selection, and the scatter keeps its statistic.
+        await page
+            .getByTestId(
+                (await plotTitle(page, 'Histogram').getAttribute(
+                    'data-testid',
+                ))!.replace(/-title$/, '-close-button'),
+            )
+            .click();
+        await expect(plot(page, 'histogram')).toHaveCount(0);
+        await page.mouse.move(0, 0);
+        await expectLinkedSelection(page);
+        expect(
+            (await readApp(page, readPlots)).map((p: any) => p.plotType),
+        ).toEqual(['2D scatter']);
+        await recorder.stage(
+            'after-close',
+            {
+                linked: await readApp(page, readLinked),
+                plots: await readApp(page, readPlots),
+            },
+            crops(),
+        );
     });
 });
