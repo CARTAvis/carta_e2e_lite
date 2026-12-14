@@ -400,7 +400,8 @@ const SAME_PICTURE_SHARE = 0.0015;
 
 /**
  * Checks, on the screenshot `png`, that the blending panel shows the blend: its image area differs
- * from that of each layer panel. `boxes` are the rasters when the screenshot was taken.
+ * from that of each layer panel, shows many colors, and is the sum of the layers at their alpha
+ * (see `blendAgainstLayers`). `boxes` are the rasters when the screenshot was taken.
  */
 async function expectBlendedPicture(
     page: Page,
@@ -425,6 +426,128 @@ async function expectBlendedPicture(
         shares.map((share) => share >= BLENDED_SHARE),
         `${when}, the share of the blending panel that differs from the panel of each layer: ${shares.join(', ')}`,
     ).toEqual([true, true, true]);
+    const blend = await blendAgainstLayers(page, png, boxes);
+    test.info().annotations.push({
+        type: 'blending-formula',
+        description: `${when}: ${JSON.stringify(blend)}`,
+    });
+    expect(
+        {
+            colors: blend.colors >= BLENDED_COLORS,
+            layerColors: blend.layerColors.map((n) => n >= LAYER_COLORS),
+            wrong: blend.wrong,
+        },
+        `${when}, the blending panel against the sum of the layers: ${JSON.stringify(blend)}`,
+    ).toEqual({ colors: true, layerColors: [true, true, true], wrong: 0 });
+}
+
+/**
+ * The least number of colors that the image area of the blending panel must show. The passing runs
+ * show 161. An empty or single-color panel shows 1.
+ */
+const BLENDED_COLORS = 20;
+/**
+ * The least number of colors that the image area of each layer panel must show, so that the sum
+ * is not taken over empty panels. The passing runs show 236, 236 and 10: tab10 has ten colors.
+ */
+const LAYER_COLORS = 5;
+/**
+ * The largest difference in a color channel between the blending panel and the sum of the
+ * layers. Layer 2 adds half of its value, so a sum can end in .5, which the canvas may round either
+ * way. The passing runs differ by 0.
+ */
+const BLEND_TOLERANCE = 1;
+
+/**
+ * Compares the image area of the blending panel, the middle half of its raster, with the blend of
+ * the same places of the three layer panels in the screenshot `png`. The frontend draws a blend
+ * with the canvas `lighter` composition, each layer at its alpha: [1, 0.5, 1] here. Inside the
+ * images, which are matched and opaque, each channel is then min(255, round(layer 1 + 0.5 × layer
+ * 2 + layer 3)). Returns the number of pixels compared, how many differ by more than
+ * `BLEND_TOLERANCE`, the largest difference, and how many colors each panel shows there.
+ */
+async function blendAgainstLayers(page: Page, png: Buffer, boxes: Box[]) {
+    const size = boxes.map((box) => [
+        Math.round(box.width),
+        Math.round(box.height),
+    ]);
+    expect(
+        size.every(([w, h]) => w === size[3][0] && h === size[3][1]),
+        `the four rasters have the same size: ${JSON.stringify(size)}`,
+    ).toBe(true);
+    const blank = await page.context().newPage();
+    try {
+        return await blank.evaluate(
+            async ({ png, boxes, alpha, tolerance }) => {
+                const bytes = Uint8Array.from(atob(png), (c) =>
+                    c.charCodeAt(0),
+                );
+                const bitmap = await createImageBitmap(
+                    new Blob([bytes], { type: 'image/png' }),
+                );
+                const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+                const context = canvas.getContext('2d')!;
+                context.drawImage(bitmap, 0, 0);
+                const width = Math.round(boxes[3].width / 2);
+                const height = Math.round(boxes[3].height / 2);
+                // Each panel is read at the same place as the blending panel, moved by the whole
+                // pixels between the panels, so that no panel is a pixel off from the others.
+                const x = Math.round(boxes[3].x + boxes[3].width / 4);
+                const y = Math.round(boxes[3].y + boxes[3].height / 4);
+                const areas = boxes.map(
+                    (box) =>
+                        context.getImageData(
+                            x + Math.round(box.x - boxes[3].x),
+                            y + Math.round(box.y - boxes[3].y),
+                            width,
+                            height,
+                        ).data,
+                );
+                const colors = areas.map((data) => {
+                    const seen = new Set<number>();
+                    for (let i = 0; i < data.length; i += 4)
+                        seen.add(
+                            (data[i] << 16) | (data[i + 1] << 8) | data[i + 2],
+                        );
+                    return seen.size;
+                });
+                let wrong = 0;
+                let largest = 0;
+                for (let i = 0; i < areas[3].length; i += 4) {
+                    let isWrong = false;
+                    for (let c = 0; c < 3; c++) {
+                        const sum = Math.min(
+                            255,
+                            Math.round(
+                                alpha[0] * areas[0][i + c] +
+                                    alpha[1] * areas[1][i + c] +
+                                    alpha[2] * areas[2][i + c],
+                            ),
+                        );
+                        const error = Math.abs(areas[3][i + c] - sum);
+                        largest = Math.max(largest, error);
+                        if (error > tolerance) isWrong = true;
+                    }
+                    if (isWrong) wrong++;
+                }
+                return {
+                    pixels: width * height,
+                    wrong,
+                    largest,
+                    colors: colors[3],
+                    layerColors: colors.slice(0, 3),
+                };
+            },
+            {
+                png: png.toString('base64'),
+                boxes,
+                alpha: [1, 0.5, 1],
+                tolerance: BLEND_TOLERANCE,
+            },
+        );
+    } finally {
+        await blank.close();
+    }
 }
 
 /**
@@ -483,24 +606,28 @@ async function expectStatistics(
             .filter({ has: page.getByRole('cell', { name: row, exact: true }) })
             .locator('td')
             .nth(1);
-    // A value such as "2.451211669922e-1 MJy/sr". A value within the tolerance reads as the
-    // expected one, so that a failure prints the value that the widget shows.
-    const read = async (row: string, value: number) => {
+    // A value such as "2.451211669922e-1 MJy/sr". A value within `tolerance` reads as the expected
+    // one, so that a failure prints the value that the widget shows.
+    const read = async (
+        row: string,
+        value: number,
+        tolerance = STATISTIC_TOLERANCE,
+    ) => {
         const text = (await cell(row).count())
             ? await cell(row).innerText()
             : '';
         const [number, ...unit] = text.trim().split(/\s+/);
         const shown = Number(number);
         return {
-            value:
-                Math.abs(shown - value) <= STATISTIC_TOLERANCE ? value : shown,
+            value: Math.abs(shown - value) <= tolerance ? value : shown,
             unit: unit.join(' '),
         };
     };
     const sample = async () => ({
         source: await readApp(page, readStatistics),
         listed: await widget.getByTestId('image-dropdown').inputValue(),
-        NumPixels: await read('NumPixels', layer.numPixels),
+        // A count of pixels must be exact.
+        NumPixels: await read('NumPixels', layer.numPixels, 0),
         Mean: await read('Mean', layer.mean),
         Min: await read('Min', layer.min),
         Max: await read('Max', layer.max),
@@ -661,6 +788,8 @@ test.describe('Workspace saved to the backend', () => {
             { name: 'blending', locator: panel(page, 3) },
             { name: 'layers', locator: config },
         ];
+        // Wait until the tiles are drawn, as after the open, and only read the app.
+        await waitForTiles(page);
         const boxesBefore = await rasterBoxes(page);
         await recorder.stage('before-save', expected, crops());
         const shotBefore = readFileSync(
