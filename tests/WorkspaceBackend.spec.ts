@@ -323,17 +323,20 @@ async function expectStatistics(
         await expect
             .poll(
                 async () => {
+                    // A value within the tolerance reads as the expected one, so that a failure
+                    // prints the value that the widget shows.
                     const shown = await read(row);
                     return {
-                        near:
-                            Math.abs(shown.value - value) <=
-                            STATISTIC_TOLERANCE,
-                        shown,
+                        value:
+                            Math.abs(shown.value - value) <= STATISTIC_TOLERANCE
+                                ? value
+                                : shown.value,
+                        unit: shown.unit,
                     };
                 },
-                { message: `${row} of ${layer.file} is ${value}` },
+                { message: `${row} of ${layer.file}` },
             )
-            .toMatchObject({ near: true, shown: { unit: 'MJy/sr' } });
+            .toEqual({ value, unit: 'MJy/sr' });
 }
 
 test.beforeAll(async ({ cartaBackend }) => {
