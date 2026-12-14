@@ -1472,6 +1472,85 @@ test.describe('Vector traffic check', () => {
             (s) => s[1].responses.push(response(1, 2)),
             null,
         ],
+        // The Open is answered, and then asks for something else and back, in the same stage.
+        [
+            'the Open is answered, then asks for threshold 7 and 6 again, with no response',
+            (s) => s[1].responses.push(parameters(2, 7), parameters(2)),
+            /open 2: no response/,
+        ],
+        [
+            'the Open is answered, then asks for channel 1 and 2 again, with no response',
+            (s) => s[1].responses.push(channel(2, 1), channel(2, 2)),
+            /open 2: no response/,
+        ],
+        [
+            'the Open is answered, then asks for threshold 7 and 6 again, and is answered',
+            (s) =>
+                s[1].responses.push(
+                    parameters(2, 7),
+                    parameters(2),
+                    response(2, 2),
+                ),
+            null,
+        ],
+        [
+            'the Open is answered, then asks for channel 1 and 2 again, and is answered',
+            (s) =>
+                s[1].responses.push(
+                    channel(2, 1),
+                    channel(2, 2),
+                    response(2, 2),
+                ),
+            null,
+        ],
+        [
+            'the Open is answered, then sends the same requests again, with no response',
+            (s) => s[1].responses.push(channel(2, 2), parameters(2)),
+            null,
+        ],
+        [
+            'the Open is answered, then connection 1 asks for threshold 7',
+            (s) => s[1].responses.push(parameters(1, 7)),
+            null,
+        ],
+        // The file is opened twice on the same connection. The second opening is a new image.
+        [
+            'the file opened again on the same connection, with its requests',
+            (s) =>
+                s[1].requests.unshift(
+                    open(2),
+                    channel(2, 2),
+                    parameters(2),
+                    response(2, 2),
+                ),
+            null,
+        ],
+        [
+            'the file opened again on the same connection, without its channel request',
+            (s) =>
+                (s[1].requests = [
+                    open(2),
+                    channel(2, 2),
+                    parameters(2),
+                    response(2, 2),
+                    open(2),
+                    parameters(2),
+                ]),
+            /open 2: image 2\/0\/2: the stage sent no channel request for channel 2/,
+        ],
+        [
+            'the file opened again on the same connection, without its vector request',
+            (s) =>
+                (s[1].requests = [
+                    open(2),
+                    channel(2, 2),
+                    parameters(2),
+                    response(2, 2),
+                    open(2),
+                    channel(2, 2),
+                ]),
+            /open 2: image 2\/0\/2: the stage sent no vector overlay request/,
+        ],
     ];
     for (const [name, change, caught] of cases)
         test(`${caught ? 'catches' : 'accepts'}: ${name}`, () => {

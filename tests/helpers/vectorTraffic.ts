@@ -339,9 +339,10 @@ const answerKey = (
  *
  * The stage needs the requests of its action after `since` (see {@link VectorStage.action}). It
  * is answered by a response that comes after `since` and after the last request that changed what
- * the image asks for, while the image asks for the channel and settings of the stage. At the end,
- * the image must still ask for them. The backend sends request ID 0, so a response is tied to the
- * requests by its order only.
+ * the image asks for, while the image asks for the channel and settings of the stage. A change of
+ * what the image asks for cancels the earlier answers, even if a later request asks for the same
+ * again. At the end, the image must still ask for them. The backend sends request ID 0, so a
+ * response is tied to the requests by its order only.
  */
 export function vectorProblems(messages: VectorMessage[], stage: VectorStage) {
     const problems: string[] = [];
@@ -368,6 +369,17 @@ export function vectorProblems(messages: VectorMessage[], stage: VectorStage) {
         .at(-1)?.image;
     if (!image) problems.push(`file ${stage.fileId} was never opened`);
     const sent = { open: false, channel: false, parameters: false };
+    // The requests that each action needs, and the name of each in a problem.
+    const needs = {
+        apply: ['parameters'],
+        open: ['open', 'channel', 'parameters'],
+        channel: ['channel'],
+    }[stage.action] as (keyof typeof sent)[];
+    const names = {
+        open: 'OPEN_FILE',
+        channel: `channel request for channel ${stage.channel}`,
+        parameters: 'vector overlay request',
+    };
     let changedAt = -1;
     let answered = 0;
     const asksForStage = (s: State) =>
@@ -395,8 +407,10 @@ export function vectorProblems(messages: VectorMessage[], stage: VectorStage) {
                     m.kind === 'open' ||
                     before !==
                         JSON.stringify([s.channel, s.parameters?.settings])
-                )
+                ) {
                     changedAt = m.order;
+                    answered = 0;
+                }
             }
             continue;
         }
@@ -450,15 +464,9 @@ export function vectorProblems(messages: VectorMessage[], stage: VectorStage) {
                     `${name}: the intensity is not that of channel ${r.channel}: first difference at ${wrong} (${values[wrong]} for ${expected[wrong]}), ${values.length} values`,
                 );
         }
-        const needed =
-            stage.action === 'apply'
-                ? sent.parameters
-                : stage.action === 'open'
-                  ? sent.open && sent.channel && sent.parameters
-                  : sent.channel;
         if (
             ofStage &&
-            needed &&
+            needs.every((n) => sent[n]) &&
             r.order > changedAt &&
             asksForStage(s) &&
             r.channel === stage.channel &&
@@ -467,15 +475,7 @@ export function vectorProblems(messages: VectorMessage[], stage: VectorStage) {
             answered++;
     }
     if (image) {
-        const missing = [
-            stage.action === 'open' && !sent.open && 'OPEN_FILE',
-            (stage.action === 'open' || stage.action === 'channel') &&
-                !sent.channel &&
-                `channel request for channel ${stage.channel}`,
-            (stage.action === 'open' || stage.action === 'apply') &&
-                !sent.parameters &&
-                'vector overlay request',
-        ].filter(Boolean);
+        const missing = needs.filter((n) => !sent[n]).map((n) => names[n]);
         if (missing.length)
             problems.push(
                 `image ${image}: the stage sent no ${missing.join(', no ')} since ${stage.since}`,
