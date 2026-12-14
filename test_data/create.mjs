@@ -230,6 +230,7 @@ await import('./create-catalogs.mjs');
 await import('./create-analysis.mjs');
 await import('./create-viewer.mjs');
 await import('./create-profiles.mjs');
+await import('./create-generation-planes.mjs');
 
 // The catalogs of the E2E tests, then the workspace catalogs that are made from catalog-sky.vot.
 await import('./catalogs/generate-e2e.mjs');
