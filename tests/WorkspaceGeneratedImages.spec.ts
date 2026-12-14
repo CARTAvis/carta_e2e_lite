@@ -1,7 +1,9 @@
 import { expect, test, type Page, type TestInfo } from '../fixtures';
 import {
     generate,
+    control as momentControl,
     getFrames,
+    load,
     open as openMoments,
     pixel,
     PlaywrightDevPage,
@@ -334,4 +336,223 @@ test.describe('Workspace generated images', () => {
             });
         }
     }
+});
+
+// W7c: a moment image of the whole cube that the cube is matched to. The moment does not depend on
+// any region of its own image, so the workspace can make it again (review #4).
+
+/** The Layer List of the layout that `openMoments` arranges. */
+const layerList = (page: Page) => page.locator('.layer-list-widget').last();
+
+async function chooseInLayerList(page: Page, image: string, action: string) {
+    const names = await page.evaluate(() =>
+        (window as any).app.frames.map((f: any) => f.filename),
+    );
+    await layerList(page)
+        .getByTestId(`image-list-${names.indexOf(image)}-image-name`)
+        .click({ button: 'right' });
+    await page.getByRole('menuitem', { name: action, exact: true }).click();
+}
+
+/** The images, and the image each one is spatially matched to. */
+const matching = (page: Page) =>
+    page.evaluate(() => {
+        const app = (window as any).app;
+        return {
+            reference: app.spatialReference?.filename ?? null,
+            images: app.frames.map((f: any) => ({
+                filename: f.filename,
+                matchedTo: f.spatialReference?.filename ?? null,
+            })),
+        };
+    });
+
+/** The value of the maximum moment over all channels at the center, from Stokes I. */
+const MOMENT_PEAK = peak({ channel: 2, stokes: 0 });
+
+async function makeWholeImageMoment(page: Page) {
+    const moment = await (async () => {
+        const before = (await getFrames(page)).map((f) => f.filename);
+        await generate(page, ['8'], FILE);
+        return newImage(page, before, /\.moment\.maximum$/);
+    })();
+    expect(
+        await valueAt(page, moment, center.x, center.y),
+        `the value of ${moment} at the center`,
+    ).toBeCloseTo(MOMENT_PEAK, 1);
+    return moment;
+}
+
+/** Saves the workspace, checks the stored request, and opens the workspace in a new session. */
+async function saveAndRestore(
+    page: Page,
+    home: string,
+    info: TestInfo,
+    moment: string,
+    reference: string,
+) {
+    const name = saved.newName();
+    const before = await matching(page);
+    await info.attach('before-save.png', {
+        body: await page.screenshot(),
+        contentType: 'image/png',
+    });
+    const { workspace } = await saveToBackend(page, name, home);
+    const ids = Object.fromEntries(
+        workspace.files.map((f: any) => [f.source?.filename, f.id]),
+    );
+    const generated = workspace.generatedImages ?? [];
+    await attachJson(info, 'saved', {
+        files: workspace.files.map((f: any) => ({
+            id: f.id,
+            source: f.source,
+        })),
+        references: workspace.references,
+        generatedImages: generated,
+    });
+    // The workspace makes the moment again from the whole cube, and names the moment as the
+    // spatial reference.
+    expect(
+        generated.map((g: any) => ({
+            type: g.request.type,
+            sourceImageId: g.request.sourceImageId,
+            regionId: g.request.regionId,
+            moments: g.request.moments,
+            images: g.images.map((i: any) => i.name),
+        })),
+        'the generated images of the workspace',
+    ).toEqual([
+        {
+            type: 'moment',
+            sourceImageId: ids[FILE],
+            regionId: -1,
+            // CARTA.Moment.MAX_VALUE
+            moments: [9],
+            images: [moment],
+        },
+    ]);
+    const momentId = generated[0].images[0].id;
+    expect(workspace.references?.spatial, 'the stored spatial reference').toBe(
+        reference === moment ? momentId : ids[reference],
+    );
+
+    await newSession(page);
+    expect(await openWorkspace(page, name, { fresh: false })).toBe(0);
+    await info.attach('after-restore.png', {
+        body: await page.screenshot(),
+        contentType: 'image/png',
+    });
+    const after = await matching(page);
+    await attachJson(info, 'matching', { before, after });
+    expect(after, 'the images and their matching after the restore').toEqual(
+        before,
+    );
+    expect(
+        await valueAt(page, moment, center.x, center.y),
+        `the value of ${moment} at the center after the restore`,
+    ).toBeCloseTo(MOMENT_PEAK, 1);
+}
+
+test.describe('Workspace moment as the spatial reference', () => {
+    test.setTimeout(180_000);
+
+    test('W7c | A whole-image moment set as the spatial reference in the Layer List is saved and made again, with the cube matched to it', async ({
+        page,
+        cartaBackend,
+    }, info) => {
+        await openMoments(page, FILE);
+        const moment = await makeWholeImageMoment(page);
+        await chooseInLayerList(page, moment, 'Set as spatial reference');
+        // The cube is matched to the moment, so the moment is the reference of its own source.
+        await expect
+            .poll(() => matching(page))
+            .toEqual({
+                reference: moment,
+                images: [
+                    { filename: FILE, matchedTo: moment },
+                    { filename: moment, matchedTo: null },
+                ],
+            });
+        await saveAndRestore(page, cartaBackend.home, info, moment, moment);
+    });
+
+    test('W7c | A whole-image moment that becomes the spatial reference when the old reference closes is saved and made again, with the matching it has', async ({
+        page,
+        cartaBackend,
+    }, info) => {
+        // The old reference is the first image. The moment is moved before the cube, so it is the
+        // first image after the old reference closes.
+        await openMoments(page, 'cube.fits');
+        await load(page, FILE, true);
+        await waitForTiles(page);
+        await momentControl(page, 'image-dropdown').selectOption({
+            label: `1: ${FILE}`,
+        });
+        const moment = await makeWholeImageMoment(page);
+        const rows = layerList(page).locator('.bp6-table-row-name');
+        await rows.filter({ hasText: /^2$/ }).last().click();
+        await rows
+            .filter({ hasText: /^2$/ })
+            .last()
+            .dragTo(rows.filter({ hasText: /^1$/ }).last(), {
+                targetPosition: { x: 10, y: 1 },
+            });
+        await expect
+            .poll(() =>
+                page.evaluate(() =>
+                    (window as any).app.frames.map((f: any) => f.filename),
+                ),
+            )
+            .toEqual(['cube.fits', moment, FILE]);
+        // Match the moment and the cube to the old reference, as the user does in the Layer List.
+        for (const row of [1, 2])
+            await layerList(page)
+                .getByTestId(`image-list-${row}-matching-xy`)
+                .click();
+        await expect
+            .poll(() => matching(page))
+            .toEqual({
+                reference: 'cube.fits',
+                images: [
+                    { filename: 'cube.fits', matchedTo: null },
+                    { filename: moment, matchedTo: 'cube.fits' },
+                    { filename: FILE, matchedTo: 'cube.fits' },
+                ],
+            });
+        await chooseInLayerList(page, 'cube.fits', 'Close image');
+        // CARTA warns that closing the reference unmatches the images matched to it.
+        const alert = page.getByRole('alertdialog');
+        await expect(alert).toContainText(
+            '2 images that are matched to this image will be unmatched.',
+        );
+        await alert.getByRole('button', { name: 'OK' }).click();
+        await expect
+            .poll(() => page.evaluate(() => (window as any).app.frames.length))
+            .toBe(2);
+        // The first image becomes the reference. The close unmatched the cube, so the cube does not
+        // depend on its own moment on this path. The matching is recorded, and the restore must
+        // give it back.
+        const afterClose = await matching(page);
+        await attachJson(info, 'after-close', afterClose);
+        expect(afterClose.reference, 'the new spatial reference').toBe(moment);
+        await saveAndRestore(page, cartaBackend.home, info, moment, moment);
+    });
+
+    test('W7c | A whole-image moment of the spatial reference is saved and made again (control)', async ({
+        page,
+        cartaBackend,
+    }, info) => {
+        await openMoments(page, FILE);
+        const moment = await makeWholeImageMoment(page);
+        await expect
+            .poll(() => matching(page))
+            .toEqual({
+                reference: FILE,
+                images: [
+                    { filename: FILE, matchedTo: null },
+                    { filename: moment, matchedTo: FILE },
+                ],
+            });
+        await saveAndRestore(page, cartaBackend.home, info, moment, FILE);
+    });
 });
