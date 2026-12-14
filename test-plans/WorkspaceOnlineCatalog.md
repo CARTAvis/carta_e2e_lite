@@ -1,6 +1,6 @@
 # Workspace online catalog test plan
 
-**Source:** [`tests/WorkspaceOnlineCatalog.spec.ts`](../tests/WorkspaceOnlineCatalog.spec.ts) · **Cases:** 2 · **Project:** `test-group2`
+**Source:** [`tests/WorkspaceOnlineCatalog.spec.ts`](../tests/WorkspaceOnlineCatalog.spec.ts) · **Cases:** 3 · **Project:** `test-group2`
 
 The filter of an online catalog after a filtered column is hidden (W7d). The test answers every SIMBAD request (`**/sim-tap/sync?**`) with five sources, so it does not use the internet. The workspace is saved to the worker's real backend.
 
@@ -12,7 +12,8 @@ The filter of an online catalog after a filtered column is hidden (W7d). The tes
 
 ## Cases
 
-| Case | Name                                  | What it checks                                                                                                                                                                                                                                                                                            |
-| ---: | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-|    1 | Hide a filtered column                | Apply `>=3` on `f1` and `f2`: C, E. Hiding `dec` changes nothing. Hiding `f1` without Apply filter gives B, C, E (soft checks, so the save and restore still run). The saved catalog is a SIMBAD query that shows `ra`, `dec`, `main_id` and `f2`. A new session opens it with those columns and B, C, E. |
-|    2 | Typed but not applied (recorded only) | Type `>=3` on `f1` without Apply filter, then hide `f2`. The columns, rows, selection, Apply filter state and overlays before and after are attached. Nothing is asserted (review F2).                                                                                                                    |
+| Case | Name                               | What it checks                                                                                                                                                                                                                                                                                            |
+| ---: | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|    1 | Hide a filtered column             | Apply `>=3` on `f1` and `f2`: C, E. Hiding `dec` changes nothing. Hiding `f1` without Apply filter gives B, C, E (soft checks, so the save and restore still run). The saved catalog is a SIMBAD query that shows `ra`, `dec`, `main_id` and `f2`. A new session opens it with those columns and B, C, E. |
+|    2 | Typed, then show a column          | Hide `f2`, type `>=3` on `f1` without Apply filter, select C, then show `f2`. The rows (A–E), the selection, the typed filter and Apply filter are as before (review F2). The overlay is attached, not checked: the overlay of the queried catalog is not drawn in this setup, on any build.              |
+|    3 | Typed, then hide an applied column | Apply `>=3` on `f2` (B, C, E), select C, type `>=3` on `f1` without Apply filter, then hide `f2`. The applied filter of `f2` is dropped and the typed one is not applied: A–E, no selection, the typed text kept, Apply filter enabled. Showing `f2` again gives B, C, E.                                 |

@@ -281,15 +281,6 @@ async function waitForChecks(page: Page) {
     ).toHaveCount(0);
 }
 
-/** The defect that the dialog shows the files at their old locations after Save changes. */
-function expectStaleRowsDefect() {
-    // CARTA defect (W7 N1): WorkspacePreflightStore.saveChanges (FE 7e5155923e) checks the files
-    // again after a write. `workspace` is not observable, so the computed `files` that the
-    // dialog observes keeps the old sources, and the check finds the saved files missing.
-    // Remove test.fail when the dialog shows the saved files as found.
-    test.fail();
-}
-
 /** Locates a missing file of the Open Workspace dialog, by its row, in the fixture folder. */
 async function locate(page: Page, missingFile: string, chosen: string) {
     const row = workspaceDialog(page)
@@ -567,11 +558,17 @@ test.describe('Workspace write-back', () => {
             const failed = page
                 .locator('.bp6-toast')
                 .filter({ hasText: 'Could not save the new locations' });
-            if (synthetic) await expect(failed).toBeVisible();
-            else await expect(save).toBeHidden();
+            // Wait for either end, and attach the requests before checking which one it was. A
+            // write-back that goes wrong still leaves its requests in the report.
+            await Promise.race([
+                failed.waitFor({ state: 'visible' }).catch(() => undefined),
+                save.waitFor({ state: 'hidden' }).catch(() => undefined),
+            ]);
             await database.settle();
             database.stop();
             await attachJson(info, 'requests', database.requests);
+            if (synthetic) await expect(failed).toBeVisible();
+            else await expect(save).toBeHidden();
             const writes = database.requests.filter((r) => r.method === 'PUT');
             if (synthetic) {
                 expect(writes, 'the PUTs of the write-back').toEqual([]);
@@ -662,7 +659,6 @@ test.describe('Workspace write-back', () => {
         });
 
         // A is found and C is still missing, in the rows checked after the first write.
-        expectStaleRowsDefect();
         expect(rows).toEqual([
             'blend-red.fits Found',
             'blend-green.fits New location',
@@ -698,7 +694,6 @@ test.describe('Workspace write-back', () => {
         ).toHaveCount(0);
 
         // The dialog that saved the files found them after the write.
-        expectStaleRowsDefect();
         expect(rows).toEqual([
             'blend-red.fits Found',
             'blend-green.fits Found',
@@ -845,14 +840,25 @@ test.describe('Workspace write-back', () => {
             button: await button.innerText(),
             text,
         });
-        // CARTA defect (review F1): writeBackRepointedLocations (AppStore.ts:3222 in FE
-        // 7e5155923e) sets the state "written" also when the write skipped a location, so the
-        // report says that the stored workspace names the new files. Remove test.fail when the
-        // report shows that some locations were not saved.
-        test.fail();
-        expect(await button.innerText()).not.toBe('Saved in workspace');
-        expect(text).not.toContain(
-            'The stored workspace now names the new files.',
+        // The second writer changed the location of blend-green.fits, so the write skipped it.
+        await expect(button).toHaveText('1 not saved');
+        await expect(
+            report.getByTestId('workspace-restore-report-write-back-text'),
+        ).toHaveText(
+            'The stored workspace now names 1 of the 2 new files. 1 was not saved, because the workspace was saved again after this restore.',
         );
+        const items = report
+            .getByTestId('workspace-restore-report-repointed')
+            .locator('.repointed-item');
+        await expect(
+            items
+                .filter({ hasText: 'blend-green.fits' })
+                .getByTestId('workspace-restore-report-not-saved'),
+        ).toHaveText('Not saved');
+        await expect(
+            items
+                .filter({ hasText: 'blend-red.fits' })
+                .getByTestId('workspace-restore-report-not-saved'),
+        ).toHaveCount(0);
     });
 });

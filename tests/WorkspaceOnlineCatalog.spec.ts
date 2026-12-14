@@ -181,6 +181,73 @@ async function attachJson(info: TestInfo, name: string, body: unknown) {
 const filteredInfo = (page: Page, count: number) =>
     expect.poll(() => shownCount(page)).toBe(count);
 
+/**
+ * Whether the image overlay of the catalog is drawn, and how many points it draws. In these tests
+ * the overlay of the queried catalog is not drawn, on FE 7e5155923e as on 7113ad3db8, so it is only
+ * recorded. The unit tests of CatalogStore check that a column change clears or keeps it.
+ */
+const overlayState = (page: Page) =>
+    page.evaluate(() => {
+        const store = (window as any).app.catalogStore;
+        const fileId = [...store.catalogProfileStores.keys()][0];
+        return {
+            isDrawn:
+                store.catalogDisplayStores.get(fileId)
+                    ?.hasPlottedImageOverlay ?? false,
+            count: store.catalogCounts.get(fileId) ?? 0,
+        };
+    });
+
+/** Selects a source of the catalog, by its ID. */
+async function select(page: Page, id: string) {
+    await page.evaluate(
+        (index) => {
+            const catalog = [
+                ...(
+                    window as any
+                ).app.catalogStore.catalogProfileStores.values(),
+            ][0];
+            catalog.setSelectedPointIndices([index], false);
+        },
+        SOURCES.findIndex((s) => s.id === id),
+    );
+    await expect
+        .poll(async () => (await catalogState(page)).selected)
+        .toEqual([SOURCES.findIndex((s) => s.id === id)]);
+}
+
+/** Waits until the filter info of the table stops changing. */
+async function settled(page: Page) {
+    let previous = '';
+    await expect
+        .poll(async () => {
+            const text = await catalog(page)
+                .getByTestId('catalog-table-filtering-info')
+                .innerText();
+            const isSame = text === previous;
+            previous = text;
+            return isSame;
+        })
+        .toBe(true);
+}
+
+/** What the table shows and selects, the typed filter of f1, and whether Apply can be clicked. */
+async function snapshot(page: Page) {
+    const state = await catalogState(page);
+    const f1 = (await displayedColumns(page)).indexOf('f1');
+    return {
+        columns: state.columns,
+        ids: await shownIds(page),
+        selected: state.selected,
+        f1Filter: await catalog(page)
+            .getByTestId(`filterable-table-filter-input-${f1}`)
+            .first()
+            .inputValue(),
+        isApplyEnabled:
+            (await apply(page).getAttribute('aria-disabled')) !== 'true',
+    };
+}
+
 test.describe('Workspace online catalog', () => {
     test.setTimeout(120_000);
 
@@ -262,46 +329,77 @@ test.describe('Workspace online catalog', () => {
         expect(restored.ids, 'the rows after the restore').toEqual(F2_ONLY);
     });
 
-    test('W7d | Showing or hiding another column while a filter is typed but not applied (recorded only)', async ({
+    // Review F2: a column that is shown or hidden filters the rows with the applied filters only.
+    // A filter that is typed but not applied changes nothing until Apply.
+
+    test('W7d | Showing a column while a filter is typed but not applied keeps the rows, the selection and the typed filter', async ({
         page,
     }, info) => {
         await routeSimbad(page);
         await queryCatalog(page);
-        await setFilter(page, 'f1', '>=3');
-        const typed = {
-            state: await catalogState(page),
-            ids: await shownIds(page),
-            isApplyEnabled:
-                (await apply(page).getAttribute('aria-disabled')) !== 'true',
-        };
         await setShown(page, 'f2', false);
-        // Record the first settled state: the filter info stops changing.
-        let previous = '';
-        await expect
-            .poll(async () => {
-                const text = await catalog(page)
-                    .getByTestId('catalog-table-filtering-info')
-                    .innerText();
-                const isSame = text === previous;
-                previous = text;
-                return isSame;
-            })
-            .toBe(true);
-        const afterToggle = {
-            state: await catalogState(page),
-            ids: await shownIds(page),
-            isApplyEnabled:
-                (await apply(page).getAttribute('aria-disabled')) !== 'true',
-            overlayCount: await page.evaluate(
-                () =>
-                    (window as any).app.catalogStore.imageAssociatedCatalogId
-                        ?.size,
-            ),
-        };
-        await info.attach('after-toggle.png', {
-            body: await catalog(page).screenshot(),
-            contentType: 'image/png',
+        await setFilter(page, 'f1', '>=3');
+        await select(page, 'C');
+        const before = await snapshot(page);
+        await attachJson(info, 'before', {
+            ...before,
+            overlay: await overlayState(page),
         });
-        await attachJson(info, 'observation', { typed, afterToggle });
+        expect(before.ids, 'no filter is applied yet').toEqual([
+            'A',
+            'B',
+            'C',
+            'D',
+            'E',
+        ]);
+
+        await setShown(page, 'f2', true);
+        await settled(page);
+
+        const after = await snapshot(page);
+        await attachJson(info, 'after', {
+            ...after,
+            overlay: await overlayState(page),
+        });
+        expect(after.columns).toEqual(['ra', 'dec', 'main_id', 'f1', 'f2']);
+        expect({ ...after, columns: before.columns }).toEqual(before);
+    });
+
+    test('W7d | Hiding a column with an applied filter drops only that filter while another filter is typed, and showing it again brings it back', async ({
+        page,
+    }, info) => {
+        await routeSimbad(page);
+        await queryCatalog(page);
+        await setFilter(page, 'f2', '>=3');
+        await apply(page).click();
+        await filteredInfo(page, 3);
+        await select(page, 'C');
+        await setFilter(page, 'f1', '>=3');
+        const before = await snapshot(page);
+        await attachJson(info, 'before', before);
+        expect(before.ids, 'f2 >= 3 is applied').toEqual(
+            kept((s) => s.f2 >= 3),
+        );
+
+        await setShown(page, 'f2', false);
+        await settled(page);
+        const hidden = await snapshot(page);
+        await attachJson(info, 'hidden', hidden);
+        // The applied filter of f2 is dropped, and the typed filter of f1 is not applied.
+        expect(hidden.ids).toEqual(['A', 'B', 'C', 'D', 'E']);
+        expect(hidden.selected, 'the selection is cleared').toEqual([]);
+        expect(hidden.f1Filter, 'the typed filter is kept').toBe('>=3');
+        expect(hidden.isApplyEnabled, 'Apply can still be clicked').toBe(true);
+        await attachJson(info, 'overlay', await overlayState(page));
+
+        await setShown(page, 'f2', true);
+        await settled(page);
+        const shown = await snapshot(page);
+        await attachJson(info, 'shown', shown);
+        expect(shown.ids, 'the applied filter of f2 is used again').toEqual(
+            kept((s) => s.f2 >= 3),
+        );
+        expect(shown.f1Filter).toBe('>=3');
+        expect(shown.isApplyEnabled).toBe(true);
     });
 });

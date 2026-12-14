@@ -7,6 +7,9 @@ import {
     open as openMoments,
     pixel,
     PlaywrightDevPage,
+    previewButton,
+    previewWidget,
+    pvCutDropdown,
     waitForTiles,
 } from '../utilities';
 import {
@@ -79,6 +82,15 @@ async function showPlane(page: Page, plane: Plane) {
         .toEqual(plane);
     await waitForTiles(page);
 }
+
+/** The channel and the Stokes that the source image shows. */
+const planeShown = (page: Page) =>
+    page.evaluate((file) => {
+        const frame = (window as any).app.frames.find(
+            (f: any) => f.filename === file,
+        );
+        return { channel: frame.channel, stokes: frame.requiredStokes };
+    }, FILE);
 
 /** The value of an image at a pixel, read from the cursor of the image. */
 async function valueAt(page: Page, filename: string, x: number, y: number) {
@@ -306,6 +318,12 @@ test.describe('Workspace generated images', () => {
                 );
                 const names = (await getFrames(page)).map((f) => f.filename);
                 expect(names, 'the images after the restore').toContain(image);
+                // The source shows the plane that it showed when the workspace was saved.
+                const shown = isControl ? generation.from : generation.switchTo;
+                expect(
+                    await planeShown(page),
+                    `the plane that ${FILE} shows after the restore`,
+                ).toEqual(shown);
                 const after = await valueAt(
                     page,
                     image,
@@ -325,8 +343,14 @@ test.describe('Workspace generated images', () => {
                     // CARTA defect (review #1): MomentRequest, PvRequest and FittingRequest carry no
                     // Stokes, and FittingRequest no channel. The backend uses the plane that the
                     // source shows, and the workspace saves neither, so a restore makes the image
-                    // from the plane of the saved source. Remove test.fail when the requests carry
-                    // the plane (see notes/carta-workspace-generation-plane-design-2026-12-14.md).
+                    // from the plane of the saved source. Check that known wrong value first, so
+                    // that another failure is not taken for this defect. Remove both when the
+                    // requests carry the plane (see
+                    // notes/carta-workspace-generation-plane-design-2026-12-14.md).
+                    expect(
+                        after,
+                        `the known wrong value: ${image} is made from ${label(generation.switchTo)}`,
+                    ).toBeCloseTo(generation.expected(generation.switchTo), 0);
                     test.fail();
                 }
                 expect(
@@ -336,6 +360,218 @@ test.describe('Workspace generated images', () => {
             });
         }
     }
+});
+
+// W7e: the source is the middle of three images. The restore sets the plane of each image in the
+// frontend, and the frontend sends the planes of the images that it shows, at most every 500 ms. The
+// plane of an image that is shown only for a moment may not reach the backend before the moment is
+// made again.
+
+test.describe('Workspace generated images of an image between others', () => {
+    test.setTimeout(180_000);
+
+    test('W7e | A maximum moment of Q of the middle of three images is made again from Q, when the source still shows Q', async ({
+        page,
+        cartaBackend,
+    }, info) => {
+        const name = saved.newName();
+        const plane = { channel: 0, stokes: 1 };
+        await openMoments(page, 'cube.fits');
+        await load(page, FILE, true);
+        await waitForTiles(page);
+        await momentControl(page, 'image-dropdown').selectOption({
+            label: `1: ${FILE}`,
+        });
+        await showPlane(page, plane);
+        const moment = await (async () => {
+            const before = (await getFrames(page)).map((f) => f.filename);
+            await generate(page, ['8'], FILE);
+            return newImage(page, before, /\.moment\.maximum$/);
+        })();
+        const expected = peak({ channel: 2, stokes: plane.stokes });
+        const made = await valueAt(page, moment, center.x, center.y);
+        expect(made, `the value of ${moment} when it is made`).toBeCloseTo(
+            expected,
+            0,
+        );
+        await load(page, 'blend-red.fits', true);
+        await waitForTiles(page);
+        const { workspace } = await saveToBackend(
+            page,
+            name,
+            cartaBackend.home,
+        );
+        await attachJson(info, 'saved', {
+            sources: workspace.files.map((f: any) => ({
+                id: f.id,
+                name: f.source?.filename,
+                channel: f.channel,
+                stokes: f.stokes,
+            })),
+            generatedImages: workspace.generatedImages,
+        });
+
+        await newSession(page);
+        expect(await openWorkspace(page, name, { fresh: false })).toBe(0);
+        expect(
+            await planeShown(page),
+            `the plane that ${FILE} shows after the restore`,
+        ).toEqual(plane);
+        const after = await valueAt(page, moment, center.x, center.y);
+        await attachJson(info, 'values', {
+            moment,
+            made,
+            restored: after,
+            expected,
+        });
+        // CARTA defect (W7, restore plane): the backend makes the moment again from Stokes I, the
+        // plane that the source has before the frontend sends Q. Check that known wrong value
+        // first. Remove both when the restore makes the image from the saved plane.
+        expect(
+            after,
+            `the known wrong value: ${moment} is made from Stokes I`,
+        ).toBeCloseTo(peak({ channel: 2, stokes: 0 }), 0);
+        test.fail();
+        expect(after, `the value of ${moment} after the restore`).toBeCloseTo(
+            made,
+            2,
+        );
+    });
+});
+
+// W7e: the PV preview of the PV Generator. A workspace saves the request of the preview, and a restore
+// asks the backend for the preview again.
+
+/**
+ * The Stokes of the plane that a value of the fixture comes from: I 10 to 14, Q 30 to 34, U 50 to 54.
+ * The preview can show other channels than a PV image, so only the Stokes is compared.
+ */
+const stokesOf = (value: number) => Math.round((value - 12) / 20);
+
+/** The largest finite value of the PV preview, once the whole preview is in. */
+async function previewPeak(page: Page) {
+    let peakValue = NaN;
+    await expect
+        .poll(
+            async () => {
+                peakValue = await page.evaluate(() => {
+                    const generator = [
+                        ...(
+                            window as any
+                        ).app.widgetsStore.pvGeneratorWidgets.values(),
+                    ][0];
+                    const frame = generator?.previewFrame;
+                    const info = frame?.frameInfo.fileInfoExtended;
+                    const data = frame?.previewPVRasterData as
+                        Float32Array | undefined;
+                    if (
+                        !info ||
+                        !data ||
+                        data.length !== info.width * info.height
+                    )
+                        return NaN;
+                    return Math.max(
+                        ...Array.from(data).filter(Number.isFinite),
+                    );
+                });
+                return Number.isFinite(peakValue);
+            },
+            { timeout: 30_000 },
+        )
+        .toBe(true);
+    return peakValue;
+}
+
+test.describe('Workspace PV preview', () => {
+    test.setTimeout(180_000);
+
+    test('W7e | A PV preview of Q is made again from Q, after the source shows I', async ({
+        page,
+        cartaBackend,
+    }, info) => {
+        const name = saved.newName();
+        const from = { channel: 0, stokes: 1 };
+        const switchTo = { channel: 0, stokes: 0 };
+        await openMoments(page, FILE);
+        await showPlane(page, from);
+        await page.evaluate(
+            async ({ file, cut }) => {
+                const app = (window as any).app;
+                const frame = app.frames.find((f: any) => f.filename === file);
+                await frame.regionSet.addRegionAsync(
+                    1,
+                    [cut.start, cut.end],
+                    0,
+                    'W7e cut',
+                );
+            },
+            { file: FILE, cut: CUT },
+        );
+        await new PlaywrightDevPage(page).selectMenuItem(
+            'Widgets',
+            'PV Generator',
+        );
+        const cuts = await pvCutDropdown(page)
+            .locator('option')
+            .allInnerTexts();
+        const cut = cuts.find((text) => /W7e cut|Region/.test(text));
+        expect(cut, `a PV cut among ${cuts.join(', ')}`).toBeDefined();
+        await pvCutDropdown(page).selectOption({ label: cut! });
+        await previewButton(page).click();
+        await expect(previewWidget(page)).toBeVisible({ timeout: 30_000 });
+        const made = await previewPeak(page);
+        expect(
+            stokesOf(made),
+            `the Stokes of the peak ${made} of the preview of ${label(from)}`,
+        ).toBe(from.stokes);
+        await showPlane(page, switchTo);
+        const { workspace } = await saveToBackend(
+            page,
+            name,
+            cartaBackend.home,
+        );
+        const generator: any = Object.values(workspace.plotWidgets ?? {}).find(
+            (config: any) => config.type === 'pv-generator',
+        );
+        await attachJson(info, 'saved', {
+            sources: workspace.files.map((f: any) => ({
+                id: f.id,
+                channel: f.channel,
+                stokes: f.stokes,
+            })),
+            preview: generator?.preview?.request,
+        });
+        expect(
+            generator?.preview?.request,
+            'the saved preview request',
+        ).toBeDefined();
+
+        await newSession(page);
+        expect(await openWorkspace(page, name, { fresh: false })).toBe(0);
+        expect(
+            await planeShown(page),
+            `the plane that ${FILE} shows after the restore`,
+        ).toEqual(switchTo);
+        await expect(previewWidget(page)).toBeVisible({ timeout: 30_000 });
+        const after = await previewPeak(page);
+        await attachJson(info, 'values', {
+            made,
+            restored: after,
+            plane: label(from),
+        });
+        // CARTA defect (review #1, decision 4): PvRequest carries no Stokes, so the backend makes the
+        // preview from the plane that the source shows. Check that known wrong value first. Remove
+        // both when the preview request carries the plane.
+        expect(
+            stokesOf(after),
+            `the known wrong value: the peak ${after} of the preview is from ${label(switchTo)}`,
+        ).toBe(switchTo.stokes);
+        test.fail();
+        expect(
+            stokesOf(after),
+            `the Stokes of the peak ${after} of the preview after the restore`,
+        ).toBe(from.stokes);
+    });
 });
 
 // W7c: a moment image of the whole cube that the cube is matched to. The moment does not depend on
