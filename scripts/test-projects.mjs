@@ -34,6 +34,7 @@ const testGroups = [
             '**/WorkspaceBackend.spec.ts',
             '**/WorkspaceCatalogFlow.spec.ts',
             '**/WorkspaceFullState.spec.ts',
+            '**/WorkspaceOnlineCatalog.spec.ts',
             '**/WorkspaceGeneratedImages.spec.ts',
             '**/WorkspaceRegionFlow.spec.ts',
             '**/WorkspaceRendering.spec.ts',
