@@ -1996,6 +1996,38 @@ function namesOfRowRanges(rowRanges: [number, number][]) {
         .sort();
 }
 
+/**
+ * The fields of a saved W6b workspace that the test checks, read by the catalog file names, not
+ * by IDs or places. Each catalog's image ID is read back to its file in the workspace itself.
+ */
+function summarizeCatalogs(workspace: any) {
+    const imageOf = (id: number) =>
+        workspace?.files?.find((file: any) => file.id === id)?.source?.filename;
+    const catalogOf = (file: string) =>
+        workspace?.catalogs?.find((c: any) => c.source?.filename === file);
+    const linked = catalogOf(LINKED);
+    const other = catalogOf(OTHER);
+    return {
+        version: workspace?.workspaceVersion,
+        catalogs: workspace?.catalogs?.map((c: any) => c.source?.filename),
+        linked: {
+            image: imageOf(linked?.associatedImageId),
+            sizeFilter: linked?.tableConfig?.columnSettings?.Size?.filter,
+            sorting: linked?.tableConfig?.sorting && {
+                columnName: linked.tableConfig.sorting.columnName,
+                sortingType: linked.tableConfig.sorting.sortingType,
+            },
+            rowRanges: linked?.selection?.rowRanges,
+            selectedNames: namesOfRowRanges(linked?.selection?.rowRanges ?? []),
+        },
+        // An empty selection may be left out.
+        other: {
+            image: imageOf(other?.associatedImageId),
+            rowRanges: other?.selection?.rowRanges ?? [],
+        },
+    };
+}
+
 test.describe('Workspace Catalog Flow saved to the backend', () => {
     test.setTimeout(150_000);
     const saved = new SavedNames();
@@ -2047,36 +2079,15 @@ test.describe('Workspace Catalog Flow saved to the backend', () => {
             name,
             cartaBackend.home,
         );
-        // The file of the backend, read by the catalog file names, not by IDs or places.
-        const imageOf = (id: number) =>
-            workspace.files.find((file: any) => file.id === id)?.source
-                ?.filename;
-        const catalogOf = (file: string) =>
-            workspace.catalogs.find((c: any) => c.source?.filename === file);
-        const onDisk = {
-            catalogs: workspace.catalogs.map((c: any) => c.source?.filename),
-            linked: ((c: any) => ({
-                image: imageOf(c.associatedImageId),
-                sizeFilter: c.tableConfig?.columnSettings?.Size?.filter,
-                sorting: c.tableConfig?.sorting,
-                rowRanges: c.selection?.rowRanges,
-                selectedNames: namesOfRowRanges(c.selection?.rowRanges ?? []),
-            }))(catalogOf(LINKED)),
-            other: ((c: any) => ({
-                image: imageOf(c.associatedImageId),
-                rowRanges: c.selection?.rowRanges ?? [],
-            }))(catalogOf(OTHER)),
-        };
+        const onDisk = summarizeCatalogs(workspace);
         await recorder.stage('saved', { put, onDisk });
         expect(onDisk).toEqual({
+            version: 2,
             catalogs: [OTHER, LINKED],
             linked: {
                 image: 'catalog-image.fits',
                 sizeFilter: '>=2',
-                sorting: expect.objectContaining({
-                    columnName: 'Mag',
-                    sortingType: 1,
-                }),
+                sorting: { columnName: 'Mag', sortingType: 1 },
                 rowRanges: [[34, 35]],
                 selectedNames: topBinNames,
             },
@@ -2098,6 +2109,7 @@ test.describe('Workspace Catalog Flow saved to the backend', () => {
             name,
             cartaBackend.home,
             readRestoreEnd,
+            { summarize: summarizeCatalogs, saved: onDisk },
         );
         await recorder.stage('restore-end', { atEnd, requests });
         // The restore ends with both catalogs, the selection of the linked one, and both plots of it.

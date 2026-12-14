@@ -119,36 +119,40 @@ export async function saveToBackend(page: Page, name: string, home: string) {
 
 /**
  * Opens the workspace `name` from the backend over the session as it is, as `openUntouched` does
- * with `inNewSession` false, and returns what `atEnd` read when the restore ended. It also checks
- * the requests of the open: the list holds the name, and each GET of the name succeeds with the
- * workspace that is on the disk, and its name. The dialog may read the workspace more than once.
+ * with `inNewSession` false, and returns what `atEnd` read when the restore ended.
+ *
+ * It also checks the reads of the open. Each GET of the workspace list must succeed and hold the
+ * name. Each GET of the workspace must succeed, carry the name, and give the summary `saved`, which
+ * the test checked on the disk right after the save. The file on the disk must still give it after
+ * the open. `summarize` picks the fields that the test checks, so that a date or a thumbnail does
+ * not count. The dialog may read the workspace more than once. Requests of other methods on these
+ * paths are recorded, but are not reads.
  */
-export async function openFromBackend<T>(
+export async function openFromBackend<T, S>(
     page: Page,
     name: string,
     home: string,
     atEnd: (app: any) => T,
+    { summarize, saved }: { summarize: (workspace: any) => S; saved: S },
 ) {
     const requests: { method: string; path: string; status: number }[] = [];
     const reads: Promise<{ status: number; body: any }>[] = [];
-    const lists: Promise<any>[] = [];
+    const lists: Promise<{ status: number; body: any }>[] = [];
+    const answer = (response: Response) =>
+        response
+            .json()
+            .catch(() => undefined)
+            .then((body) => ({ status: response.status(), body }));
     const watch = (response: Response) => {
         const pathname = new URL(response.url()).pathname;
         if (!/\/database\/(list\/workspaces|workspace)/.test(pathname)) return;
-        requests.push({
-            method: response.request().method(),
-            path: pathname,
-            status: response.status(),
-        });
+        const method = response.request().method();
+        requests.push({ method, path: pathname, status: response.status() });
+        if (method !== 'GET') return;
         if (pathname.endsWith('/database/list/workspaces'))
-            lists.push(response.json().catch(() => undefined));
+            lists.push(answer(response));
         if (pathname.endsWith(`/database/workspace/${name}`))
-            reads.push(
-                response
-                    .json()
-                    .catch(() => undefined)
-                    .then((body) => ({ status: response.status(), body })),
-            );
+            reads.push(answer(response));
     };
     page.on('response', watch);
     let opened: Awaited<ReturnType<typeof openUntouched<T>>>;
@@ -159,25 +163,35 @@ export async function openFromBackend<T>(
     } finally {
         page.off('response', watch);
     }
-    const onDisk = stored(home, name);
     const listed = await Promise.all(lists);
-    expect(listed.length, 'the dialog lists the workspaces').toBeGreaterThan(0);
-    expect(
-        listed.at(-1)?.workspaces?.map((w: any) => w.name),
-        'the list from the backend',
-    ).toContain(name);
+    expect(listed.length, 'GET of the workspace list').toBeGreaterThan(0);
+    for (const [i, { status, body }] of listed.entries())
+        expect(
+            {
+                status,
+                success: body?.success,
+                listsName: !!body?.workspaces?.some(
+                    (w: any) => w.name === name,
+                ),
+            },
+            `GET ${i + 1} of the workspace list`,
+        ).toEqual({ status: 200, success: true, listsName: true });
     const read = await Promise.all(reads);
     expect(read.length, `GET of workspace ${name}`).toBeGreaterThan(0);
-    for (const { status, body } of read) {
-        expect({ status, success: body?.success }).toEqual({
-            status: 200,
-            success: true,
-        });
-        // The backend adds the name of the workspace to what it read from the disk.
+    for (const [i, { status, body }] of read.entries()) {
+        const label = `GET ${i + 1} of workspace ${name}`;
         expect(
-            body.workspace,
-            'the GET gives the workspace on the disk, with its name',
-        ).toEqual({ ...onDisk, name });
+            { status, success: body?.success, name: body?.workspace?.name },
+            label,
+        ).toEqual({ status: 200, success: true, name });
+        expect(
+            summarize(body.workspace),
+            `${label} gives what the disk held after the save`,
+        ).toEqual(saved);
     }
+    expect(
+        summarize(stored(home, name)),
+        'the file on the disk after the open',
+    ).toEqual(saved);
     return { ...opened, requests };
 }

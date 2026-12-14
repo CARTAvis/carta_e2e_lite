@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '../fixtures';
 import {
     fixtureBrowserPath,
@@ -281,23 +282,200 @@ function readStatistics(app: any) {
     };
 }
 
+/** The colormaps of the three layers: Red and Green, which a blending gives its first two, and tab10. */
+const BLENDING_COLORMAPS = ['Red', 'Green', 'tab10'];
+/** The value of Active in the image list of a widget (`ACTIVE_FILE_ID` of the frontend). */
+const ACTIVE_IMAGE = -1;
+
+/**
+ * The image panel at `index` in the Image List, with two columns (the test preferences). Its id
+ * is `image-panel-<column>-<row>`.
+ */
+const panel = (page: Page, index: number) =>
+    page.locator(`#image-panel-${index % 2}-${Math.floor(index / 2)}`);
+
+type Box = { x: number; y: number; width: number; height: number };
+/**
+ * The box of the raster canvas of each of the four panels, in CSS pixels. A panel without a canvas
+ * fails the test.
+ */
+async function rasterBoxes(page: Page) {
+    const boxes: Box[] = [];
+    for (let index = 0; index < 4; index++) {
+        const box = await panel(page, index)
+            .locator('.raster-canvas')
+            .boundingBox();
+        expect(box, `the raster of panel ${index}`).not.toBeNull();
+        boxes.push(box!);
+    }
+    return boxes;
+}
+
+/**
+ * The share of the pixels that differ between two places of screenshots, by more than 24 in a
+ * color channel. Only the middle half of each box is compared, in width and in height: the image
+ * fills it, while the white margins beside the image are the same in every panel. The boxes must
+ * have the same size. The screenshots are decoded in a blank page, so the app does not change.
+ */
+async function differingShare(
+    page: Page,
+    a: { png: Buffer; box: Box },
+    b: { png: Buffer; box: Box },
+) {
+    expect(
+        [Math.round(a.box.width), Math.round(a.box.height)],
+        'the two rasters have the same size',
+    ).toEqual([Math.round(b.box.width), Math.round(b.box.height)]);
+    const blank = await page.context().newPage();
+    try {
+        return await blank.evaluate(
+            async ({ a, b }) => {
+                const pixels = async ({
+                    png,
+                    box,
+                }: {
+                    png: string;
+                    box: Box;
+                }) => {
+                    const bytes = Uint8Array.from(atob(png), (c) =>
+                        c.charCodeAt(0),
+                    );
+                    const bitmap = await createImageBitmap(
+                        new Blob([bytes], { type: 'image/png' }),
+                    );
+                    const x = Math.round(box.x + box.width / 4);
+                    const y = Math.round(box.y + box.height / 4);
+                    const width = Math.round(box.width / 2);
+                    const height = Math.round(box.height / 2);
+                    const canvas = new OffscreenCanvas(width, height);
+                    const context = canvas.getContext('2d')!;
+                    context.drawImage(
+                        bitmap,
+                        x,
+                        y,
+                        width,
+                        height,
+                        0,
+                        0,
+                        width,
+                        height,
+                    );
+                    return context.getImageData(0, 0, width, height).data;
+                };
+                const first = await pixels(a);
+                const second = await pixels(b);
+                let differ = 0;
+                for (let i = 0; i < first.length; i += 4)
+                    if (
+                        [0, 1, 2].some(
+                            (c) => Math.abs(first[i + c] - second[i + c]) > 24,
+                        )
+                    )
+                        differ++;
+                return differ / (first.length / 4);
+            },
+            {
+                a: { png: a.png.toString('base64'), box: a.box },
+                b: { png: b.png.toString('base64'), box: b.box },
+            },
+        );
+    } finally {
+        await blank.close();
+    }
+}
+
+/**
+ * The least share of the image area of the blending panel that must differ from each layer's own
+ * panel. The blend adds the three layers, so it differs from each of them almost everywhere. The
+ * passing runs give 1 against the Red and the Green layer, and 0.915 against the tab10 layer,
+ * whose blue background the blend keeps at the edge of the image. A panel that shows one layer,
+ * such as the base image only, differs from that layer's panel by 0.
+ */
+const BLENDED_SHARE = 0.8;
+/**
+ * The largest share of the blending panel that may change between the save and the open. The
+ * passing runs give 0: the panel is drawn from the same data in the same place.
+ */
+const SAME_PICTURE_SHARE = 0.0015;
+
+/**
+ * Checks, on the screenshot `png`, that the blending panel shows the blend: its image area differs
+ * from that of each layer panel. `boxes` are the rasters when the screenshot was taken.
+ */
+async function expectBlendedPicture(
+    page: Page,
+    png: Buffer,
+    boxes: Box[],
+    when: string,
+) {
+    const shares: number[] = [];
+    for (let layer = 0; layer < 3; layer++)
+        shares.push(
+            await differingShare(
+                page,
+                { png, box: boxes[3] },
+                { png, box: boxes[layer] },
+            ),
+        );
+    test.info().annotations.push({
+        type: 'blending-against-layers',
+        description: `${when}: ${shares.join(', ')}`,
+    });
+    expect(
+        shares.map((share) => share >= BLENDED_SHARE),
+        `${when}, the share of the blending panel that differs from the panel of each layer: ${shares.join(', ')}`,
+    ).toEqual([true, true, true]);
+}
+
+/**
+ * The fields of a saved W6a workspace that the test checks. Each workspace image ID is read back
+ * to its file and HDU, in the file itself. A file source without an HDU opens at the first image
+ * HDU, which the app shows as an empty HDU.
+ */
+function summarizeBlending(workspace: any) {
+    const files = new Map<number, any>(
+        (workspace?.files ?? []).map((file: any) => [file.id, file]),
+    );
+    const image = (id: number) => {
+        const file = files.get(id);
+        return file && `${file.source.filename}:${file.source.hdu ?? ''}`;
+    };
+    const blends = workspace?.colorBlendingImages ?? [];
+    const blend = blends.length === 1 ? blends[0] : undefined;
+    return {
+        version: workspace?.workspaceVersion,
+        blendIndex: blend?.imageListIndex ?? `${blends.length} blendings`,
+        selectedColorBlending: workspace?.selectedColorBlending,
+        spatial: image(workspace?.references?.spatial),
+        selectedFile: image(workspace?.selectedFile),
+        layers: blend?.selectedFrameId?.map(image),
+        alpha: blend?.alpha,
+        colorMaps: [
+            workspace?.references?.spatial,
+            ...(blend?.selectedFrameId ?? []),
+        ].map((id: number) => files.get(id)?.renderConfig?.colorMap),
+        // The place of each image in the Image List, by its file.
+        listPlaces: Object.fromEntries(
+            [...files.values()].map((file: any) => [
+                file.source.filename,
+                file.imageListIndex,
+            ]),
+        ),
+    };
+}
+
 /**
  * Checks that the Statistics widget reads the whole image `layer` while the blending stays in
- * front: first its source, then the NumPixels, Mean, Min and Max that it shows, with their units.
+ * front, and that its image list holds `choice`: Active, or the file ID of the image chosen in it.
+ * The source, the choice and the NumPixels, Mean, Min and Max with their units are read in the same
+ * sample, and must all be right in it.
  */
 async function expectStatistics(
     page: Page,
     widget: Locator,
     layer: (typeof M16)[number],
+    choice: number,
 ) {
-    await expect
-        .poll(() => readApp(page, readStatistics))
-        .toMatchObject({
-            front: COLOR_BLENDING,
-            image: layer.file,
-            // RegionId.IMAGE: the whole image.
-            region: -1,
-        });
     const cell = (row: string) =>
         widget
             .getByTestId('statistics-table')
@@ -305,38 +483,44 @@ async function expectStatistics(
             .filter({ has: page.getByRole('cell', { name: row, exact: true }) })
             .locator('td')
             .nth(1);
-    // A value such as "2.451211669922e-1 MJy/sr".
-    const read = async (row: string) => {
-        const [number, ...unit] = (await cell(row).innerText())
-            .trim()
-            .split(/\s+/);
-        return { value: Number(number), unit: unit.join(' ') };
+    // A value such as "2.451211669922e-1 MJy/sr". A value within the tolerance reads as the
+    // expected one, so that a failure prints the value that the widget shows.
+    const read = async (row: string, value: number) => {
+        const text = (await cell(row).count())
+            ? await cell(row).innerText()
+            : '';
+        const [number, ...unit] = text.trim().split(/\s+/);
+        const shown = Number(number);
+        return {
+            value:
+                Math.abs(shown - value) <= STATISTIC_TOLERANCE ? value : shown,
+            unit: unit.join(' '),
+        };
     };
+    const sample = async () => ({
+        source: await readApp(page, readStatistics),
+        listed: await widget.getByTestId('image-dropdown').inputValue(),
+        NumPixels: await read('NumPixels', layer.numPixels),
+        Mean: await read('Mean', layer.mean),
+        Min: await read('Min', layer.min),
+        Max: await read('Max', layer.max),
+    });
     await expect
-        .poll(() => read('NumPixels'))
-        .toEqual({ value: layer.numPixels, unit: 'pixel(s)' });
-    for (const [row, value] of [
-        ['Mean', layer.mean],
-        ['Min', layer.min],
-        ['Max', layer.max],
-    ] as const)
-        await expect
-            .poll(
-                async () => {
-                    // A value within the tolerance reads as the expected one, so that a failure
-                    // prints the value that the widget shows.
-                    const shown = await read(row);
-                    return {
-                        value:
-                            Math.abs(shown.value - value) <= STATISTIC_TOLERANCE
-                                ? value
-                                : shown.value,
-                        unit: shown.unit,
-                    };
-                },
-                { message: `${row} of ${layer.file}` },
-            )
-            .toEqual({ value, unit: 'MJy/sr' });
+        .poll(sample, { message: `the Statistics of ${layer.file}` })
+        .toEqual({
+            source: {
+                front: COLOR_BLENDING,
+                imageChoice: choice,
+                image: layer.file,
+                // RegionId.IMAGE: the whole image.
+                region: -1,
+            },
+            listed: String(choice),
+            NumPixels: { value: layer.numPixels, unit: 'pixel(s)' },
+            Mean: { value: layer.mean, unit: 'MJy/sr' },
+            Min: { value: layer.min, unit: 'MJy/sr' },
+            Max: { value: layer.max, unit: 'MJy/sr' },
+        });
 }
 
 test.beforeAll(async ({ cartaBackend }) => {
@@ -467,12 +651,27 @@ test.describe('Workspace saved to the backend', () => {
         expect(expected.layers.map((layer: any) => layer.image)).toEqual(
             images,
         );
-        expect(expected.layers[2].colorMap).toBe('tab10');
+        // Red and Green are the colormaps that a blending gives its first two layers. tab10 is the
+        // one chosen for layer 3.
+        expect(expected.layers.map((layer: any) => layer.colorMap)).toEqual(
+            BLENDING_COLORMAPS,
+        );
         const crops = () => [
             { name: 'viewer', locator: page.getByTestId('viewer-div') },
+            { name: 'blending', locator: panel(page, 3) },
             { name: 'layers', locator: config },
         ];
+        const boxesBefore = await rasterBoxes(page);
         await recorder.stage('before-save', expected, crops());
+        const shotBefore = readFileSync(
+            info.outputPath('before-save-viewport.png'),
+        );
+        await expectBlendedPicture(
+            page,
+            shotBefore,
+            boxesBefore,
+            'before the save',
+        );
         const before = await settledScreen(page);
 
         const name = saved.newName();
@@ -481,45 +680,17 @@ test.describe('Workspace saved to the backend', () => {
             name,
             cartaBackend.home,
         );
-        // The image of each workspace image ID, read from the file, not from the app.
-        const files = new Map<number, any>(
-            workspace.files.map((file: any) => [file.id, file]),
-        );
-        // A file source without an HDU opens at the first image HDU, as the app shows with an empty HDU.
-        const image = (id: number) => {
-            const file = files.get(id);
-            return file && `${file.source.filename}:${file.source.hdu ?? ''}`;
-        };
-        expect(workspace.colorBlendingImages).toHaveLength(1);
-        const blend = workspace.colorBlendingImages[0];
-        const onDisk = {
-            blendIndex: blend.imageListIndex,
-            selectedColorBlending: workspace.selectedColorBlending,
-            spatial: image(workspace.references.spatial),
-            selectedFile: image(workspace.selectedFile),
-            layers: blend.selectedFrameId.map(image),
-            alpha: blend.alpha,
-            colorMaps: [
-                workspace.references.spatial,
-                ...blend.selectedFrameId,
-            ].map((id: number) => files.get(id)?.renderConfig?.colorMap),
-            // The place of each image in the Image List, by its file.
-            listPlaces: Object.fromEntries(
-                workspace.files.map((file: any) => [
-                    file.source.filename,
-                    file.imageListIndex,
-                ]),
-            ),
-        };
+        const onDisk = summarizeBlending(workspace);
         await recorder.stage('saved', { put, onDisk });
         expect(onDisk).toEqual({
+            version: 2,
             blendIndex: 3,
             selectedColorBlending: 3,
             spatial: images[0],
             selectedFile: images[0],
             layers: images.slice(1),
             alpha: [1, 0.5, 1],
-            colorMaps: expected.layers.map((layer: any) => layer.colorMap),
+            colorMaps: BLENDING_COLORMAPS,
             listPlaces: Object.fromEntries(M16.map(({ file }, i) => [file, i])),
         });
 
@@ -537,6 +708,7 @@ test.describe('Workspace saved to the backend', () => {
             name,
             cartaBackend.home,
             readBlending,
+            { summarize: summarizeBlending, saved: onDisk },
         );
         await recorder.stage('restore-end', { atEnd, requests });
         // The restore ends with the blending in front, made of the saved images, and without the
@@ -545,11 +717,36 @@ test.describe('Workspace saved to the backend', () => {
         // Wait for the tiles, and only read the app.
         await expect.poll(() => readApp(page, readBlending)).toEqual(expected);
         await waitForTiles(page);
+        const boxesFirst = await rasterBoxes(page);
         await recorder.stage(
             'first-observation',
             await readApp(page, readBlending),
             crops(),
         );
+        // Check the picture of the first observation, before anything moves the mouse or the
+        // cursor: the blending panel shows the blend, and the same blend as before the save.
+        const shotFirst = readFileSync(
+            info.outputPath('first-observation-viewport.png'),
+        );
+        await expectBlendedPicture(
+            page,
+            shotFirst,
+            boxesFirst,
+            'after the open',
+        );
+        const sameBlend = await differingShare(
+            page,
+            { png: shotBefore, box: boxesBefore[3] },
+            { png: shotFirst, box: boxesFirst[3] },
+        );
+        info.annotations.push({
+            type: 'blending-panel-difference',
+            description: `before the save and after the open: ${sameBlend}`,
+        });
+        expect(
+            sameBlend,
+            'the share of the blending panel that changed between the save and the open',
+        ).toBeLessThanOrEqual(SAME_PICTURE_SHARE);
         // The X and Y profilers can show every top axis label after the open, and every other label before
         // the save. Which labels they show depends on the size that the plot had before, not on the workspace.
         await expectSameScreen(page, info, before, { maxDiffRatio: 0.0015 });
@@ -562,22 +759,38 @@ test.describe('Workspace saved to the backend', () => {
         );
         const widget = page.getByTestId('stats-0-content');
         const imageChoice = widget.getByTestId('image-dropdown');
-        await expect(imageChoice).toHaveValue('-1');
-        await expectStatistics(page, widget, M16[0]);
+        await expectStatistics(page, widget, M16[0], ACTIVE_IMAGE);
         await recorder.stage(
             'statistics-active',
             await readApp(page, readStatistics),
             [{ name: 'statistics', locator: widget }],
         );
+        // The runtime file ID of the second layer, found by its file and HDU.
+        const second = await page.evaluate(
+            (file) =>
+                (window as any).app.frames.find(
+                    (frame: any) =>
+                        frame.filename === file && frame.frameInfo.hdu === '',
+                )?.frameInfo.fileId,
+            M16[1].file,
+        );
+        expect(second, `the file ID of ${M16[1].file}`).toEqual(
+            expect.any(Number),
+        );
         await imageChoice.selectOption({ label: `1: ${M16[1].file}` });
-        await expectStatistics(page, widget, M16[1]);
+        await expectStatistics(page, widget, M16[1], second);
         await recorder.stage(
             'statistics-second-layer',
             await readApp(page, readStatistics),
             [{ name: 'statistics', locator: widget }],
         );
-        await imageChoice.selectOption('-1');
-        await expectStatistics(page, widget, M16[0]);
+        await imageChoice.selectOption(String(ACTIVE_IMAGE));
+        await expectStatistics(page, widget, M16[0], ACTIVE_IMAGE);
+        await recorder.stage(
+            'statistics-active-again',
+            await readApp(page, readStatistics),
+            [{ name: 'statistics', locator: widget }],
+        );
         expect(await readApp(page, readBlending)).toEqual(expected);
     });
 
