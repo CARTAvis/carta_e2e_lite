@@ -23,7 +23,8 @@ import { SavedNames, saveToBackend } from './helpers/workspaceBackend';
 // A moment, PV or fitting request uses the channel and the Stokes that its source image shows when
 // the request is sent. The workspace saves neither, so a restore makes the image again from the
 // plane that the source image shows when it was saved. The fixture names each plane by the
-// amplitude of its Gaussian (see test_data/create-generation-planes.mjs).
+// amplitude of its Gaussian (see test_data/create-generation-planes.mjs). The expected failures are
+// CARTAvis/carta-frontend#3150.
 
 /** The fixture, as test_data/create-generation-planes.mjs writes it. */
 const generationPlanes = {
@@ -311,6 +312,12 @@ test.describe('Workspace generated images', () => {
                     })),
                     generatedImages: workspace.generatedImages,
                 });
+                // The request records the plane that the image was made from, not the plane that the
+                // source shows when the workspace is saved.
+                expect(
+                    workspace.generatedImages.map((g: any) => g.request.plane),
+                    'the plane that the saved request records',
+                ).toEqual([generation.from]);
 
                 await newSession(page);
                 expect(await openWorkspace(page, name, { fresh: false })).toBe(
@@ -340,13 +347,12 @@ test.describe('Workspace generated images', () => {
                     expected,
                 });
                 if (!isControl) {
-                    // CARTA defect (review #1): MomentRequest, PvRequest and FittingRequest carry no
-                    // Stokes, and FittingRequest no channel. The backend uses the plane that the
-                    // source shows, and the workspace saves neither, so a restore makes the image
-                    // from the plane of the saved source. Check that known wrong value first, so
-                    // that another failure is not taken for this defect. Remove both when the
-                    // requests carry the plane (see
-                    // notes/carta-workspace-generation-plane-design-2026-12-14.md).
+                    // CARTA defect (CARTAvis/carta-frontend#3150): MomentRequest, PvRequest and
+                    // FittingRequest carry no Stokes, and FittingRequest no channel. The backend
+                    // uses the plane that the source shows, and the workspace saves neither, so a
+                    // restore makes the image from the plane of the saved source. Check that known
+                    // wrong value first, so that another failure is not taken for this defect.
+                    // Remove both when the requests carry the plane.
                     expect(
                         after,
                         `the known wrong value: ${image} is made from ${label(generation.switchTo)}`,
@@ -362,81 +368,121 @@ test.describe('Workspace generated images', () => {
     }
 });
 
-// W7e: the source is the middle of three images. The restore sets the plane of each image in the
-// frontend, and the frontend sends the planes of the images that it shows, at most every 500 ms. The
-// plane of an image that is shown only for a moment may not reach the backend before the moment is
-// made again.
+// W7e: the source is the middle of three images, and it still shows the plane of the moment when
+// the workspace is saved. The restore sets the plane of each image in the frontend. The frontend
+// sends the plane of an image to the backend only while the image is shown. In a single panel the
+// source is not shown after the restore, so the backend makes the moment from the plane it opened
+// the source at (CARTAvis/carta-frontend#3150).
+
+const middleCases = [
+    {
+        multiPanel: false,
+        title: 'in a single panel, where the source is not shown',
+    },
+    {
+        multiPanel: true,
+        title: 'in multiple panels, where the source is shown (control)',
+    },
+];
 
 test.describe('Workspace generated images of an image between others', () => {
     test.setTimeout(180_000);
 
-    test('W7e | A maximum moment of Q of the middle of three images is made again from Q, when the source still shows Q', async ({
-        page,
-        cartaBackend,
-    }, info) => {
-        const name = saved.newName();
-        const plane = { channel: 0, stokes: 1 };
-        await openMoments(page, 'cube.fits');
-        await load(page, FILE, true);
-        await waitForTiles(page);
-        await momentControl(page, 'image-dropdown').selectOption({
-            label: `1: ${FILE}`,
-        });
-        await showPlane(page, plane);
-        const moment = await (async () => {
-            const before = (await getFrames(page)).map((f) => f.filename);
-            await generate(page, ['8'], FILE);
-            return newImage(page, before, /\.moment\.maximum$/);
-        })();
-        const expected = peak({ channel: 2, stokes: plane.stokes });
-        const made = await valueAt(page, moment, center.x, center.y);
-        expect(made, `the value of ${moment} when it is made`).toBeCloseTo(
-            expected,
-            0,
-        );
-        await load(page, 'blend-red.fits', true);
-        await waitForTiles(page);
-        const { workspace } = await saveToBackend(
+    for (const { multiPanel, title } of middleCases) {
+        test(`W7e | A maximum moment of Q of the middle of three images is made again from Q, ${title}`, async ({
             page,
-            name,
-            cartaBackend.home,
-        );
-        await attachJson(info, 'saved', {
-            sources: workspace.files.map((f: any) => ({
-                id: f.id,
-                name: f.source?.filename,
-                channel: f.channel,
-                stokes: f.stokes,
-            })),
-            generatedImages: workspace.generatedImages,
-        });
+            cartaBackend,
+        }, info) => {
+            const name = saved.newName();
+            const plane = { channel: 0, stokes: 1 };
+            await openMoments(page, 'cube.fits');
+            await load(page, FILE, true);
+            await waitForTiles(page);
+            await momentControl(page, 'image-dropdown').selectOption({
+                label: `1: ${FILE}`,
+            });
+            await showPlane(page, plane);
+            const moment = await (async () => {
+                const before = (await getFrames(page)).map((f) => f.filename);
+                await generate(page, ['8'], FILE);
+                return newImage(page, before, /\.moment\.maximum$/);
+            })();
+            const expected = peak({ channel: 2, stokes: plane.stokes });
+            const made = await valueAt(page, moment, center.x, center.y);
+            expect(made, `the value of ${moment} when it is made`).toBeCloseTo(
+                expected,
+                0,
+            );
+            await load(page, 'blend-red.fits', true);
+            await waitForTiles(page);
+            await page.evaluate(
+                (enabled) =>
+                    (
+                        window as any
+                    ).app.imageViewConfigStore.setMultiPanelEnabled(enabled),
+                multiPanel,
+            );
+            await waitForTiles(page);
+            const { workspace } = await saveToBackend(
+                page,
+                name,
+                cartaBackend.home,
+            );
+            await attachJson(info, 'saved', {
+                sources: workspace.files.map((f: any) => ({
+                    id: f.id,
+                    name: f.source?.filename,
+                    channel: f.channel,
+                    stokes: f.stokes,
+                })),
+                generatedImages: workspace.generatedImages,
+                multiPanel,
+            });
+            expect(
+                workspace.generatedImages.map((g: any) => g.request.plane),
+                'the plane that the saved request records',
+            ).toEqual([plane]);
 
-        await newSession(page);
-        expect(await openWorkspace(page, name, { fresh: false })).toBe(0);
-        expect(
-            await planeShown(page),
-            `the plane that ${FILE} shows after the restore`,
-        ).toEqual(plane);
-        const after = await valueAt(page, moment, center.x, center.y);
-        await attachJson(info, 'values', {
-            moment,
-            made,
-            restored: after,
-            expected,
+            await newSession(page);
+            expect(await openWorkspace(page, name, { fresh: false })).toBe(0);
+            expect(
+                await page.evaluate(
+                    () =>
+                        (window as any).app.imageViewConfigStore
+                            .isMultiPanelEnabled,
+                ),
+                'multiple panels after the restore',
+            ).toBe(multiPanel);
+            expect(
+                await planeShown(page),
+                `the plane that ${FILE} shows after the restore`,
+            ).toEqual(plane);
+            const after = await valueAt(page, moment, center.x, center.y);
+            await attachJson(info, 'values', {
+                moment,
+                made,
+                restored: after,
+                expected,
+            });
+            if (!multiPanel) {
+                // CARTA defect (CARTAvis/carta-frontend#3150): the backend makes the moment again from
+                // Stokes I, because the frontend does not send the plane of a source that is not shown.
+                // Check that known wrong value first. Remove both when the request carries the plane.
+                expect(
+                    after,
+                    `the known wrong value: ${moment} is made from Stokes I`,
+                ).toBeCloseTo(peak({ channel: 2, stokes: 0 }), 0);
+                test.fail();
+            }
+            // With multiple panels the value is right only because the plane of the shown source
+            // reaches the backend before the moment request. The backend does not keep that order, so
+            // this control is not evidence that a restore is right.
+            expect(
+                after,
+                `the value of ${moment} after the restore`,
+            ).toBeCloseTo(made, 2);
         });
-        // CARTA defect (W7, restore plane): the backend makes the moment again from Stokes I, the
-        // plane that the source has before the frontend sends Q. Check that known wrong value
-        // first. Remove both when the restore makes the image from the saved plane.
-        expect(
-            after,
-            `the known wrong value: ${moment} is made from Stokes I`,
-        ).toBeCloseTo(peak({ channel: 2, stokes: 0 }), 0);
-        test.fail();
-        expect(after, `the value of ${moment} after the restore`).toBeCloseTo(
-            made,
-            2,
-        );
-    });
+    }
 });
 
 // W7e: the PV preview of the PV Generator. A workspace saves the request of the preview, and a restore
@@ -559,9 +605,9 @@ test.describe('Workspace PV preview', () => {
             restored: after,
             plane: label(from),
         });
-        // CARTA defect (review #1, decision 4): PvRequest carries no Stokes, so the backend makes the
-        // preview from the plane that the source shows. Check that known wrong value first. Remove
-        // both when the preview request carries the plane.
+        // CARTA defect (CARTAvis/carta-frontend#3150): PvRequest carries no Stokes, so the backend
+        // makes the preview from the plane that the source shows. Check that known wrong value
+        // first. Remove both when the preview request carries the plane.
         expect(
             stokesOf(after),
             `the known wrong value: the peak ${after} of the preview is from ${label(switchTo)}`,

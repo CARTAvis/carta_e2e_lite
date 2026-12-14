@@ -7147,6 +7147,14 @@ blend.addSelectedFrame(app.frames[1]);
             await momentControl(page, 'region-dropdown').selectOption({
                 label: 'Moment ROI',
             });
+            // The plane of the cube when the moments are made, which each request records.
+            const cubePlane = await page.evaluate(() => {
+                const cube = (window as any).app.frames[0];
+                return {
+                    channel: cube.requiredChannel,
+                    stokes: cube.requiredStokes,
+                };
+            });
             const maps = await generate(page, ['-1', '0', '8']);
             const name = (suffix: string) =>
                 maps.find((map) => map.filename.endsWith(`.moment.${suffix}`))!
@@ -7219,6 +7227,7 @@ blend.addSelectedFrame(app.frames[1]);
                 channelRange: { min: 0, max: 4 },
                 mask: 0,
                 pixelRange: { min: 0, max: 1 },
+                plane: cubePlane,
             };
             expect(
                 workspace.generatedImages.map(({ request }: any) => request),
