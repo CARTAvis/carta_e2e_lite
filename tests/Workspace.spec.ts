@@ -7623,6 +7623,14 @@ blend.addSelectedFrame(app.frames[1]);
         }, info) => {
             await new PlaywrightDevPage(page).goto();
             await load(page, 'cube.fits');
+            // The plane of the cube when the PV image is made, which the request records.
+            const cubePlane = await page.evaluate(() => {
+                const cube = (window as any).app.frames[0];
+                return {
+                    channel: cube.requiredChannel,
+                    stokes: cube.requiredStokes,
+                };
+            });
             await snippet(
                 page,
                 `const frame=app.frames[0]; const cut=await frame.regionSet.addRegionAsync(1, [{x:3,y:3},{x:12,y:10}], 0, 'PV cut'); await app.requestPV({fileId: frame.frameInfo.fileId, regionId: cut.regionId, width: 3, reverse: false, keep: false}, frame, false);`,
@@ -7660,6 +7668,7 @@ blend.addSelectedFrame(app.frames[1]);
                         },
                         width: 3,
                         reverse: false,
+                        plane: cubePlane,
                     },
                     images: [
                         expect.objectContaining({

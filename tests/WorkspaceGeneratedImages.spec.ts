@@ -787,10 +787,16 @@ test.describe('Workspace moment as the spatial reference', () => {
             )
             .toEqual(['cube.fits', moment, FILE]);
         // Match the moment and the cube to the old reference, as the user does in the Layer List.
-        for (const row of [1, 2])
+        // The tooltip of a matching button covers the button of the next row. Move the mouse away
+        // and wait for the tooltip to close before the next click. Otherwise the mouse can land on
+        // the tooltip, which then stays open and takes the click.
+        for (const row of [1, 2]) {
             await layerList(page)
                 .getByTestId(`image-list-${row}-matching-xy`)
                 .click();
+            await page.mouse.move(0, 0);
+            await expect(page.locator('.bp6-tooltip')).toHaveCount(0);
+        }
         await expect
             .poll(() => matching(page))
             .toEqual({
