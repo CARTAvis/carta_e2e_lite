@@ -1924,10 +1924,8 @@ test.describe('Workspace Catalog Mapping Flow', () => {
         });
     }
 
-    // CARTA defect: CatalogDisplayStore.ts:650 (resetMaps) sets the color map to Jet, but a new
-    // catalog starts with Viridis (CatalogDisplayStore.ts:343). The same lines are on dev. The first
-    // test checks what works, and that the colors come from a known color map. The second test fails
-    // only on the color map. Remove its test.fail when Reset filter restores the default color map.
+    // The first test checks that the colors come from a known color map. The second test checks
+    // that the map is the default Viridis, as for a new catalog.
     test('W2 side | After Reset filter, a new color mapping draws each source from a known color map', async ({
         page,
     }) => {
@@ -1938,10 +1936,7 @@ test.describe('Workspace Catalog Mapping Flow', () => {
     test('W2 side | After Reset filter, a new color mapping uses the default Viridis color map', async ({
         page,
     }) => {
-        // The setup and the color map check run first. Any failure there, such as a mark that is not
-        // drawn or a color map that is neither Jet nor Viridis, is an unexpected failure.
         const palette = await colorMappingAfterReset(page);
-        test.fail();
         expect(palette).toBe('viridis');
     });
 });
