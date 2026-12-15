@@ -38,6 +38,24 @@ async function moveCursorToPixel(page: Page, x: number, y: number) {
         .toBe(true);
 }
 
+async function setSkySystem(page: Page, system: string) {
+    await page.getByTestId('image-view-header-settings-button').click();
+    const global = page.getByRole('tabpanel', { name: 'Global', exact: true });
+    await page.getByRole('tab', { name: 'Global', exact: true }).click();
+    await global
+        .locator('.bp6-form-group')
+        .filter({
+            has: page
+                .locator('.bp6-label')
+                .filter({ hasText: /^Coordinate system\s*$/ }),
+        })
+        .getByRole('combobox')
+        .selectOption(system);
+    await new PlaywrightDevPage(page).closeWidget(
+        'image-view-floating-settings',
+    );
+}
+
 test.describe('Cursor Info Widget', () => {
     test('Reports cursor state in the viewer and profilers', async ({
         page,
@@ -143,5 +161,40 @@ test.describe('Cursor Info Widget', () => {
         await expect(widget.getByTestId('simple-table-0-1')).toContainText(
             'NaN',
         );
+    });
+
+    test('Shows the cursor in the new coordinate system without a cursor move', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('conv-galactic.fits');
+        await carta.applyLayout(LayoutName.Default);
+        await carta.selectMenuItem('Widgets', [
+            'Info Panels',
+            'Cursor Info Widget',
+        ]);
+        const bar = page.getByTestId('viewer-cursor-info-bar');
+        const world = page
+            .locator('.cursor-info-widget')
+            .getByTestId('simple-table-0-3');
+
+        await moveCursorToPixel(page, 6, 6);
+        await expect(bar).toContainText('WCS:');
+        const galacticBar = await bar.textContent();
+        const galacticWorld = await world.textContent();
+
+        // The settings dialog takes the mouse off the image, so the cursor stays at pixel (6, 6).
+        await setSkySystem(page, 'ICRS');
+        await expect(bar).not.toHaveText(galacticBar!);
+        await expect(world).not.toHaveText(galacticWorld!);
+        const shownBar = await bar.textContent();
+        const shownWorld = await world.textContent();
+
+        // Moving the cursor away and back gives the same text.
+        await moveCursorToPixel(page, 3, 3);
+        await moveCursorToPixel(page, 6, 6);
+        await expect(bar).toHaveText(shownBar!);
+        await expect(world).toHaveText(shownWorld!);
     });
 });

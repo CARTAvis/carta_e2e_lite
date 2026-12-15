@@ -184,7 +184,7 @@ export async function open(
     await carta.setTestPreferences();
     await load(page, name, false, folder);
     await carta.fillSnippetInput(
-        'app.widgetsStore.setImageMultiPanelEnabled(false);',
+        'app.imageViewConfigStore.setMultiPanelEnabled(false);',
     );
     await carta.applyLayout(LayoutName.Default);
     await page.locator('#SpectralProfilerButton').click();
@@ -376,9 +376,13 @@ export async function pixel(page: Page, x: number, y: number, direct = false) {
         .poll(() =>
             page.evaluate(
                 ({ x, y }) => {
-                    const c = (window as any).app.activeFrame.cursorValue;
+                    const frame = (window as any).app.activeFrame;
+                    const c = frame.cursorValue;
+                    // A value of the previous channel can stay at the same
+                    // position until the backend sends the new one.
                     return (
                         c &&
+                        c.channel === frame.channel &&
                         Math.round(c.position.x) === x &&
                         Math.round(c.position.y) === y
                     );
@@ -646,7 +650,15 @@ export class PlaywrightDevPage {
         this.imagePath = process.env.IMAGE_PATH || fixtureFolder;
     }
 
-    async goto(layout: LayoutName = LayoutName.Default) {
+    /**
+     * Opens CARTA with the preferences of a new user, and `preferences` on top of them.
+     *
+     * @param preferences - more stored preferences, such as those of the user who opens a workspace.
+     */
+    async goto(
+        layout: LayoutName = LayoutName.Default,
+        preferences: Record<string, unknown> = {},
+    ) {
         const layoutName = [
             'Default',
             'Cube View',
@@ -695,6 +707,7 @@ export class PlaywrightDevPage {
                             telemetryMode: 'none',
                             telemetryConsentShown: true,
                             imageMultiPanelEnabled: false,
+                            ...preferences,
                         },
                     },
                 });
@@ -1040,7 +1053,7 @@ export class PlaywrightDevPage {
 
     async setMultiPanelLayout(rows: number = 2, columns: number = 2) {
         await this.fillSnippetInput(
-            `app.widgetsStore.setImageMultiPanelEnabled(true); app.preferenceStore.setPreference("imagePanelMode", "dynamic"); app.preferenceStore.setPreference("imagePanelColumns", ${columns}); app.preferenceStore.setPreference("imagePanelRows", ${rows});`,
+            `app.imageViewConfigStore.setMultiPanelEnabled(true); app.imageViewConfigStore.setMultiPanelMode("dynamic"); app.imageViewConfigStore.setPanelColumns(${columns}); app.imageViewConfigStore.setPanelRows(${rows});`,
         );
     }
 
@@ -1133,7 +1146,7 @@ export class PlaywrightDevPage {
                     throw new Error(`Failed to set test preference: ${key}`);
                 }
             }
-            app.widgetsStore.setImageMultiPanelEnabled(true);
+            app.imageViewConfigStore.setMultiPanelEnabled(true);
             app.overlaySettings.global.setLabelType('Exterior');
         });
     }
