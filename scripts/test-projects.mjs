@@ -60,6 +60,7 @@ const testGroups = [
             '**/Stokes.spec.ts',
             '**/VectorOverlay.spec.ts',
             '**/ExportVector.spec.ts',
+            '**/ExportGeometry.spec.ts',
         ],
     },
     {

@@ -1024,6 +1024,7 @@ test.describe('Vector export matches the screen', () => {
         const contours = structure.layers.findIndex((id) =>
             id.startsWith('contour'),
         );
+        expect(ast, 'the grid is in the SVG').toBeGreaterThan(-1);
         expect(contours).toBeGreaterThan(-1);
         expect(contours, `layer order ${structure.layers}`).toBeGreaterThan(
             ast,

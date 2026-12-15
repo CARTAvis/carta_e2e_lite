@@ -30,6 +30,17 @@ async function setPreference(page: Page, key: string, value: unknown) {
     expect(ok, key).toBe(true);
 }
 
+const toolbarMenu = (page: Page) =>
+    page.locator('.bp6-popover-content').filter({
+        has: page.getByRole('button', { name: 'PNG', exact: true }),
+    });
+
+/** The middle of the image. Other layers cover the raster canvas. */
+async function imageCenter(page: Page): Promise<[number, number]> {
+    const box = (await page.locator('#raster-canvas').first().boundingBox())!;
+    return [box.x + box.width / 2, box.y + box.height / 2];
+}
+
 async function openExportMenu(page: Page) {
     await new PlaywrightDevPage(page).openMenu('File');
     await page.getByRole('menuitem', { name: 'Export Image' }).first().hover();
@@ -242,11 +253,13 @@ test('an export closes the toolbar export menu', async ({
     page,
     carta: _c,
 }, testInfo) => {
-    await setPreference(page, 'vectorGraphicFormat', 'svg');
-    const menu = page.locator('.bp6-popover-content').filter({
-        has: page.getByRole('button', { name: 'PNG', exact: true }),
-    });
-    for (const button of ['PNG', 'SVG'] as const) {
+    const menu = toolbarMenu(page);
+    for (const button of ['PNG', 'SVG', 'PDF'] as const) {
+        await setPreference(
+            page,
+            'vectorGraphicFormat',
+            button === 'PDF' ? 'pdf' : 'svg',
+        );
         await page.getByTestId('export-image-view-button').click();
         await expect(menu).toBeVisible();
         // Choosing a resolution keeps the menu open.
@@ -293,3 +306,104 @@ test('reports a failed PNG encode and allows retry', async ({
     expect((await pngPixel(page, retry.bytes, 0, 0)).width).toBeGreaterThan(0);
     expect(errors).toEqual([]);
 });
+
+for (const [name, dismiss] of [
+    [
+        'a click on the image',
+        async (page: Page) => page.mouse.click(...(await imageCenter(page))),
+    ],
+    [
+        'a click on another widget',
+        (page: Page) =>
+            page.getByTestId('render-config-0-header-title').click(),
+    ],
+    [
+        'Escape',
+        async (page: Page) => {
+            // The menu takes the focus just after it opens, and only then
+            // gets the key.
+            await expect(
+                page.locator('.bp6-overlay:focus-within').filter({
+                    has: toolbarMenu(page),
+                }),
+            ).toHaveCount(1);
+            await page.keyboard.press('Escape');
+        },
+    ],
+] as const) {
+    test(`${name} closes the toolbar export menu without an export`, async ({
+        page,
+        carta: _c,
+    }) => {
+        const downloads: string[] = [];
+        page.on('download', (file) => downloads.push(file.suggestedFilename()));
+        const menu = toolbarMenu(page);
+        // Once from the open menu, and once after choosing a resolution,
+        // which moves the focus into the menu.
+        for (const resolution of [null, '200%']) {
+            await page.mouse.move(...(await imageCenter(page)));
+            await page.getByTestId('export-image-view-button').click();
+            await expect(menu).toBeVisible();
+            if (resolution)
+                await menu
+                    .locator('label')
+                    .filter({ hasText: new RegExp(`^\\s*${resolution}\\s*$`) })
+                    .click();
+            await dismiss(page);
+            await expect(
+                menu,
+                `menu after ${name}, resolution ${resolution}`,
+            ).toHaveCount(0);
+        }
+        expect(downloads).toEqual([]);
+        expect(await page.evaluate(() => (window as any).app.imageRatio)).toBe(
+            1,
+        );
+    });
+}
+
+for (const format of ['SVG', 'PDF'] as const) {
+    test(`reports a failed ${format} export from the toolbar and allows retry`, async ({
+        page,
+        carta: _c,
+    }, testInfo) => {
+        await setPreference(page, 'vectorGraphicFormat', format.toLowerCase());
+        const menu = toolbarMenu(page);
+        await page.mouse.move(...(await imageCenter(page)));
+        await page.getByTestId('export-image-view-button').click();
+        await menu
+            .locator('label')
+            .filter({ hasText: /^\s*200%\s*$/ })
+            .click();
+        // The raster image of the SVG and the PDF comes from a canvas.
+        await page.evaluate(() => {
+            const original = HTMLCanvasElement.prototype.toDataURL;
+            HTMLCanvasElement.prototype.toDataURL = function () {
+                HTMLCanvasElement.prototype.toDataURL = original;
+                throw new Error('injected failure');
+            };
+        });
+        await menu.getByRole('button', { name: format, exact: true }).click();
+        await expect(
+            page.getByText(`Failed to export the image as ${format}`),
+        ).toBeVisible();
+        await expect(menu).toHaveCount(0);
+        const state = () =>
+            page.evaluate(() => {
+                const { imageRatio, isExportingImage } = (window as any).app;
+                return { imageRatio, isExportingImage };
+            });
+        await expect
+            .poll(state)
+            .toEqual({ imageRatio: 1, isExportingImage: false });
+
+        await page.mouse.move(...(await imageCenter(page)));
+        await page.getByTestId('export-image-view-button').click();
+        const pending = page.waitForEvent('download');
+        await menu.getByRole('button', { name: format, exact: true }).click();
+        const path = testInfo.outputPath(`retry.${format.toLowerCase()}`);
+        await (await pending).saveAs(path);
+        expect((await readFile(path)).length).toBeGreaterThan(1000);
+        await expect(menu).toHaveCount(0);
+    });
+}
