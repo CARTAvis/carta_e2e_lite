@@ -1374,7 +1374,7 @@ test.describe('Vector export matches the screen', () => {
         ]);
     });
 
-    test('contours are drawn above catalog markers, as on the screen', async ({
+    test('catalog markers are drawn above contours, as on the screen', async ({
         page,
         carta,
     }, testInfo) => {
@@ -1408,7 +1408,7 @@ test.describe('Vector export matches the screen', () => {
                 isVisible,
             );
         // The red markers alone, then with the green contours. Where a contour
-        // crosses a marker, the screen shows the contour.
+        // crosses a marker, the screen shows the marker.
         await setContoursVisible(false);
         await settle(page);
         const markers = await exportBoth(page, testInfo, 'markers', 'svg');
@@ -1468,7 +1468,7 @@ test.describe('Vector export matches the screen', () => {
             );
             expect
                 .soft(counts.covered, `${format} marker pixels under a contour`)
-                .toBeGreaterThan(counts.marker * 0.02);
+                .toBeLessThanOrEqual(counts.marker * 0.002);
         }
     });
 
@@ -2733,4 +2733,191 @@ test.describe('Hidden text in a channel map is left out, and the layout follows'
             }
         });
     }
+});
+
+// The alpha of each corner pixel of a PNG.
+async function cornerAlphas(page: Page, png: Buffer) {
+    return page.evaluate(async (base64) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${base64}`;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const context = canvas.getContext('2d')!;
+        context.drawImage(image, 0, 0);
+        const { width, height } = canvas;
+        return [
+            [0, 0],
+            [width - 1, 0],
+            [0, height - 1],
+            [width - 1, height - 1],
+        ].map(([x, y]) => context.getImageData(x, y, 1, 1).data[3]);
+    }, png.toString('base64'));
+}
+
+// The inked pixels of the region canvases on the screen.
+async function regionInk(page: Page) {
+    return page.evaluate(() => {
+        let ink = 0;
+        document
+            .querySelectorAll<HTMLCanvasElement>('.region-stage canvas')
+            .forEach((canvas) => {
+                const data = canvas
+                    .getContext('2d')!
+                    .getImageData(0, 0, canvas.width, canvas.height).data;
+                for (let i = 3; i < data.length; i += 4) if (data[i] > 0) ink++;
+            });
+        return ink;
+    });
+}
+
+// Adds a rectangle region and a rectangle annotation, and returns the region.
+async function addRegionAndAnnotation(page: Page) {
+    await page.evaluate(async () => {
+        const frame = (window as any).app.activeFrame;
+        const { width, height } = frame.frameInfo.fileInfoExtended;
+        const size = { x: width * 0.2, y: height * 0.2 };
+        await frame.regionSet.addRegionAsync(
+            3,
+            [{ x: width * 0.3, y: height * 0.3 }, size],
+            0,
+            '',
+        );
+        await frame.regionSet.addRegionAsync(
+            11,
+            [{ x: width * 0.7, y: height * 0.7 }, size],
+            0,
+            '',
+        );
+    });
+}
+
+test.describe('Exports leave the screen and the selection alone', () => {
+    // Each export at a higher resolution resizes the layers. The region layer
+    // was then left blank until something else redrew it.
+    test('regions and annotations stay on the screen after a 2× export', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        await carta.loadImage('M17_SWex.fits');
+        await addRegionAndAnnotation(page);
+        await settle(page);
+        const ink = await regionInk(page);
+        expect(ink, 'region pixels before an export').toBeGreaterThan(1000);
+        for (const button of ['PNG', 'SVG', 'PDF'] as const) {
+            const downloadPromise = page.waitForEvent('download');
+            await page.evaluate((button) => {
+                const app = (window as any).app;
+                if (button === 'PNG') return app.exportImage(2);
+                if (button === 'SVG') return app.exportSvgImage(2);
+                return app.exportPdfImage(2);
+            }, button);
+            const file = await downloadPromise;
+            await file.saveAs(testInfo.outputPath(`regions-2x.${button}`));
+            await settle(page);
+            expect
+                .soft(
+                    await regionInk(page),
+                    `region pixels after a 2× ${button}`,
+                )
+                .toBe(ink);
+        }
+    });
+
+    test('a selected region has no control points in the PNG', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        await carta.loadImage('M17_SWex.fits');
+        await addRegionAndAnnotation(page);
+        await settle(page);
+        const unselected = await download(
+            page,
+            'PNG',
+            testInfo.outputPath('unselected.png'),
+        );
+        await page.evaluate(() => {
+            const regionSet = (window as any).app.activeFrame.regionSet;
+            regionSet.selectSingleRegion(
+                regionSet.regions.find(
+                    (region: any) => region.regionType === 3,
+                ),
+            );
+        });
+        await settle(page);
+        const inkSelected = await regionInk(page);
+        const selected = await download(
+            page,
+            'PNG',
+            testInfo.outputPath('selected.png'),
+        );
+        const difference = await compare(page, unselected, selected, {
+            tolerance: 0,
+        });
+        expect(difference.different, 'pixels the selection changes').toBe(0);
+        // The screen keeps showing the selection.
+        await settle(page);
+        expect(await regionInk(page), 'region pixels on the screen').toBe(
+            inkSelected,
+        );
+    });
+
+    // With a transparent NaN colour, the background shows through the NaN
+    // pixels, so an automatic export background is transparent.
+    test('an automatic background is transparent with a transparent NaN colour', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        await carta.loadImage('M17_SWex.fits');
+        await page.evaluate(async () => {
+            const preferences = (window as any).app.preferenceStore;
+            await preferences.setPreference('exportBackgroundColor', 'auto');
+            await preferences.setPreference(
+                'nanColorHex',
+                'rgba(19, 124, 189, 0)',
+            );
+        });
+        await settle(page);
+        const svg = await exportBoth(page, testInfo, 'nan-transparent', 'svg');
+        await setVectorFormat(page, 'pdf');
+        const pdfPath = testInfo.outputPath('nan-transparent.pdf');
+        await download(page, 'PDF', pdfPath);
+        const prefix = testInfo.outputPath('nan-transparent-pdf-transparent');
+        execFileSync('pdftocairo', [
+            '-r',
+            '72',
+            '-png',
+            '-transp',
+            '-singlefile',
+            pdfPath,
+            prefix,
+        ]);
+        const pdfPng = await readFile(`${prefix}.png`);
+        for (const [format, png] of [
+            ['PNG', svg.png],
+            ['SVG', svg.otherPng],
+            ['PDF', pdfPng],
+        ] as const) {
+            expect
+                .soft(await cornerAlphas(page, png), `${format} corner alpha`)
+                .toEqual([0, 0, 0, 0]);
+        }
+        // An opaque NaN colour keeps the theme's background.
+        await page.evaluate(() =>
+            (window as any).app.preferenceStore.setPreference(
+                'nanColorHex',
+                '#137CBD',
+            ),
+        );
+        await settle(page);
+        const opaque = await download(
+            page,
+            'PNG',
+            testInfo.outputPath('nan-opaque.png'),
+        );
+        expect(await cornerAlphas(page, opaque), 'PNG corner alpha').toEqual([
+            255, 255, 255, 255,
+        ]);
+    });
 });
