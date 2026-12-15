@@ -24,7 +24,9 @@ const test = base.extend<{ carta: PlaywrightDevPage }>({
         await carta.setTestPreferences();
         // One panel, so that the first panel shows the active image.
         await page.evaluate(() =>
-            (window as any).app.widgetsStore.setImageMultiPanelEnabled(false),
+            (window as any).app.imageViewConfigStore.setMultiPanelEnabled(
+                false,
+            ),
         );
         await use(carta);
     },

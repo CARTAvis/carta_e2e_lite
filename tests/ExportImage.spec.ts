@@ -11,7 +11,9 @@ const test = base.extend<{ carta: PlaywrightDevPage }>({
         await carta.goto();
         await carta.setTestPreferences();
         await page.evaluate(() =>
-            (window as any).app.widgetsStore.setImageMultiPanelEnabled(false),
+            (window as any).app.imageViewConfigStore.setMultiPanelEnabled(
+                false,
+            ),
         );
         await load(page, 'single.fits');
         await use(carta);
