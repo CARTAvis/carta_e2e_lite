@@ -20,6 +20,7 @@ import {
     newSession,
     PreferenceStore,
     workspaceDialog,
+    workspaceSaveButton,
 } from './helpers/workspace';
 import {
     SavedNames,
@@ -403,21 +404,41 @@ test.describe('Workspace write-back', () => {
         );
         const dialog = workspaceDialog(page);
         await dialog.getByPlaceholder('Enter workspace name').fill(slashed);
-        const button = dialog.getByRole('button', { name: /^Save/ }).last();
-        const isEnabled = await button.isEnabled();
-        if (isEnabled) await button.click();
+        // Save is ready once the dialog has checked the session.
+        const button = workspaceSaveButton(dialog);
+        await expect(button).toHaveText('Save', { timeout: 15_000 });
+        const write = page.waitForResponse(
+            (r) =>
+                r.request().method() === 'PUT' &&
+                new URL(r.url()).pathname.endsWith('/database/workspace'),
+        );
+        await button.click();
+        const response = await write;
         await database.settle();
         database.stop();
         await attachJson(info, 'slash', {
-            isSaveEnabled: isEnabled,
+            status: response.status(),
             requests: database.requests,
-            dialogText: await dialog.innerText().catch(() => ''),
         });
+        expect(
+            database.requests
+                .filter((r) => r.method === 'PUT')
+                .map((r) => r.bodyName),
+            'the name of each PUT',
+        ).toEqual([slashed]);
+        expect(response.status(), 'the PUT of the name with a slash').toBe(400);
+        // The server stored nothing under this name, so there is nothing to delete.
+        saved.names.delete(slashed);
+        await expect(
+            page
+                .locator('.bp6-toast')
+                .filter({ hasText: 'Error saving workspace' }),
+        ).toBeVisible();
+        await expect(dialog).toBeVisible();
         // Whatever the UI does with the name, no file other than the first one exists, and the
         // first one is not changed.
         expect(storedNames(cartaBackend.home).sort()).toEqual([plain]);
         expect(stored(cartaBackend.home, plain)).toEqual(before);
-        saved.names.delete(slashed);
     });
 
     test('W7a | Saving a new location in the second of two workspaces named with a hash changes only that workspace', async ({
