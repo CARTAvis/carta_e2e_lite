@@ -40,6 +40,8 @@ if (controllerUsername && (!externalBackendUrl || !controllerPasswordFile)) {
 
 // Set CARTA_IGNORE_HTTPS_ERRORS=1 for a server with a self-signed certificate.
 const ignoreHTTPSErrors = process.env.CARTA_IGNORE_HTTPS_ERRORS === '1';
+// Some workspace tests call the server from Node, outside the browser.
+if (ignoreHTTPSErrors) process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
 
 // A backend on another machine cannot read files that the tests write locally.
 // Set CARTA_BACKEND_REMOTE=1 or 0 to say whether the backend can. Without it,

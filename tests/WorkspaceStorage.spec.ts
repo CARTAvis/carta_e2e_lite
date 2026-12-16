@@ -1,3 +1,4 @@
+import { authHeaders } from './helpers/controllerApi';
 import { expect, test, type Page } from '../fixtures';
 import { load, PlaywrightDevPage } from '../utilities';
 import {
@@ -19,9 +20,13 @@ type DatabaseMode = 'none' | 'readOnly' | 'readWrite';
 /** Serves a runtime config with `database`. The app reads it each time the page loads. */
 async function useDatabaseMode(page: Page, database: DatabaseMode) {
     await page.unroute('**/config');
-    await page.route('**/config', (route) =>
-        route.fulfill({ json: { apiAddress: '/api', database } }),
-    );
+    await page.route('**/config', async (route) => {
+        // Keep the other fields: with carta-controller, the app signs in at `tokenRefreshAddress`.
+        const config = await (await route.fetch()).json();
+        await route.fulfill({
+            json: { ...config, apiAddress: '/api', database },
+        });
+    });
 }
 
 /** The workspaces that the browser keeps, by name. */
@@ -252,6 +257,7 @@ test.describe('Workspace storage', () => {
     }) => {
         const put = (workspace: unknown) =>
             request.put('/api/database/workspace', {
+                headers: authHeaders(),
                 data: { workspaceName: 'e2e-schema', workspace },
             });
         // A file of workspace version 2 needs its source.
@@ -269,6 +275,7 @@ test.describe('Workspace storage', () => {
         });
         expect(accepted.ok()).toBe(true);
         await request.delete('/api/database/workspace', {
+            headers: authHeaders(),
             data: { workspaceName: 'e2e-schema' },
         });
     });

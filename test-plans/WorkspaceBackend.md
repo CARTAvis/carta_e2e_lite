@@ -7,7 +7,7 @@ Workspaces saved to the backend and opened again, as in the tester's workspace t
 ## Setup and checks
 
 - Each case starts a new session with the test preferences and builds the state through the UI: menus, the file browser, dialogs and widgets.
-- The case reads what the backend stored from the workspace files in the worker's HOME (`.carta/config/workspaces/`), not through the frontend.
+- The case reads what the backend stored from the workspace files in the worker's HOME (`.carta/config/workspaces/`), not through the frontend. With carta-controller, it reads them through the controller's API, because the controller keeps them in its database.
 - Each workspace has a new name (`e2e-` and 8 random characters). Each case deletes the workspaces it saved through the backend's API, also when it fails, and checks that their files are gone, so nothing is left in the backend's workspace folder. A failed deletion is attached apart and fails the case.
 - Before the open, the case starts a new session and opens another image (`cube.fits`), so that the restore replaces a session that is not the saved one.
 - The case compares the state and a screenshot from before the save with the state and the app after the open. The X and Y profilers can show a different set of top axis labels after the open, so the screen comparison allows 0.15% of the pixels to differ.

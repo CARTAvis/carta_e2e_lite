@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, type TestInfo } from '../../fixtures';
 import {
+    backendSocket,
     fixtureBrowserPath,
     fixtureFolder,
     load,
@@ -8,13 +9,15 @@ import {
     renderedPixelRgb,
 } from '../../utilities';
 import path from 'node:path';
+import { externalBackendUrl } from '../../scripts/carta-backend';
+import { authHeaders } from './controllerApi';
 
 /** The workspace database of each page, so that `openWorkspace` can check the save of a restored session. */
 const databases = new WeakMap<Page, WorkspaceDatabase>();
 /** The name that `expectStableSave` saves the restored session under. The database keeps it apart from the others. */
 const RECAPTURE_NAME = '__e2e_recapture__';
 /** The name under which the backend checks each saved workspace. It is deleted after the check. */
-const CHECK_NAME = '__e2e_schema_check__';
+const CHECK_NAME = `__e2e_schema_check__${process.pid}`;
 /** The largest workspace that the controller accepts by default (`database.maxItemSize`, 10 MiB). */
 const MAX_ITEM_SIZE = 10 * 1024 * 1024;
 
@@ -33,11 +36,15 @@ async function refusal(
     if (size > MAX_ITEM_SIZE)
         return `it has ${size} bytes, more than the 10 MiB that the controller accepts`;
     const check = await page.request.put(url, {
+        headers: authHeaders(),
         data: { workspaceName: CHECK_NAME, workspace },
     });
     if (!check.ok())
         return `the backend refused it with HTTP ${check.status()}, so it does not match the workspace schema; see backend-logs`;
-    await page.request.delete(url, { data: { workspaceName: CHECK_NAME } });
+    await page.request.delete(url, {
+        headers: authHeaders(),
+        data: { workspaceName: CHECK_NAME },
+    });
     return undefined;
 }
 
@@ -654,31 +661,36 @@ export class BackendGate {
         this.held.splice(0).forEach((send) => send());
     }
     async install(page: Page) {
-        await page.routeWebSocket(/ws:\/\/localhost:\d+\//, (socket) => {
-            const server = socket.connectToServer();
-            const connection = ++this.connections;
-            socket.onMessage((message) => {
-                if (Buffer.isBuffer(message) && message.length >= 8)
-                    this.traffic.push(
-                        this.describe('sent', message, connection),
-                    );
-                server.send(message);
-            });
-            server.onMessage((message) => {
-                const isMessage =
-                    Buffer.isBuffer(message) && message.length >= 8;
-                const send = () => {
-                    if (isMessage)
+        await page.routeWebSocket(
+            externalBackendUrl
+                ? backendSocket(externalBackendUrl)
+                : /ws:\/\/localhost:\d+\//,
+            (socket) => {
+                const server = socket.connectToServer();
+                const connection = ++this.connections;
+                socket.onMessage((message) => {
+                    if (Buffer.isBuffer(message) && message.length >= 8)
                         this.traffic.push(
-                            this.describe('received', message, connection),
+                            this.describe('sent', message, connection),
                         );
-                    socket.send(message);
-                };
-                if (isMessage && message.readUInt16LE(0) === this.event)
-                    this.held.push(send);
-                else send();
-            });
-        });
+                    server.send(message);
+                });
+                server.onMessage((message) => {
+                    const isMessage =
+                        Buffer.isBuffer(message) && message.length >= 8;
+                    const send = () => {
+                        if (isMessage)
+                            this.traffic.push(
+                                this.describe('received', message, connection),
+                            );
+                        socket.send(message);
+                    };
+                    if (isMessage && message.readUInt16LE(0) === this.event)
+                        this.held.push(send);
+                    else send();
+                });
+            },
+        );
     }
 }
 

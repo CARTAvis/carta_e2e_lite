@@ -4,6 +4,7 @@ import path from 'node:path';
 import { expect, type Page, type Response } from '../../fixtures';
 import { PlaywrightDevPage } from '../../utilities';
 import { workspaceDialog, workspaceSaveButton } from './workspace';
+import { authHeaders, controllerCall, usesController } from './controllerApi';
 import { openUntouched, WORKSPACE_VERSION } from './workspaceFlow';
 
 /** The worker's backend, as the `cartaBackend` fixture gives it. */
@@ -33,7 +34,10 @@ export class SavedNames {
                     `${await apiAddress(backend)}/database/workspace`,
                     {
                         method: 'DELETE',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: {
+                            'Content-Type': 'application/json',
+                            ...authHeaders(),
+                        },
                         body: JSON.stringify({ workspaceName: name }),
                     },
                 );
@@ -63,13 +67,28 @@ async function apiAddress(backend: CartaBackend) {
 // that they check what the backend stored, not what the frontend reads back.
 export const workspaceFolder = (home: string) =>
     path.join(home, '.carta', 'config', 'workspaces');
-export const storedNames = (home: string) =>
-    existsSync(workspaceFolder(home))
-        ? readdirSync(workspaceFolder(home))
-              .filter((file) => file.endsWith('.json'))
-              .map((file) => file.slice(0, -'.json'.length))
-        : [];
+export const storedNames = (home: string): string[] =>
+    usesController
+        ? controllerCall(
+              'GET',
+              '/api/database/list/workspaces',
+          ).body.workspaces.map((w: any) => w.name)
+        : existsSync(workspaceFolder(home))
+          ? readdirSync(workspaceFolder(home))
+                .filter((file) => file.endsWith('.json'))
+                .map((file) => file.slice(0, -'.json'.length))
+          : [];
 export const stored = (home: string, name: string) => {
+    if (usesController) {
+        const { body } = controllerCall(
+            'GET',
+            `/api/database/workspace/${encodeURIComponent(name)}`,
+        );
+        if (!body?.workspace) return undefined;
+        // The controller adds these fields when it answers.
+        const { id, editable, ...workspace } = body.workspace;
+        return workspace;
+    }
     const file = path.join(workspaceFolder(home), `${name}.json`);
     return existsSync(file)
         ? JSON.parse(readFileSync(file, 'utf8'))
