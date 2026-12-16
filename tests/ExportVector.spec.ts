@@ -7,6 +7,12 @@ import {
     generateButton,
     pvCutDropdown,
 } from '../utilities';
+import {
+    openWorkspace,
+    PreferenceStore,
+    save,
+    WorkspaceDatabase,
+} from './helpers/workspace';
 
 // Compares the SVG and PDF exports of the image view with the PNG export.
 // The PNG export composites the canvases that the user sees, so it is the
@@ -698,8 +704,8 @@ const rasterArea = (view: Layout, maxRatio = GRAPHICS_LIMIT): Check => ({
 // The screen draws contours and catalog markers in shaders, with harder edges
 // than the anti-aliasing of an SVG or PDF reader. The edge pixels differ in
 // color but not in place, so these checks allow more color difference.
-const shaderArea = (view: Layout): Check => ({
-    ...rasterArea(view),
+const shaderArea = (view: Layout, maxRatio = GRAPHICS_LIMIT): Check => ({
+    ...rasterArea(view, maxRatio),
     tolerance: 64,
 });
 const colorbarArea = (view: Layout, maxRatio = VIEW_LIMIT): Check => ({
@@ -747,16 +753,26 @@ async function plotCatalog(page: Page, carta: PlaywrightDevPage) {
     await carta.closeWidget('catalog-overlay');
 }
 
-// Sets the shape of the plotted catalog, with sources 30 px wide.
-async function setCatalogShape(page: Page, shape: number) {
-    await page.evaluate((shape) => {
-        const store = [
-            ...(window as any).app.catalogStore.catalogDisplayStores.values(),
-        ][0];
-        store.setCatalogShape(shape);
-        store.setCatalogSize(30);
-        store.setThickness(2);
-    }, shape);
+// Sets the shape of the plotted catalog, with sources 30 px wide by default.
+async function setCatalogShape(
+    page: Page,
+    shape: number,
+    size = 30,
+    thickness = 2,
+) {
+    await page.evaluate(
+        ({ shape, size, thickness }) => {
+            const store = [
+                ...(
+                    window as any
+                ).app.catalogStore.catalogDisplayStores.values(),
+            ][0];
+            store.setCatalogShape(shape);
+            store.setCatalogSize(size);
+            store.setThickness(thickness);
+        },
+        { shape, size, thickness },
+    );
 }
 
 async function settle(page: Page) {
@@ -1205,6 +1221,27 @@ test.describe('Vector export matches the screen', () => {
                 testInfo,
                 `catalog-${name.replace(' ', '-')}`,
                 (view) => [shaderArea(view)],
+                ['svg'],
+            );
+        }
+        // With a line wider than half the marker, the screen fills the marker. Triangles double
+        // the thickness, so a thickness of 10 is wider than the whole 16 px marker.
+        for (const name of [
+            'box',
+            'circle',
+            'hexagon',
+            'rhomb',
+            'triangle up',
+            'triangle down',
+        ] as const) {
+            await setCatalogShape(page, catalogShapes[name], 16, 10);
+            await settle(page);
+            await compareScene(
+                page,
+                testInfo,
+                `catalog-thick-${name.replace(' ', '-')}`,
+                // Solid markers have few edge pixels, so a flipped triangle stands out.
+                (view) => [shaderArea(view, 0.0002)],
                 ['svg'],
             );
         }
@@ -2739,6 +2776,148 @@ test.describe('Hidden text in a channel map is left out, and the layout follows'
 });
 
 // The alpha of each corner pixel of a PNG.
+/**
+ * Holds back the vector overlay data that the backend sends, from the next
+ * page load on, until `release` sends it on.
+ */
+async function holdVectorOverlayData(page: Page, baseURL: string) {
+    const held: (string | Buffer)[] = [];
+    let send: (message: string | Buffer) => void = () => {};
+    let holding = true;
+    await page.routeWebSocket(
+        new RegExp(`localhost:${new URL(baseURL).port}/`),
+        (ws) => {
+            const server = ws.connectToServer();
+            send = (message) => ws.send(message);
+            server.onMessage((message) => {
+                // VECTOR_OVERLAY_TILE_DATA = 82
+                const type = Buffer.isBuffer(message)
+                    ? message.readUInt16LE(0)
+                    : -1;
+                if (holding && type === 82) held.push(message);
+                else send(message);
+            });
+        },
+    );
+    return {
+        held: () => held.length,
+        release: () => {
+            holding = false;
+            held.splice(0).forEach((message) => send(message));
+        },
+    };
+}
+
+// Opens the polarization cube and asks for its vector overlay, without waiting for it.
+async function requestVectors(page: Page, carta: PlaywrightDevPage) {
+    await carta.loadImage(
+        'IRCp10216_sci.spw0.cube.IQUV.manual.pbcor.subimage.fits',
+    );
+    const dialog = page.getByTestId('vector-dialog');
+    await page.getByTestId('vector-dialog-button').click();
+    await expect(dialog).toBeVisible();
+    await dialog
+        .getByTestId('vector-field-angular-source-dropdown')
+        .selectOption({ label: 'Computed PA' });
+    await dialog
+        .getByTestId('vector-field-intensity-source-dropdown')
+        .selectOption({ label: 'Computed PI' });
+    await dialog.getByTestId('vector-field-apply-button').click();
+    await page.getByTestId('vector-dialog-header-close-button').click();
+    await expect(dialog).toBeHidden();
+}
+
+test.describe('An export waits for the vector overlay', () => {
+    // The page loads again, so that the WebSocket goes through the route.
+    async function reload(page: Page, carta: PlaywrightDevPage) {
+        await carta.goto();
+        await carta.setTestPreferences();
+        await page.evaluate(() =>
+            (window as any).app.imageViewConfigStore.setMultiPanelEnabled(
+                false,
+            ),
+        );
+    }
+
+    test('until the data that was held back arrives', async ({
+        page,
+        carta,
+        baseURL,
+    }, testInfo) => {
+        const vectors = await holdVectorOverlayData(page, baseURL!);
+        await reload(page, carta);
+        await requestVectors(page, carta);
+        await expect.poll(vectors.held, { timeout: 30_000 }).toBeGreaterThan(0);
+
+        await setVectorFormat(page, 'svg');
+        const downloadPromise = page.waitForEvent('download', {
+            timeout: 30_000,
+        });
+        await page.evaluate(() => {
+            (window as any).app.exportSvgImage(1);
+        });
+        // Nothing is exported while the overlay is incomplete.
+        await page.waitForTimeout(3000);
+        expect(
+            await page.evaluate(() => (window as any).app.isExportingImage),
+            'exporting while the overlay is held back',
+        ).toBe(true);
+
+        vectors.release();
+        const file = await downloadPromise;
+        const path = testInfo.outputPath('held-vectors.svg');
+        await file.saveAs(path);
+        // The export has the whole overlay: as many lines as an export of the overlay on the screen.
+        const after = await download(
+            page,
+            'SVG',
+            testInfo.outputPath('complete-vectors.svg'),
+        );
+        const vectorLines = (svg: string) =>
+            page.evaluate(
+                (svg) =>
+                    new DOMParser()
+                        .parseFromString(svg, 'image/svg+xml')
+                        .querySelectorAll('g[id*="vector-overlay"] line')
+                        .length,
+                svg,
+            );
+        const complete = await vectorLines(after.toString('utf8'));
+        expect(complete, 'vector lines of the overlay').toBeGreaterThan(0);
+        expect(
+            await vectorLines(await readFile(path, 'utf8')),
+            'vector lines of the export that waited',
+        ).toBe(complete);
+    });
+
+    test('and fails when the data never arrives', async ({
+        page,
+        carta,
+        baseURL,
+    }) => {
+        await holdVectorOverlayData(page, baseURL!);
+        await reload(page, carta);
+        await requestVectors(page, carta);
+        let downloads = 0;
+        page.on('download', () => downloads++);
+        await page.evaluate(() => {
+            (window as any).app.exportSvgImage(1);
+        });
+        // The export gives up when no data arrives for 30 s.
+        await expect(
+            page.locator('.bp6-toast').filter({
+                hasText:
+                    'Failed to export the image as SVG: no image data arrived for 30 s',
+            }),
+        ).toBeVisible({ timeout: 45_000 });
+        expect(
+            await page.evaluate(() => (window as any).app.isExportingImage),
+            'exporting after the failure',
+        ).toBe(false);
+        expect(downloads, 'downloads').toBe(0);
+    });
+});
+
 async function cornerAlphas(page: Page, png: Buffer) {
     return page.evaluate(async (base64) => {
         const image = new Image();
@@ -2922,5 +3101,53 @@ test.describe('Exports leave the screen and the selection alone', () => {
         expect(await cornerAlphas(page, opaque), 'PNG corner alpha').toEqual([
             255, 255, 255, 255,
         ]);
+    });
+
+    // The export background is a session preference: a workspace saved with
+    // a transparent background exports with one, whatever the user's own is.
+    test('a workspace saved with a transparent background exports with one', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        await new PreferenceStore().install(page);
+        const database = new WorkspaceDatabase();
+        await database.install(page);
+        await carta.loadImage('M17_SWex.fits');
+        await page.evaluate(() =>
+            (window as any).app.preferenceStore.setPreference(
+                'exportBackgroundColor',
+                'transparent',
+            ),
+        );
+        await save(page, database, 'transparent-background');
+
+        // Another session, of a user whose export background is automatic.
+        await openWorkspace(page, 'transparent-background', {
+            checkSave: false,
+            preferences: { exportBackgroundColor: 'auto' },
+        });
+        await settle(page);
+        expect(
+            await page.evaluate(() =>
+                (window as any).app.preferenceStore.preferences.get(
+                    'exportBackgroundColor',
+                ),
+            ),
+            "the user's own export background",
+        ).toBe('auto');
+        const exported = await exportBoth(
+            page,
+            testInfo,
+            'workspace-transparent',
+            'svg',
+        );
+        for (const [format, png] of [
+            ['PNG', exported.png],
+            ['SVG', exported.otherPng],
+        ] as const) {
+            expect
+                .soft(await cornerAlphas(page, png), `${format} corner alpha`)
+                .toEqual([0, 0, 0, 0]);
+        }
     });
 });
