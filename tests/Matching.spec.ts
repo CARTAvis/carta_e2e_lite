@@ -824,8 +824,8 @@ test.describe('Spatial Matching', () => {
         await activateRow(page, 0);
         await page.evaluate(() => {
             const store = (window as any).app.catalogStore;
-            store.activeCatalogFiles.forEach((id: number) =>
-                (window as any).app.removeCatalog(id),
+            [...store.activeCatalogFiles].forEach((id: number) =>
+                store.close(id),
             );
         });
         await expect.poll(() => totalInk(page, '#catalog-canvas')).toBe(0);
