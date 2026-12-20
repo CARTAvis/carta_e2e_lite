@@ -62,6 +62,22 @@ async function vectorPng(page: Page) {
     return Buffer.from(dataUrl.split(',')[1], 'base64');
 }
 
+async function vectorIntensityRange(page: Page) {
+    return page.evaluate(() => {
+        const frame = (window as any).app.activeFrame;
+        return {
+            config: [
+                frame.vectorOverlayConfig.intensityMin,
+                frame.vectorOverlayConfig.intensityMax,
+            ],
+            data: [
+                frame.vectorOverlayStore.intensityMin,
+                frame.vectorOverlayStore.intensityMax,
+            ],
+        };
+    });
+}
+
 test.describe('Vector Overlay', () => {
     test('Configures every dialog control and renders the output canvas', async ({
         page,
@@ -428,5 +444,70 @@ test.describe('Vector Overlay', () => {
         await expect
             .poll(() => vectorPixels(page).then((pixels) => pixels.colored))
             .toBeGreaterThan(0);
+    });
+
+    // CARTAvis/carta-frontend#2930: after angle-only vectors, vectors with
+    // intensity were drawn with one length, because the 0 to 0 range of the
+    // angle-only data was kept as if the user had set it.
+    test('Angle-only vectors leave the length range of later vectors with intensity automatic', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        const dialog = page.getByTestId('vector-dialog');
+        const angularSource = dialog.getByTestId(
+            'vector-field-angular-source-dropdown',
+        );
+        const intensitySource = dialog.getByTestId(
+            'vector-field-intensity-source-dropdown',
+        );
+        const apply = dialog.getByTestId('vector-field-apply-button');
+
+        // Reference: PA and PI applied first, the case the issue reports as
+        // working. iquv.fits has PI = sqrt(13) (1 + y/16) |spectrum|, so the
+        // automatic range is not empty and the lines differ in length.
+        await carta.goto();
+        await carta.loadImage('iquv.fits');
+        await page.getByTestId('vector-dialog-button').click();
+        await angularSource.selectOption({ label: 'Computed PA' });
+        await intensitySource.selectOption({ label: 'Computed PI' });
+        await apply.click();
+        await waitForVectorOverlay(page);
+        await expect
+            .poll(() => vectorPixels(page).then((pixels) => pixels.visible))
+            .toBeGreaterThan(0);
+        const reference = await vectorIntensityRange(page);
+        expect.soft(reference.config).toEqual([undefined, undefined]);
+        expect(reference.data[0]).toBeLessThan(reference.data[1]);
+        const referenceCanvas = await vectorPng(page);
+
+        // The issue's steps on a new page: PA only, then PA and PI.
+        await carta.goto();
+        await carta.loadImage('iquv.fits');
+        await page.getByTestId('vector-dialog-button').click();
+        await angularSource.selectOption({ label: 'Computed PA' });
+        await intensitySource.selectOption({ label: 'None' });
+        await apply.click();
+        await waitForVectorOverlay(page);
+        await expect
+            .poll(() => vectorPixels(page).then((pixels) => pixels.visible))
+            .toBeGreaterThan(0);
+        // Angle-only data has no intensity, so its automatic range is empty.
+        const angleOnly = await vectorIntensityRange(page);
+        expect(angleOnly.data).toEqual([0, 0]);
+        const angleOnlyCanvas = await vectorPng(page);
+
+        await intensitySource.selectOption({ label: 'Computed PI' });
+        await apply.click();
+        await waitForVectorOverlay(page);
+
+        // The range follows the new data, as on the reference page.
+        await expect.poll(() => vectorIntensityRange(page)).toEqual(reference);
+        // The lines get the reference lengths, not the one length of the
+        // angle-only vectors.
+        await expect.poll(() => vectorPng(page)).toEqual(referenceCanvas);
+        expect(referenceCanvas).not.toEqual(angleOnlyCanvas);
+        expect(await vectorPng(page)).toMatchSnapshot(
+            'vector-overlay-angle-then-intensity.png',
+        );
     });
 });
