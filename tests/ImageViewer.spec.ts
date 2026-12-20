@@ -213,12 +213,15 @@ test.describe('Image Viewer Controls', () => {
         const view = await page.evaluate(() => {
             const app = (window as any).app;
             const gl = document.createElement('canvas').getContext('webgl2')!;
+            const maxRenderbufferSize = gl.getParameter(
+                gl.MAX_RENDERBUFFER_SIZE,
+            ) as number;
+            // Release the probe, next to CARTA's own WebGL contexts
+            gl.getExtension('WEBGL_lose_context')?.loseContext();
             return {
                 width: app.fullViewWidth as number,
                 height: app.fullViewHeight as number,
-                maxRenderbufferSize: gl.getParameter(
-                    gl.MAX_RENDERBUFFER_SIZE,
-                ) as number,
+                maxRenderbufferSize,
             };
         });
         const getImageDataUrl = () =>
@@ -244,9 +247,10 @@ test.describe('Image Viewer Controls', () => {
 
         const tooLargeMessage =
             'The image view is too large for the browser to draw the image. Make the image view smaller.';
-        // Twice the largest WebGL drawing buffer, and well under the 2D
-        // canvas limit, so that only the WebGL limit is exceeded
-        await setViewSize(2 * view.maxRenderbufferSize, 300);
+        // Wider than the largest WebGL drawing buffer by more than the overlay
+        // padding, so that the raster is too, and close to it, so that only
+        // the WebGL limit is exceeded, not the 2D canvas limit
+        await setViewSize(view.maxRenderbufferSize + 1000, 300);
         await expect(
             page.locator('.bp6-toast').filter({ hasText: tooLargeMessage }),
         ).toBeVisible();
