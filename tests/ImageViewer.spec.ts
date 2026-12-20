@@ -197,6 +197,101 @@ test.describe('Image Viewer Controls', () => {
         );
     });
 
+    test('An image view too large for the browser warns, and its export fails with an error', async ({
+        page,
+        carta,
+    }) => {
+        // CARTAvis/carta-frontend#3109: a view larger than the WebGL drawing
+        // buffer gave a blank export, and an empty view gave "data:," or an
+        // InvalidStateError, without a message.
+        await carta.loadImage('cube.fits');
+        const raster = page.locator('#raster-canvas').first();
+        await expect
+            .poll(() => rasterRGBA(raster).then((pixel) => pixel[3]))
+            .toBe(255);
+
+        const view = await page.evaluate(() => {
+            const app = (window as any).app;
+            const gl = document.createElement('canvas').getContext('webgl2')!;
+            return {
+                width: app.fullViewWidth as number,
+                height: app.fullViewHeight as number,
+                maxRenderbufferSize: gl.getParameter(
+                    gl.MAX_RENDERBUFFER_SIZE,
+                ) as number,
+            };
+        });
+        const getImageDataUrl = () =>
+            page.evaluate(() => {
+                try {
+                    return {
+                        url: (window as any).app.getImageDataUrl('white') as
+                            string | null,
+                    };
+                } catch (error) {
+                    return { error: (error as Error).message };
+                }
+            });
+        const setViewSize = (width: number, height: number) =>
+            page.evaluate(
+                ([w, h]) => (window as any).app.setImageViewDimensions(w, h),
+                [width, height],
+            );
+        const downloads: string[] = [];
+        page.on('download', (download) =>
+            downloads.push(download.suggestedFilename()),
+        );
+
+        const tooLargeMessage =
+            'The image view is too large for the browser to draw the image. Make the image view smaller.';
+        // Twice the largest WebGL drawing buffer, and well under the 2D
+        // canvas limit, so that only the WebGL limit is exceeded
+        await setViewSize(2 * view.maxRenderbufferSize, 300);
+        await expect(
+            page.locator('.bp6-toast').filter({ hasText: tooLargeMessage }),
+        ).toBeVisible();
+        expect(await getImageDataUrl()).toEqual({ error: tooLargeMessage });
+
+        await page.evaluate(() => (window as any).app.exportImage(1));
+        await expect(
+            page.locator('.bp6-toast').filter({
+                hasText: `Failed to export the image. ${tooLargeMessage}`,
+            }),
+        ).toBeVisible();
+        await expect
+            .poll(() =>
+                page.evaluate(() => (window as any).app.isExportingImage),
+            )
+            .toBe(false);
+        expect(downloads).toEqual([]);
+
+        await setViewSize(view.width, 0);
+        expect(await getImageDataUrl()).toEqual({
+            // A canvas size is a whole number of pixels
+            error: `The image view (${Math.floor(view.width)} × 0 pixels) is empty.`,
+        });
+
+        // A view that fits draws and encodes the image again
+        await setViewSize(view.width, view.height);
+        await expect
+            .poll(() =>
+                page.evaluate(() => (window as any).app.isRasterCanvasTooLarge),
+            )
+            .toBe(false);
+        await expect
+            .poll(() => rasterRGBA(raster).then((pixel) => pixel[3]))
+            .toBe(255);
+        const { url } = (await getImageDataUrl()) as { url: string };
+        expect(url).toMatch(/^data:image\/png;base64,/);
+        const size = await page.evaluate(async (src) => {
+            const image = new Image();
+            image.src = src;
+            await image.decode();
+            return [image.width, image.height];
+        }, url);
+        expect(size).toEqual([Math.floor(view.width), Math.floor(view.height)]);
+    });
+
     test('Viewer matching controls spatial and spectral alignment', async ({
         page,
         carta,
