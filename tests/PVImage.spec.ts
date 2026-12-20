@@ -1006,6 +1006,51 @@ test.describe('PV Preview', () => {
         await expect(preview).toBeVisible({ timeout: 10_000 });
     });
 
+    test('Region List follows the cursor in the preview', async ({ page }) => {
+        await previewButton(page).click();
+        const preview = previewWidget(page);
+        await expect(preview).toBeVisible({ timeout: 30_000 });
+        // Opening the preview puts it in front, so the Region List lists its regions.
+        await expect
+            .poll(() =>
+                page.evaluate(() => (window as any).app.activeFrame?.isPreview),
+            )
+            .toBe(true);
+        await page.getByTestId('region-list-0-header-title').click();
+        const cursorRow = page
+            .getByTestId('region-list-table')
+            .getByTestId('region-list-table-row-1');
+        await expect(cursorRow).toBeVisible();
+
+        // The pixel under the mouse, from the preview's cursor info
+        const hoveredPixel = () =>
+            page.evaluate(() => {
+                const pos = (window as any).app.activeFrame.cursorInfo
+                    ?.posImageSpace;
+                return pos
+                    ? { x: Math.round(pos.x), y: Math.round(pos.y) }
+                    : null;
+            });
+        const stage = preview.locator(
+            '.region-stage > .konvajs-content > canvas',
+        );
+        const box = (await stage.boundingBox())!;
+        let previous = await hoveredPixel();
+        // The preview is a few pixels wide, so the mouse moves along the spectral axis only.
+        for (const fy of [0.3, 0.6]) {
+            await stage.hover({
+                position: { x: box.width * 0.3, y: box.height * fy },
+            });
+            await expect.poll(() => hoveredPixel()).not.toEqual(previous);
+            const hovered = (await hoveredPixel())!;
+            // The pixel center of the cursor region follows the mouse.
+            await expect(cursorRow).toContainText(
+                `(${hovered.x.toFixed(1)}, ${hovered.y.toFixed(1)})`,
+            );
+            previous = hovered;
+        }
+    });
+
     test('Restarted preview applies width and axes order', async ({ page }) => {
         await previewButton(page).click();
         const preview = previewWidget(page);
