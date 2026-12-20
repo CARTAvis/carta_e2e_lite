@@ -357,6 +357,55 @@ async function expectClipAndGray(
         .toBeLessThanOrEqual(3);
 }
 
+test('Gamma keyboard steps preserve the precision of the rendered scaling parameter', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    const warnings: string[] = [];
+    page.on('console', (message) => {
+        if (
+            message
+                .text()
+                .includes('[Blueprint] <NumericInput> controlled value')
+        ) {
+            warnings.push(message.text());
+        }
+    });
+    const content = await openRenderConfig(page);
+    await content.getByRole('button', { name: 'Linear' }).click();
+    await page.getByRole('menuitem', { name: 'Gamma' }).click();
+    const input = content
+        .locator('.scaling-parameter-control')
+        .getByRole('spinbutton');
+    await input.fill('0.123456');
+    await input.press('ArrowUp');
+    expect.soft(warnings).toEqual([]);
+    await expect(input).toHaveValue('0.223456');
+    await input.blur();
+    await expect
+        .poll(() =>
+            page.evaluate(
+                () => (window as any).app.activeFrame.renderConfig.gamma,
+            ),
+        )
+        .toBe(0.223456);
+
+    const histogram = expectedHistogram(pixels(cubeValue, [0]), 16);
+    const low = percentile(histogram, 1);
+    const high = percentile(histogram, 99);
+    const gray = 255 * ((cubeValue(2, 5, 0) - low) / (high - low)) ** 0.223456;
+    await expect
+        .poll(async () => {
+            const [r, g, b] = await renderedPixelRgb(page, 2, 5);
+            return Math.max(
+                ...[r, g, b].map((channel) => Math.abs(channel - gray)),
+            );
+        })
+        .toBeLessThanOrEqual(3);
+});
+
 test.describe('Cube Histograms', () => {
     test('Stokes cube histograms are computed per Stokes plane and drive the clip range', async ({
         page,
