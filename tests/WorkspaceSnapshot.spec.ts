@@ -1115,13 +1115,14 @@ test.describe('Workspace snapshot of generated images, panels and settings', () 
                     toNode: tabsetId,
                     location: 'center',
                     index: -1,
-                    select: true,
+                    select: false,
                 },
             });
             app.widgetsStore.removeFloatingWidget(config.id, true);
             // Starting the preview put it in front. Put the cube back in front.
             app.updateActiveImageByFrame(app.frames[0]);
         });
+        await expect(previewWidget(page)).toBeHidden();
         const componentIds = (layout: any) => {
             const ids: string[] = [];
             const visit = (node: any) => {
@@ -1158,6 +1159,13 @@ test.describe('Workspace snapshot of generated images, panels and settings', () 
         await openWorkspace(page);
 
         expect(await workspaceWarnings(page)).toEqual([]);
+        // Recomputing the preview must leave the saved image tab selected.
+        await expect(page.locator('.region-stage').first()).toBeVisible();
+        await expect(previewWidget(page)).toBeHidden();
+        await page
+            .locator('.flexlayout__tab_button')
+            .filter({ hasText: 'PV Preview Viewer' })
+            .click();
         await expect(previewWidget(page)).toBeVisible({ timeout: 30_000 });
         // The viewer is docked where it was, shows the preview, and does not open a floating viewer too.
         const viewer = await onApp(page, (app) => {
