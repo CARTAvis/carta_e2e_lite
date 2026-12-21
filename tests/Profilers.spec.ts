@@ -3180,6 +3180,7 @@ for (const mode of ['Steps', 'Lines']) {
         const canvas = plot.locator('canvas[role="img"]');
         await expect(canvas).toBeVisible();
         await waitForPaint(page);
+        await expect(plot).toHaveScreenshot(`isolated-peak-${mode}.png`);
         const result = await canvas.evaluate((canvas: HTMLCanvasElement) => {
             let fiber = (canvas as any)[
                 Object.keys(canvas).find((key) =>
@@ -3210,7 +3211,7 @@ for (const mode of ['Steps', 'Lines']) {
                 }
                 return false;
             }
-            return {
+            const result = {
                 data: chart.data.datasets[0].data.slice(6, 9).map((p) => p.y),
                 control: blueAt(12, 4),
                 peak: blueAt(7, 5),
@@ -3224,14 +3225,20 @@ for (const mode of ['Steps', 'Lines']) {
                     blueAt(8, 4),
                 ],
             };
+            // Show the same samples across 16,384 X positions. A subpixel
+            // step must remain visible even when zoomed all the way out.
+            chart.options.scales.x.min = -8192;
+            chart.options.scales.x.max = 8192;
+            chart.update('none');
+            return { ...result, zoomedOutPeak: blueAt(7, 5) };
         });
         expect(result).toEqual({
+            zoomedOutPeak: true,
             data: [NaN, 5, NaN],
             control: true,
             peak: true,
             shoulders: [mode === 'Steps', mode === 'Steps'],
             gaps: [false, false, false, false],
         });
-        await expect(plot).toHaveScreenshot(`isolated-peak-${mode}.png`);
     });
 }
