@@ -96,6 +96,34 @@ preferencesTest(
 );
 
 preferencesTest(
+    'does not scroll the tab list horizontally',
+    async ({ page }) => {
+        const preferences = dialog(page);
+        await waitForFinalSize(preferences);
+        const tabs = preferences.getByRole('tablist');
+        // A label wider than the list, as fonts or a vertical scrollbar can make it.
+        await page.addStyleTag({
+            content:
+                '.preference-dialog .bp6-tab-list > .bp6-tab[aria-selected="true"] { transform: translateX(20px); }',
+        });
+        expect(
+            await tabs.evaluate(
+                (element) => element.scrollWidth - element.clientWidth,
+            ),
+        ).toBeGreaterThan(0);
+        await tabs.hover();
+        await page.mouse.wheel(100, 0);
+        await page.evaluate(
+            () =>
+                new Promise((resolve) =>
+                    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+                ),
+        );
+        expect(await tabs.evaluate((element) => element.scrollLeft)).toBe(0);
+    },
+);
+
+preferencesTest(
     'scrolls the tabs and settings independently',
     async ({ page }) => {
         const preferences = dialog(page);
