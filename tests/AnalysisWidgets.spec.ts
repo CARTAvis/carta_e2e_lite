@@ -404,6 +404,20 @@ test('Gamma keyboard steps preserve the precision of the rendered scaling parame
             );
         })
         .toBeLessThanOrEqual(3);
+
+    // Alt+Arrow keeps the gamma minor step of 0.01, not the finer step that
+    // the input needs to show all the digits.
+    await input.press('Alt+ArrowUp');
+    await expect(input).toHaveValue('0.233456');
+    await input.blur();
+    await expect
+        .poll(() =>
+            page.evaluate(
+                () => (window as any).app.activeFrame.renderConfig.gamma,
+            ),
+        )
+        .toBe(0.233456);
+    expect(warnings).toEqual([]);
 });
 
 test.describe('Cube Histograms', () => {
