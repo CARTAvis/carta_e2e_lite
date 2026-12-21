@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '../fixtures';
 import { PlaywrightDevPage } from '../utilities';
 
@@ -89,6 +90,90 @@ async function waitForContours(page: Page, count: number, index = 0) {
     const state = await contour(page, index);
     expect(state.levels).toHaveLength(count);
     expect(state.vertices).toBeGreaterThan(0);
+}
+
+// contour-dashes.fits from test_data/create-contour-dashes.mjs: pixel (x, y)
+// holds y, so the level 11.5 is a straight line across the image.
+const dashImage = { width: 96, height: 24, level: 11.5 };
+
+type Dashes = { dash: number; period: number; count: number };
+
+// Measures the dashes of the green contour along the row of an image where it
+// covers the most pixels. A pixel is part of the contour when it is clearly
+// greener than gray, so the gray raster under it never counts. A line one
+// pixel thick is drawn at half opacity, so any opacity counts. The first and
+// last dashes can be cut by the ends of the line, so only the dashes between
+// them are measured. Lengths are divided by `scale`, the device pixels per
+// screen pixel of the image.
+async function measureDashes(
+    page: Page,
+    source: { png: string } | { selector: string },
+    scale: number,
+): Promise<Dashes> {
+    const runs = await page.evaluate(async (source) => {
+        let canvas: HTMLCanvasElement;
+        if ('png' in source) {
+            const image = new Image();
+            image.src = `data:image/png;base64,${source.png}`;
+            await image.decode();
+            canvas = document.createElement('canvas');
+            canvas.width = image.width;
+            canvas.height = image.height;
+            canvas.getContext('2d')!.drawImage(image, 0, 0);
+        } else {
+            const viewer = document.querySelector(
+                source.selector,
+            ) as HTMLCanvasElement;
+            canvas = document.createElement('canvas');
+            canvas.width = viewer.width;
+            canvas.height = viewer.height;
+            canvas.getContext('2d')!.drawImage(viewer, 0, 0);
+        }
+        const { width, height } = canvas;
+        const data = canvas
+            .getContext('2d')!
+            .getImageData(0, 0, width, height).data;
+        const isContour = (x: number, y: number) => {
+            const i = 4 * (y * width + x);
+            const [r, g, b, a] = [
+                data[i],
+                data[i + 1],
+                data[i + 2],
+                data[i + 3],
+            ];
+            return a > 0 && g - r > 20 && g - b > 10;
+        };
+        let bestRow = 0;
+        let bestCount = -1;
+        for (let y = 0; y < height; y++) {
+            let count = 0;
+            for (let x = 0; x < width; x++) if (isContour(x, y)) count++;
+            if (count > bestCount) [bestRow, bestCount] = [y, count];
+        }
+        const runs: Array<[number, number]> = [];
+        let start = -1;
+        for (let x = 0; x <= width; x++) {
+            const on = x < width && isContour(x, bestRow);
+            if (on && start < 0) start = x;
+            if (!on && start >= 0) {
+                runs.push([start, x - start]);
+                start = -1;
+            }
+        }
+        return runs;
+    }, source);
+    const inner = runs.slice(1, -1);
+    const median = (values: number[]) => {
+        const sorted = [...values].sort((a, b) => a - b);
+        return sorted[Math.floor(sorted.length / 2)];
+    };
+    return {
+        dash: median(inner.map(([, length]) => length)) / scale,
+        period:
+            median(inner.slice(1).map(([start], i) => start - inner[i][0])) /
+            scale,
+        count: inner.length,
+    };
 }
 
 test.describe('Contours', () => {
@@ -946,5 +1031,113 @@ test.describe('Contours', () => {
         await closeDialog(page);
         await expect.poll(() => contourPixels(page)).not.toBe(blockPixels);
         await expect(viewer(page)).toHaveScreenshot('contour-gaussian.png');
+    });
+
+    test('Exports keep the dashes of the screen at every resolution', async ({
+        page,
+    }, testInfo) => {
+        // Issue CARTAvis/carta-frontend#3152: the dash length was scaled by the
+        // export resolution twice, through the zoom level and the pixel ratio.
+        // At zoom 4 the 200% export drew dashes twice as long as the screen,
+        // and the 400% export drew them 4/3 as long.
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('contour-dashes.fits');
+        await page.evaluate(({ width, height }) => {
+            const app = (window as any).app;
+            app.overlaySettings.grid.setVisible(false);
+            const frame = app.frames[0];
+            frame.renderConfig.setColorMap('gray');
+            frame.setZoom(4);
+            frame.setCenter(width / 2, height / 2);
+        }, dashImage);
+        await expect
+            .poll(() =>
+                page.evaluate(() => (window as any).app.frames[0].zoomLevel),
+            )
+            .toBe(4);
+
+        await openDialog(page);
+        const input = dialog(page)
+            .getByTestId('contour-config-level-input-form')
+            .locator('input');
+        await input.fill(String(dashImage.level));
+        await input.press('Enter');
+        await expect(tags(page)).toHaveCount(1);
+        await dialog(page)
+            .getByTestId('contour-dailog-styling-tab-title')
+            .click();
+        const style = dialog(page).getByRole('tabpanel', { name: 'Styling' });
+        await style
+            .getByRole('button', { name: /^(None|Negative only|Dashed)$/ })
+            .click();
+        await page
+            .getByRole('menuitem', { name: 'Dashed', exact: true })
+            .click();
+        await expect(
+            style.getByRole('button', { name: 'Dashed', exact: true }),
+        ).toBeVisible();
+        await dialog(page).getByTestId('contour-config-apply-button').click();
+        await waitForContours(page, 1);
+        await closeDialog(page);
+        expect(await contour(page)).toMatchObject({
+            levels: [dashImage.level],
+            dashMode: 'Dashed',
+        });
+
+        const devicePixelRatio = await page.evaluate(
+            () => window.devicePixelRatio,
+        );
+        // Wait until the screen shows the dashed line.
+        await expect
+            .poll(
+                async () =>
+                    (
+                        await measureDashes(
+                            page,
+                            { selector: '#contour-canvas' },
+                            devicePixelRatio,
+                        )
+                    ).count,
+            )
+            .toBeGreaterThanOrEqual(4);
+        const screen = await measureDashes(
+            page,
+            { selector: '#contour-canvas' },
+            devicePixelRatio,
+        );
+        // The line is 95 image pixels, 380 screen pixels at zoom 4, so it
+        // holds several whole dashes, each shorter than its period.
+        expect(screen.dash).toBeGreaterThan(0);
+        expect(screen.dash).toBeLessThan(screen.period);
+
+        for (const [label, ratio] of [
+            ['Normal (100%)', 1],
+            ['High (200%)', 2],
+            ['Highest (400%)', 4],
+        ] as const) {
+            await page.getByTestId('export-image-view-button').click();
+            const download = page.waitForEvent('download');
+            await page.getByRole('menuitem', { name: label }).click();
+            const path = testInfo.outputPath(`contour-dashes-${ratio}.png`);
+            await (await download).saveAs(path);
+            const png = (await readFile(path)).toString('base64');
+            const exported = await measureDashes(
+                page,
+                { png },
+                devicePixelRatio * ratio,
+            );
+            // An anti-aliased dash end adds up to one device pixel at each
+            // end, which is at most 2 screen pixels at 100%.
+            expect(exported.count, label).toBeGreaterThanOrEqual(4);
+            expect(
+                Math.abs(exported.dash - screen.dash),
+                `${label} dash ${exported.dash} vs screen ${screen.dash}`,
+            ).toBeLessThanOrEqual(2);
+            expect(
+                Math.abs(exported.period - screen.period),
+                `${label} period ${exported.period} vs screen ${screen.period}`,
+            ).toBeLessThanOrEqual(1);
+        }
     });
 });
