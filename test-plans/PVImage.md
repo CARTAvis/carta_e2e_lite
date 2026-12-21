@@ -1,6 +1,6 @@
 # PVImage test plan
 
-**Source:** [`tests/PVImage.spec.ts`](../tests/PVImage.spec.ts) · **Cases:** 25
+**Source:** [`tests/PVImage.spec.ts`](../tests/PVImage.spec.ts) · **Cases:** 26
 
 PV generator validation, output, preview and cancellation.
 
@@ -40,6 +40,7 @@ PV generator validation, output, preview and cancellation.
 | Rebin controls retain preview eligibility                    | Set the supported size limit and increment XY and Z rebin.                         | Both values become 2 and preview stays enabled.                                                                                                 |
 | Generate a preview within a rectangle region                 | Select a line cut and rectangle preview region.                                    | Preview remains eligible and renders.                                                                                                           |
 | Generate a full PV image while preview remains open          | Generate a full image with preview active.                                         | A full PV frame appears and preview remains open.                                                                                               |
+| PV preview renders all slices without repeating adjacent pixels | Open un-downsampled PV previews of `HD163296_13CO_2-1_subimage.fits` (110 channels) and `M17_SWex.fits` (25 channels, default `115x25` and transposed `25x115`), apply linear grayscale, and compare every finite rendered canvas pixel with `previewPVRasterData`. | Every pixel matches the expected grayscale value (within 8-bit quantization tolerance), and no row or column whose underlying data differs from its neighbor renders identically to it. |
 
 ## Run
 
