@@ -197,6 +197,45 @@ test.describe('Image Viewer Controls', () => {
         );
     });
 
+    test('Export rejects an unavailable image or panel canvas', async ({
+        page,
+        carta,
+    }) => {
+        await carta.loadImage('cube.fits');
+        const raster = page.locator('#raster-canvas').first();
+        await expect
+            .poll(() => rasterRGBA(raster).then((pixel) => pixel[3]))
+            .toBe(255);
+
+        // Fail only the selected 2D context during synchronous composition.
+        const results = await page.evaluate(() => {
+            const app = (window as any).app;
+            const proto = HTMLCanvasElement.prototype;
+            const original = proto.getContext;
+            return [1, 2, 0].map((failAt) => {
+                let count = 0;
+                proto.getContext = new Proxy(original, {
+                    apply(target, canvas, args) {
+                        if (args[0] === '2d' && ++count === failAt) return null;
+                        return Reflect.apply(target, canvas, args);
+                    },
+                });
+                try {
+                    return app.getImageDataUrl('white')?.slice(0, 22);
+                } catch (error) {
+                    return (error as Error).message;
+                } finally {
+                    proto.getContext = original;
+                }
+            });
+        });
+        expect(results).toEqual([
+            'The browser could not create the image canvas.',
+            'The browser could not create the image panel canvas.',
+            'data:image/png;base64,',
+        ]);
+    });
+
     test('An image view too large for the browser warns, and its export fails with an error', async ({
         page,
         carta,
