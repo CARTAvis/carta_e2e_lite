@@ -2778,12 +2778,17 @@ test.describe('Hidden text in a channel map is left out, and the layout follows'
 // The alpha of each corner pixel of a PNG.
 /**
  * Holds back the vector overlay data that the backend sends, from the next
- * page load on, until `release` sends it on.
+ * page load on, until `release` sends it on. With `isHolding` false, the data
+ * passes until `hold` is called.
  */
-async function holdVectorOverlayData(page: Page, baseURL: string) {
+async function holdVectorOverlayData(
+    page: Page,
+    baseURL: string,
+    isHolding = true,
+) {
     const held: (string | Buffer)[] = [];
     let send: (message: string | Buffer) => void = () => {};
-    let holding = true;
+    let holding = isHolding;
     await page.routeWebSocket(
         new RegExp(`localhost:${new URL(baseURL).port}/`),
         (ws) => {
@@ -2801,11 +2806,64 @@ async function holdVectorOverlayData(page: Page, baseURL: string) {
     );
     return {
         held: () => held.length,
+        hold: () => {
+            holding = true;
+        },
         release: () => {
             holding = false;
             held.splice(0).forEach((message) => send(message));
         },
     };
+}
+
+/**
+ * Starts an SVG export while the vector overlay data is held back, checks that
+ * it waits, releases the data, and checks that the export has the whole overlay.
+ */
+async function expectExportToWait(
+    page: Page,
+    vectors: Awaited<ReturnType<typeof holdVectorOverlayData>>,
+    testInfo: TestInfo,
+    name: string,
+) {
+    await setVectorFormat(page, 'svg');
+    const downloadPromise = page.waitForEvent('download', {
+        timeout: 30_000,
+    });
+    await page.evaluate(() => {
+        (window as any).app.exportSvgImage(1);
+    });
+    // Nothing is exported while the overlay is incomplete.
+    await page.waitForTimeout(3000);
+    expect(
+        await page.evaluate(() => (window as any).app.isExportingImage),
+        'exporting while the overlay is held back',
+    ).toBe(true);
+
+    vectors.release();
+    const file = await downloadPromise;
+    const path = testInfo.outputPath(`${name}.svg`);
+    await file.saveAs(path);
+    // The export has the whole overlay: as many lines as an export of the overlay on the screen.
+    const after = await download(
+        page,
+        'SVG',
+        testInfo.outputPath(`${name}-complete.svg`),
+    );
+    const vectorLines = (svg: string) =>
+        page.evaluate(
+            (svg) =>
+                new DOMParser()
+                    .parseFromString(svg, 'image/svg+xml')
+                    .querySelectorAll('g[id*="vector-overlay"] line').length,
+            svg,
+        );
+    const complete = await vectorLines(after.toString('utf8'));
+    expect(complete, 'vector lines of the overlay').toBeGreaterThan(0);
+    expect(
+        await vectorLines(await readFile(path, 'utf8')),
+        'vector lines of the export that waited',
+    ).toBe(complete);
 }
 
 // Opens the polarization cube and asks for its vector overlay, without waiting for it.
@@ -2849,45 +2907,45 @@ test.describe('An export waits for the vector overlay', () => {
         await requestVectors(page, carta);
         await expect.poll(vectors.held, { timeout: 30_000 }).toBeGreaterThan(0);
 
-        await setVectorFormat(page, 'svg');
-        const downloadPromise = page.waitForEvent('download', {
-            timeout: 30_000,
-        });
-        await page.evaluate(() => {
-            (window as any).app.exportSvgImage(1);
-        });
-        // Nothing is exported while the overlay is incomplete.
-        await page.waitForTimeout(3000);
-        expect(
-            await page.evaluate(() => (window as any).app.isExportingImage),
-            'exporting while the overlay is held back',
-        ).toBe(true);
+        await expectExportToWait(page, vectors, testInfo, 'held-vectors');
+    });
 
-        vectors.release();
-        const file = await downloadPromise;
-        const path = testInfo.outputPath('held-vectors.svg');
-        await file.saveAs(path);
-        // The export has the whole overlay: as many lines as an export of the overlay on the screen.
-        const after = await download(
-            page,
-            'SVG',
-            testInfo.outputPath('complete-vectors.svg'),
-        );
-        const vectorLines = (svg: string) =>
+    test('applied again after it was cleared', async ({
+        page,
+        carta,
+        baseURL,
+    }, testInfo) => {
+        const vectors = await holdVectorOverlayData(page, baseURL!, false);
+        await reload(page, carta);
+        await requestVectors(page, carta);
+        const progress = () =>
             page.evaluate(
-                (svg) =>
-                    new DOMParser()
-                        .parseFromString(svg, 'image/svg+xml')
-                        .querySelectorAll('g[id*="vector-overlay"] line')
-                        .length,
-                svg,
+                () =>
+                    (window as any).app.activeFrame.vectorOverlayStore.progress,
             );
-        const complete = await vectorLines(after.toString('utf8'));
-        expect(complete, 'vector lines of the overlay').toBeGreaterThan(0);
-        expect(
-            await vectorLines(await readFile(path, 'utf8')),
-            'vector lines of the export that waited',
-        ).toBe(complete);
+        await expect.poll(progress, { timeout: 30_000 }).toBe(1);
+        const dialog = page.getByTestId('vector-dialog');
+        await page.getByTestId('vector-dialog-button').click();
+        await expect(dialog).toBeVisible();
+        await dialog.getByTestId('vector-field-clear-button').click();
+        // The backend answers the clear with an empty message at progress 1.
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () =>
+                        (window as any).app.activeFrame.vectorOverlayStore.tiles
+                            .length,
+                ),
+            )
+            .toBe(0);
+        await page.waitForTimeout(1000);
+
+        vectors.hold();
+        await dialog.getByTestId('vector-field-apply-button').click();
+        await page.getByTestId('vector-dialog-header-close-button').click();
+        await expect(dialog).toBeHidden();
+        await expect.poll(vectors.held, { timeout: 30_000 }).toBeGreaterThan(0);
+        await expectExportToWait(page, vectors, testInfo, 'reapplied-vectors');
     });
 
     test('and fails when the data never arrives', async ({
@@ -3149,5 +3207,25 @@ test.describe('Exports leave the screen and the selection alone', () => {
                 .soft(await cornerAlphas(page, png), `${format} corner alpha`)
                 .toEqual([0, 0, 0, 0]);
         }
+        // The Preferences dialog marks the export background where it shows it,
+        // in the Render Configuration tab.
+        await page.getByTestId('preference-dialog-button').click();
+        const preferences = page.getByRole('dialog', {
+            name: 'Preferences',
+            exact: true,
+        });
+        await expect(preferences).toBeVisible();
+        await preferences
+            .getByRole('tab', { name: /^Render Configuration/ })
+            .click();
+        await expect(
+            preferences
+                .locator('.bp6-form-group', { hasText: 'Export background' })
+                .getByTestId('preference-dialog-session-marker'),
+        ).toBeVisible();
+        await expect(
+            page.getByTestId('preference-dialog-session-hidden'),
+            'workspace values listed as in other widgets and dialogs',
+        ).toHaveCount(0);
     });
 });

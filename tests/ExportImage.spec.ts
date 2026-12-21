@@ -407,3 +407,61 @@ for (const format of ['SVG', 'PDF'] as const) {
         await expect(menu).toHaveCount(0);
     });
 }
+
+// An export waits for the canvas to be still, which it never is while an
+// animation plays, so the export is refused until the animation stops.
+test('an image cannot be exported while an animation plays', async ({
+    page,
+    carta,
+}, testInfo) => {
+    await carta.loadImage('cube.fits');
+    // The Animator is a hidden tab in this layout, so play from its store.
+    const isPlaying = () =>
+        page.evaluate(
+            () => (window as any).app.animatorStore.isAnimationActive,
+        );
+    await page.evaluate(() => {
+        (window as any).app.animatorStore.startAnimation();
+    });
+    await expect.poll(isPlaying).toBe(true);
+    try {
+        await carta.openMenu('File');
+        const exportItem = page
+            .locator('.bp6-menu-item')
+            .filter({ hasText: 'Export Image' })
+            .first();
+        await expect(exportItem).toHaveClass(/bp6-disabled/);
+        await exportItem.hover();
+        await page.waitForTimeout(500);
+        await expect(
+            page.getByRole('button', { name: 'PNG', exact: true }),
+        ).toHaveCount(0);
+        await page
+            .locator('.root-menu')
+            .getByText('File', { exact: true })
+            .click();
+        // A script gets an error, and the user a message.
+        const error = await page.evaluate(() =>
+            (window as any).app.exportImage(1).then(
+                () => '',
+                (error: Error) => error.message,
+            ),
+        );
+        expect(error).toBe('Stop the animation to export the image.');
+        await expect(
+            page.locator('.bp6-toast').filter({
+                hasText:
+                    'Failed to export the image as PNG: Stop the animation to export the image.',
+            }),
+        ).toBeVisible();
+        expect(
+            await page.evaluate(() => (window as any).app.isExportingImage),
+        ).toBe(false);
+    } finally {
+        await page.evaluate(() =>
+            (window as any).app.animatorStore.stopAnimation(),
+        );
+    }
+    await expect.poll(isPlaying).toBe(false);
+    await exportVia(page, 'PNG', testInfo.outputPath('after-animation.png'));
+});

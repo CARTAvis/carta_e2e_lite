@@ -354,7 +354,7 @@ preferencesTest.describe('Preferences', () => {
             );
             await toggle(
                 page,
-                'Transparent image background',
+                'Transparent plot background',
                 'transparentImageBackground',
                 true,
             );
