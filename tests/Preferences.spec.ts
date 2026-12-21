@@ -1451,7 +1451,7 @@ preferencesTest.describe('Preferences', () => {
 
     preferencesTest(
         'PV preview size converts between MB and GB without changing the saved limit',
-        async ({ page }) => {
+        async ({ page, saved }) => {
             await tab(page, 'Performance');
             await numeric(
                 page,
@@ -1472,6 +1472,44 @@ preferencesTest.describe('Preferences', () => {
             await group.locator('select').selectOption('GB');
             await expect(group.locator('input')).toHaveValue('0.75');
             await stored(page, 'pvPreviewCubeSizeLimit', 0.75);
+
+            await group.locator('select').selectOption('MB');
+            await expect(group.locator('input')).toHaveValue('750');
+            await group.locator('input').fill('812.5');
+            await group.locator('input').press('Tab');
+            await stored(page, 'pvPreviewCubeSizeLimit', 0.8125);
+            await expect.poll(() => saved.pvPreviewCubeSizeLimit).toBe(0.8125);
+            await group.locator('select').selectOption('GB');
+            await expect(group.locator('input')).toHaveValue('0.8125');
+            await stored(page, 'pvPreviewCubeSizeLimit', 0.8125);
+        },
+    );
+
+    preferencesTest(
+        'PV preview size keeps the last edit when switching units immediately',
+        async ({ page, saved }) => {
+            await tab(page, 'Performance');
+            const group = field(page, 'PV preview cube size limit');
+            // Dispatch both edits and the unit switch within the 100 ms throttle window.
+            await group.evaluate((element) => {
+                const input = element.querySelector('input')!;
+                const select = element.querySelector('select')!;
+                const setValue = Object.getOwnPropertyDescriptor(
+                    HTMLInputElement.prototype,
+                    'value',
+                )!.set!;
+                input.focus();
+                for (const value of ['0.5', '0.56']) {
+                    setValue.call(input, value);
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+                input.blur();
+                select.value = 'MB';
+                select.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+            await expect(group.locator('input')).toHaveValue('560');
+            await stored(page, 'pvPreviewCubeSizeLimit', 0.56);
+            await expect.poll(() => saved.pvPreviewCubeSizeLimit).toBe(0.56);
         },
     );
 
