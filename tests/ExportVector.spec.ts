@@ -714,9 +714,20 @@ const colorbarArea = (view: Layout, maxRatio = VIEW_LIMIT): Check => ({
     maxRatio,
 });
 
-// Imports catalog-sky.vot over catalog-image.fits and plots its sources.
-async function plotCatalog(page: Page, carta: PlaywrightDevPage) {
-    await carta.loadImage('catalogs/catalog-image.fits');
+// Imports a catalog over an image and plots its sources: by default,
+// catalog-sky.vot over catalog-image.fits, with four of its five sources inside
+// the 16 by 16 image.
+async function plotCatalog(
+    page: Page,
+    carta: PlaywrightDevPage,
+    {
+        image = 'catalog-image.fits',
+        catalog = 'catalog-sky.vot',
+        sources = 4,
+        imageSize = 16,
+    } = {},
+) {
+    await carta.loadImage(`catalogs/${image}`);
     await carta.selectMenuItem('File', 'Import Catalog');
     const dialog = page.getByTestId('file-browser-dialog');
     await dialog.locator('.edit-path-button').click();
@@ -728,28 +739,27 @@ async function plotCatalog(page: Page, carta: PlaywrightDevPage) {
     const filter = dialog.getByRole('textbox', {
         name: 'Filter by filename with fuzzy',
     });
-    await filter.fill('catalog-sky.vot');
+    await filter.fill(catalog);
     await filter.press('Enter');
-    await dialog.getByText('catalog-sky.vot', { exact: true }).first().click();
+    await dialog.getByText(catalog, { exact: true }).first().click();
     await dialog
         .getByRole('button', { name: 'Load catalog', exact: true })
         .click();
     await expect(dialog).toBeHidden();
     await page.getByTestId('catalog-plot-button').click();
-    // Four of the five sources are inside the 16 by 16 image.
     await expect
         .poll(() =>
-            page.evaluate(() => {
+            page.evaluate((size) => {
                 const store = (window as any).app.catalogStore;
                 const id = store.activeCatalogFiles.at(-1);
                 const { x, y } = store.catalogGLData.get(id) ?? {};
                 return Array.from((x ?? []) as Float32Array).filter(
                     (value, i) =>
-                        value >= 0 && value < 16 && y[i] >= 0 && y[i] < 16,
+                        value >= 0 && value < size && y[i] >= 0 && y[i] < size,
                 ).length;
-            }),
+            }, imageSize),
         )
-        .toBe(4);
+        .toBe(sources);
     await carta.closeWidget('catalog-overlay');
 }
 
@@ -1412,6 +1422,52 @@ test.describe('Vector export matches the screen', () => {
         await compareScene(page, testInfo, 'catalog-contours', (view) => [
             shaderArea(view),
         ]);
+    });
+
+    // In angular size mode, the screen hides a source without a size, and an
+    // ellipse without a minor size.
+    test('catalog sources that the screen hides are not exported', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        await plotCatalog(page, carta, {
+            image: 'catalog-angular-size-image.fits',
+            catalog: 'catalog-angular-nan.vot',
+            sources: 3,
+            imageSize: Infinity,
+        });
+        const plotted = await page.evaluate(() => {
+            const display = [
+                ...(
+                    window as any
+                ).app.catalogStore.catalogDisplayStores.values(),
+            ][0];
+            display.setCatalogDisplayMode('Angular size');
+            display.setCatalogShape(11);
+            display.setSizeMap('MajorAxis');
+            display.setSizeMinorMap('MinorAxis');
+            const isPlotted = display.getPlottedSourcePredicate();
+            return [0, 1, 2].filter((index) => !isPlotted || isPlotted(index))
+                .length;
+        });
+        expect(plotted, 'sources on the screen').toBe(1);
+        await settle(page);
+        const svg = await download(
+            page,
+            'SVG',
+            testInfo.outputPath('hidden-sources.svg'),
+        );
+        expect(
+            await page.evaluate(
+                (svg) =>
+                    new DOMParser()
+                        .parseFromString(svg, 'image/svg+xml')
+                        .querySelectorAll('g[id*="catalog-overlay"] > *')
+                        .length,
+                svg.toString('utf8'),
+            ),
+            'sources in the SVG',
+        ).toBe(1);
     });
 
     test('catalog markers are drawn above contours, as on the screen', async ({
@@ -2776,14 +2832,19 @@ test.describe('Hidden text in a channel map is left out, and the layout follows'
 });
 
 // The alpha of each corner pixel of a PNG.
+// The event types of the backend messages that the tests hold back.
+const VECTOR_OVERLAY_TILE_DATA = 82;
+const CONTOUR_IMAGE_DATA = 46;
+
 /**
- * Holds back the vector overlay data that the backend sends, from the next
- * page load on, until `release` sends it on. With `isHolding` false, the data
- * passes until `hold` is called.
+ * Holds back the backend messages of the given type, from the next page load
+ * on, until `release` sends them on. With `isHolding` false, the messages pass
+ * until `hold` is called.
  */
-async function holdVectorOverlayData(
+async function holdMessages(
     page: Page,
     baseURL: string,
+    messageType: number,
     isHolding = true,
 ) {
     const held: (string | Buffer)[] = [];
@@ -2795,11 +2856,10 @@ async function holdVectorOverlayData(
             const server = ws.connectToServer();
             send = (message) => ws.send(message);
             server.onMessage((message) => {
-                // VECTOR_OVERLAY_TILE_DATA = 82
                 const type = Buffer.isBuffer(message)
                     ? message.readUInt16LE(0)
                     : -1;
-                if (holding && type === 82) held.push(message);
+                if (holding && type === messageType) held.push(message);
                 else send(message);
             });
         },
@@ -2817,14 +2877,23 @@ async function holdVectorOverlayData(
 }
 
 /**
- * Starts an SVG export while the vector overlay data is held back, checks that
- * it waits, releases the data, and checks that the export has the whole overlay.
+ * Starts an SVG export while some data is held back, checks that it waits,
+ * releases the data, and checks that the export has the same `elements` of the
+ * layer as an export made after all the data arrived.
  */
 async function expectExportToWait(
     page: Page,
-    vectors: Awaited<ReturnType<typeof holdVectorOverlayData>>,
+    messages: Awaited<ReturnType<typeof holdMessages>>,
     testInfo: TestInfo,
     name: string,
+    {
+        elements = 'g[id*="vector-overlay"] line',
+        whileWaiting,
+    }: {
+        elements?: string;
+        /** Runs while the export waits for the data. */
+        whileWaiting?: () => Promise<void>;
+    } = {},
 ) {
     await setVectorFormat(page, 'svg');
     const downloadPromise = page.waitForEvent('download', {
@@ -2837,33 +2906,44 @@ async function expectExportToWait(
     await page.waitForTimeout(3000);
     expect(
         await page.evaluate(() => (window as any).app.isExportingImage),
-        'exporting while the overlay is held back',
+        'exporting while the data is held back',
     ).toBe(true);
+    await whileWaiting?.();
 
-    vectors.release();
+    messages.release();
     const file = await downloadPromise;
     const path = testInfo.outputPath(`${name}.svg`);
     await file.saveAs(path);
-    // The export has the whole overlay: as many lines as an export of the overlay on the screen.
+    // The export has all the data: the same elements as an export of what is on the screen.
     const after = await download(
         page,
         'SVG',
         testInfo.outputPath(`${name}-complete.svg`),
     );
-    const vectorLines = (svg: string) =>
+    const layer = (svg: string) =>
         page.evaluate(
-            (svg) =>
-                new DOMParser()
-                    .parseFromString(svg, 'image/svg+xml')
-                    .querySelectorAll('g[id*="vector-overlay"] line').length,
-            svg,
+            ({ svg, elements }) =>
+                Array.from(
+                    new DOMParser()
+                        .parseFromString(svg, 'image/svg+xml')
+                        .querySelectorAll(elements),
+                    (element) => element.outerHTML,
+                ),
+            { svg, elements },
         );
-    const complete = await vectorLines(after.toString('utf8'));
-    expect(complete, 'vector lines of the overlay').toBeGreaterThan(0);
+    const complete = await layer(after.toString('utf8'));
     expect(
-        await vectorLines(await readFile(path, 'utf8')),
-        'vector lines of the export that waited',
-    ).toBe(complete);
+        complete.length,
+        `${elements} of the complete layer`,
+    ).toBeGreaterThan(0);
+    const waited = await layer(await readFile(path, 'utf8'));
+    expect(waited.length, `${elements} of the export that waited`).toBe(
+        complete.length,
+    );
+    expect(
+        waited.join('\n') === complete.join('\n'),
+        `${elements} of the export that waited are those of the complete layer`,
+    ).toBe(true);
 }
 
 // Opens the polarization cube and asks for its vector overlay, without waiting for it.
@@ -2902,12 +2982,31 @@ test.describe('An export waits for the vector overlay', () => {
         carta,
         baseURL,
     }, testInfo) => {
-        const vectors = await holdVectorOverlayData(page, baseURL!);
+        const vectors = await holdMessages(
+            page,
+            baseURL!,
+            VECTOR_OVERLAY_TILE_DATA,
+        );
         await reload(page, carta);
         await requestVectors(page, carta);
         await expect.poll(vectors.held, { timeout: 30_000 }).toBeGreaterThan(0);
 
-        await expectExportToWait(page, vectors, testInfo, 'held-vectors');
+        await expectExportToWait(page, vectors, testInfo, 'held-vectors', {
+            // The export waits for the canvas to be still, so no animation can start.
+            whileWaiting: async () => {
+                await page.evaluate(() =>
+                    (window as any).app.animatorStore.startAnimation(),
+                );
+                await page.waitForTimeout(500);
+                expect(
+                    await page.evaluate(
+                        () =>
+                            (window as any).app.animatorStore.isAnimationActive,
+                    ),
+                    'playing while the export waits',
+                ).toBe(false);
+            },
+        });
     });
 
     test('applied again after it was cleared', async ({
@@ -2915,7 +3014,12 @@ test.describe('An export waits for the vector overlay', () => {
         carta,
         baseURL,
     }, testInfo) => {
-        const vectors = await holdVectorOverlayData(page, baseURL!, false);
+        const vectors = await holdMessages(
+            page,
+            baseURL!,
+            VECTOR_OVERLAY_TILE_DATA,
+            false,
+        );
         await reload(page, carta);
         await requestVectors(page, carta);
         const progress = () =>
@@ -2948,12 +3052,79 @@ test.describe('An export waits for the vector overlay', () => {
         await expectExportToWait(page, vectors, testInfo, 'reapplied-vectors');
     });
 
+    // A script applies the overlay again to change its style. The backend
+    // ignores parameters that have not changed, so no new data arrives.
+    test('applied again from a script with the same parameters', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        await requestVectors(page, carta);
+        const store = () =>
+            page.evaluate(() => {
+                const { progress, tiles } = (window as any).app.activeFrame
+                    .vectorOverlayStore;
+                return { progress, tiles: tiles.length };
+            });
+        await expect.poll(store, { timeout: 30_000 }).toMatchObject({
+            progress: 1,
+        });
+        // With a threshold, the backend compares the parameters.
+        await page.evaluate(() => {
+            const frame = (window as any).app.activeFrame;
+            const c = frame.vectorOverlayConfig;
+            c.setVectorOverlayConfiguration(
+                c.angularSource,
+                c.intensitySource,
+                c.pixelAveraging,
+                c.isFractionalIntensity,
+                true,
+                1e-9,
+                c.isDebiasing,
+                c.qError,
+                c.uError,
+                c.thresholdOption,
+            );
+            frame.applyVectorOverlay();
+        });
+        await expect.poll(store, { timeout: 30_000 }).toMatchObject({
+            progress: 1,
+        });
+        const before = await store();
+        expect(before.tiles, 'vector tiles').toBeGreaterThan(0);
+
+        await page.evaluate(() => {
+            const frame = (window as any).app.activeFrame;
+            frame.vectorOverlayConfig.setThickness(2);
+            frame.applyVectorOverlay();
+        });
+        await page.waitForTimeout(1000);
+        expect(await store(), 'the overlay after the same parameters').toEqual(
+            before,
+        );
+        const svg = await download(
+            page,
+            'SVG',
+            testInfo.outputPath('same-parameters.svg'),
+        );
+        expect(
+            await page.evaluate(
+                (svg) =>
+                    new DOMParser()
+                        .parseFromString(svg, 'image/svg+xml')
+                        .querySelectorAll('g[id*="vector-overlay"] line')
+                        .length,
+                svg.toString('utf8'),
+            ),
+            'vector lines in the export',
+        ).toBeGreaterThan(0);
+    });
+
     test('and fails when the data never arrives', async ({
         page,
         carta,
         baseURL,
     }) => {
-        await holdVectorOverlayData(page, baseURL!);
+        await holdMessages(page, baseURL!, VECTOR_OVERLAY_TILE_DATA);
         await reload(page, carta);
         await requestVectors(page, carta);
         let downloads = 0;
@@ -2973,6 +3144,49 @@ test.describe('An export waits for the vector overlay', () => {
             'exporting after the failure',
         ).toBe(false);
         expect(downloads, 'downloads').toBe(0);
+    });
+});
+
+test.describe('An export waits for the contours', () => {
+    test('of a new smoothing factor', async ({
+        page,
+        carta,
+        baseURL,
+    }, testInfo) => {
+        const contours = await holdMessages(
+            page,
+            baseURL!,
+            CONTOUR_IMAGE_DATA,
+            false,
+        );
+        await carta.goto();
+        await carta.setTestPreferences();
+        await page.evaluate(() =>
+            (window as any).app.imageViewConfigStore.setMultiPanelEnabled(
+                false,
+            ),
+        );
+        await carta.loadImage('M17_SWex.fits');
+        await carta.plotContour(0, [0.1, 0.2], 2, 4);
+        await expect
+            .poll(
+                () =>
+                    page.evaluate(
+                        () => (window as any).app.activeFrame.contourProgress,
+                    ),
+                { timeout: 30_000 },
+            )
+            .toBe(1);
+
+        // The screen keeps the old contours until the new ones arrive.
+        contours.hold();
+        await carta.plotContour(0, [0.1, 0.2], 2, 8);
+        await expect
+            .poll(contours.held, { timeout: 30_000 })
+            .toBeGreaterThan(0);
+        await expectExportToWait(page, contours, testInfo, 'new-smoothing', {
+            elements: 'g[id*="contours"] path',
+        });
     });
 });
 
