@@ -1049,6 +1049,17 @@ test.describe('PV Preview', () => {
             );
             previous = hovered;
         }
+
+        // Move twice and leave the preview within one cursor throttle interval.
+        // Keep the preview active so its last pixel stays visible in the list.
+        await page.evaluate(() => {
+            const app = (window as any).app;
+            const frame = app.activeFrame;
+            frame.setCursorPosition({ x: 0, y: 12 });
+            frame.setCursorPosition({ x: 0, y: 17 });
+            app.setHoveredFrame(app.frames[0]);
+        });
+        await expect(cursorRow).toContainText('(0.0, 17.0)');
     });
 
     test('Restarted preview applies width and axes order', async ({ page }) => {
