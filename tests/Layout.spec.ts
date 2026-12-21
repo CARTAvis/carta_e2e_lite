@@ -48,9 +48,7 @@ test('Workspace save retries and restores the image channel', async ({
     await expect(save).toBeDisabled();
     await dialog.getByPlaceholder('Enter workspace name').fill(name);
     await save.click();
-    await expect(
-        page.getByText('Error saving workspace', { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByText(/^Error saving workspace\b/)).toBeVisible();
     expect(saved).toBeUndefined();
     await expect(save).toBeEnabled();
     await save.click();
@@ -785,5 +783,57 @@ test('Menu bar reflects whether an image is loaded', async ({ page }) => {
     await page.getByRole('menuitem', { name: 'Help' }).click();
     for (const name of ['Online Manual', /Controls and Shortcuts/, 'About']) {
         await expect(page.getByRole('menuitem', { name })).toBeEnabled();
+    }
+});
+
+// Layer 07: each widget menu item creates its widget by type from the registration table.
+test('Every widget menu item opens its widget', async ({ page }) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    const shown = (type: string) =>
+        page.evaluate(
+            (type) =>
+                (window as any).app.widgetsStore.floatingWidgets.filter(
+                    (widget: any) => widget.type === type,
+                ).length,
+            type,
+        );
+    const entries: [string | string[], string][] = [
+        ['Statistics Widget', 'stats'],
+        ['Histogram Widget', 'histogram'],
+        ['Animator Widget', 'animator'],
+        ['Render Configuration Widget', 'render-config'],
+        ['Stokes Analysis Widget', 'stokes'],
+        ['Catalog Widget', 'catalog-overlay'],
+        ['Spectral Line Query Widget', 'spectral-line-query'],
+        ['PV Generator', 'pv-generator'],
+        [['Info Panels', 'Region List Widget'], 'region-list'],
+        [['Info Panels', 'Image List Widget'], 'layer-list'],
+        [['Info Panels', 'Cursor Info Widget'], 'cursor-info'],
+        [['Info Panels', 'Log Widget'], 'log'],
+        [['Profiles', 'Spatial Profiler'], 'spatial-profiler'],
+        [['Profiles', 'Spectral Profiler'], 'spectral-profiler'],
+    ];
+    for (const [item, type] of entries) {
+        const before = await shown(type);
+        await carta.selectMenuItem('Widgets', item);
+        await expect
+            .poll(() => shown(type), { message: type })
+            .toBe(before + 1);
+        const id = await page.evaluate(
+            (type) =>
+                (window as any).app.widgetsStore.floatingWidgets
+                    .filter((widget: any) => widget.type === type)
+                    .at(-1).id,
+            type,
+        );
+        await expect(
+            page.locator(
+                `[data-testid^="${id}"][data-testid$="-header-title"]`,
+            ),
+        ).toBeVisible();
+        await carta.closeWidget(id);
+        await expect.poll(() => shown(type), { message: type }).toBe(before);
     }
 });

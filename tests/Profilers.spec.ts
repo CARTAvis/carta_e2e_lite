@@ -699,7 +699,146 @@ test.describe('Spatial Profilers', () => {
             'HD163296_13CO_2-1_subimage_x_region1_binning.png',
         );
     });
+
+    test('Spatial profile top WCS axis labels leave space between them', async ({
+        page,
+    }) => {
+        // carta-frontend #3123: PlotContainerComponent.tsx skipLinearLongTicks ran in
+        // afterTickToLabelConversion and measured the tick spacing with getPixelForValue,
+        // which still used the axis width of the previous layout pass. The top axis then
+        // kept every label of the default-layout spatial profiler, and they touched.
+        // Labels only a few pixels apart also read as one string, so each gap is at
+        // least a fifth of the label width.
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('HD163296_13CO_2-1_subimage.fits');
+        await carta.applyLayout(LayoutName.Default);
+
+        await page.getByTestId('point-region-shortcut-button').click();
+        await page.locator('.region-stage > .konvajs-content > canvas').click({
+            position: { x: 300, y: 130 },
+        });
+        await page.locator('#SpatialProfilerButton').click();
+
+        const profiler = page.getByTestId('spatial-profiler-0-content');
+        await expect
+            .poll(async () => (await topAxisLabels(page))?.plotWidth)
+            .toBeGreaterThan(700);
+        const wide = (await topAxisLabels(page))!;
+        expect(wide.labels.length).toBeGreaterThanOrEqual(2);
+        expectSpacedWcsLabels(wide.labels);
+        // The Y profile's top axis, whose 9 labels once stood about 7 px apart.
+        await expect
+            .poll(async () => (await topAxisLabels(page, 1, Y_LABEL))?.labels)
+            .toBeTruthy();
+        const wideY = (await topAxisLabels(page, 1, Y_LABEL))!;
+        expect(wideY.labels.length).toBeGreaterThanOrEqual(2);
+        expectSpacedWcsLabels(wideY.labels, Y_LABEL);
+        await carta.screenShot(
+            profiler.locator('.profile-plot > .line-plot-component'),
+            'HD163296_13CO_2-1_subimage_x_top_axis.png',
+        );
+
+        // A slightly narrower window keeps the same labels. Chart.js autoSkip,
+        // which keeps ticks from the left, used to pick them here instead and
+        // drop the rightmost label.
+        await page.setViewportSize({ width: 1880, height: 1080 });
+        await expect
+            .poll(async () => (await topAxisLabels(page))?.plotWidth)
+            .toBeLessThan(wide.plotWidth);
+        const narrower = (await topAxisLabels(page))!;
+        expect(narrower.labels.map((label) => label.text)).toEqual(
+            wide.labels.map((label) => label.text),
+        );
+        expectSpacedWcsLabels(narrower.labels);
+
+        // At this width, the docked profiler may still crowd two labels after
+        // Chart.js has fitted the axes.
+        await page.setViewportSize({ width: 600, height: 1080 });
+        await expect
+            .poll(async () => {
+                const axis = await topAxisLabels(page);
+                return axis && axis.plotWidth < 250 && axis.xSpan < wide.xSpan;
+            })
+            .toBe(true);
+        expectSpacedWcsLabels((await topAxisLabels(page))!.labels);
+    });
 });
+
+const X_LABEL = '^17:56:21\\.\\d{3}$';
+const Y_LABEL = '^-21:57:\\d{2}\\.\\d{2}$';
+
+function expectSpacedWcsLabels(
+    labels: { text: string; x: number; width: number }[],
+    pattern = X_LABEL,
+) {
+    expect(labels.length).toBeGreaterThan(0);
+    for (const { text } of labels) {
+        expect(text).toMatch(new RegExp(pattern));
+    }
+    for (let i = 1; i < labels.length; i++) {
+        const gap =
+            labels[i].x -
+            labels[i - 1].x -
+            (labels[i].width + labels[i - 1].width) / 2;
+        expect(
+            gap,
+            `space between ${labels[i - 1].text} and ${labels[i].text}`,
+        ).toBeGreaterThanOrEqual(
+            Math.max(labels[i].width, labels[i - 1].width) / 5,
+        );
+    }
+}
+
+// The top axis labels of a spatial profiler, with their final centres and their
+// widths in the axis font. Null until the profile is drawn with labels that
+// match the pattern.
+async function topAxisLabels(page: Page, profiler = 0, pattern = X_LABEL) {
+    return page
+        .locator(
+            `[data-testid="spatial-profiler-${profiler}-content"] .profile-plot canvas[role="img"]`,
+        )
+        .evaluate((canvas: HTMLCanvasElement, pattern: string) => {
+            let fiber = (canvas as any)[
+                Object.keys(canvas).find((key) =>
+                    key.startsWith('__reactFiber$'),
+                )!
+            ];
+            while (fiber && !fiber.stateNode?.plotRef) fiber = fiber.return;
+            const chart = fiber?.stateNode?.plotRef;
+            const scale = chart?.scales?.['x-secondary'];
+            if (
+                !scale?.ticks?.length ||
+                !chart.data.datasets[0]?.data?.length
+            ) {
+                return null;
+            }
+            const ctx = chart.ctx as CanvasRenderingContext2D;
+            ctx.save();
+            const labels = scale
+                .getLabelItems()
+                .map(({ label, font, options }) => {
+                    ctx.font = font.string;
+                    return {
+                        text: String(label),
+                        x: options.translation[0],
+                        width: ctx.measureText(String(label)).width,
+                    };
+                });
+            ctx.restore();
+            if (
+                !labels.length ||
+                !labels.every(({ text }) => new RegExp(pattern).test(text))
+            ) {
+                return null;
+            }
+            return {
+                plotWidth: chart.width,
+                xSpan: scale.max - scale.min,
+                labels,
+            };
+        }, pattern);
+}
 
 test.describe('Spectral Profilers', () => {
     test('Spectral widget', async ({ page }) => {
@@ -1999,7 +2138,7 @@ test.describe('Profiler Matching', () => {
             const app = (window as any).app;
             await app.appendFile(folder, 'profile-large.fits');
             await app.appendFile(folder, 'profile-large.fits');
-            app.widgetsStore.setImageMultiPanelEnabled(false);
+            app.imageViewConfigStore.setMultiPanelEnabled(false);
             await app.setSpatialReference(app.frames[0]);
             for (const frame of app.frames.slice(1)) {
                 if (!frame.spatialReference)

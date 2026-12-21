@@ -1,6 +1,27 @@
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+function encodeHeader(values) {
+    const cards = Object.entries(values).map(([k, v]) =>
+        (
+            k.padEnd(8) +
+            '= ' +
+            (typeof v === 'string'
+                ? `'${v.padEnd(8)}'`.padEnd(20)
+                : (v === true
+                      ? 'T'
+                      : Number.isInteger(v) && !/^(BITPIX|NAXIS)/.test(k)
+                        ? `${v}.0`
+                        : String(v)
+                  ).padStart(20))
+        ).padEnd(80),
+    );
+    cards.push('END'.padEnd(80));
+    return Buffer.from(
+        cards.join('').padEnd(Math.ceil((cards.length * 80) / 2880) * 2880),
+    );
+}
+
 // FITS primary image: 16x16, five channels at radio velocities 0,1,2,3,4 km/s.
 // No astronomy dependency is needed to encode this small, uncompressed fixture.
 function write(
@@ -74,24 +95,7 @@ function write(
               }
             : {}),
     };
-    const cards = Object.entries(values).map(([k, v]) =>
-        (
-            k.padEnd(8) +
-            '= ' +
-            (typeof v === 'string'
-                ? `'${v.padEnd(8)}'`.padEnd(20)
-                : (v === true
-                      ? 'T'
-                      : Number.isInteger(v) && !/^(BITPIX|NAXIS)/.test(k)
-                        ? `${v}.0`
-                        : String(v)
-                  ).padStart(20))
-        ).padEnd(80),
-    );
-    cards.push('END'.padEnd(80));
-    const header = Buffer.from(
-        cards.join('').padEnd(Math.ceil((cards.length * 80) / 2880) * 2880),
-    );
+    const header = encodeHeader(values);
     const data = Buffer.alloc(
         Math.ceil((16 * 16 * channels * stokes * 4) / 2880) * 2880,
     );
@@ -127,6 +131,52 @@ function write(
         Buffer.concat([header, data]),
     );
 }
+// FITS position-velocity image: 16 offsets by 24 channels, modelled on carta_pv.fits.
+// A PV image supports a rest frame; its beam keywords give it no beam overlay.
+function writePv(name) {
+    const [offsets, channels] = [16, 24];
+    const values = {
+        SIMPLE: true,
+        BITPIX: -32,
+        NAXIS: 3,
+        NAXIS1: offsets,
+        NAXIS2: channels,
+        NAXIS3: 1,
+        BMAJ: 1.884508960777e-4,
+        BMIN: 1.530597441726e-4,
+        BPA: 72.51033782959,
+        BUNIT: 'Jy/beam',
+        CTYPE1: 'OFFSET',
+        CRVAL1: 0,
+        CDELT1: 0.05,
+        CRPIX1: 8,
+        CUNIT1: 'arcsec',
+        CTYPE2: 'FREQ',
+        CRVAL2: 2.305120801231e11,
+        CDELT2: 2.441261095581e5,
+        CRPIX2: 1,
+        CUNIT2: 'Hz',
+        CTYPE3: 'STOKES',
+        CRVAL3: 1,
+        CDELT3: 1,
+        CRPIX3: 1,
+        RESTFRQ: 2.30538e11,
+        SPECSYS: 'LSRK',
+    };
+    const data = Buffer.alloc(
+        Math.ceil((offsets * channels * 4) / 2880) * 2880,
+    );
+    for (let y = 0; y < channels; y++)
+        for (let x = 0; x < offsets; x++)
+            data.writeFloatBE(
+                1 + Math.exp(-(((x - 8) / 4) ** 2 + ((y - 12) / 6) ** 2) / 2),
+                4 * (y * offsets + x),
+            );
+    writeFileSync(
+        fileURLToPath(new URL(name, import.meta.url)),
+        Buffer.concat([encodeHeader(values), data]),
+    );
+}
 write('cube.fits');
 // Shift both WCS axes while retaining overlapping sky and velocity coverage.
 write('matching-cube.fits', 5, 1, true, 2, false, 2, 2);
@@ -155,6 +205,7 @@ write(
     (channel) => 1 + 6 * Math.exp(-0.5 * ((channel - 15) / 3) ** 2),
     -1e6,
 );
+writePv('pv-freq.fits');
 
 // Regression fixtures for blank FITS keywords (frontend PR #3027).
 await import('./create-wcs-blank-headers.mjs');
@@ -179,3 +230,9 @@ await import('./create-catalogs.mjs');
 await import('./create-analysis.mjs');
 await import('./create-viewer.mjs');
 await import('./create-profiles.mjs');
+await import('./create-generation-planes.mjs');
+await import('./create-pv-matched.mjs');
+
+// The catalogs of the E2E tests, then the workspace catalogs that are made from catalog-sky.vot.
+await import('./catalogs/generate-e2e.mjs');
+await import('./workspaces/generate.mjs');
