@@ -480,6 +480,28 @@ test.describe('Vector Overlay', () => {
         expect(reference.data[0]).toBeLessThan(reference.data[1]);
         const referenceCanvas = await vectorPng(page);
 
+        // Visiting a limit keeps it automatic. Retyping the same number pins it.
+        await dialog.getByTestId('vector-field-styling-tab').click();
+        const min = dialog.locator('.parameter-intensity input').first();
+        await min.focus();
+        await min.blur();
+        expect(await vectorIntensityRange(page)).toEqual(reference);
+        await min.focus();
+        await min.selectText();
+        await min.pressSequentially(String(reference.data[0]));
+        await min.press('Enter');
+        expect((await vectorIntensityRange(page)).config).toEqual([
+            reference.data[0],
+            undefined,
+        ]);
+        await min.blur();
+        await dialog
+            .locator('.parameter-intensity')
+            .getByRole('button')
+            .first()
+            .click();
+        expect(await vectorIntensityRange(page)).toEqual(reference);
+
         // The issue's steps on a new page: PA only, then PA and PI.
         await carta.goto();
         await carta.loadImage('iquv.fits');
