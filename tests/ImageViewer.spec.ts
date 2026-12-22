@@ -256,10 +256,18 @@ test.describe('Image Viewer Controls', () => {
         ).toBeVisible();
         expect(await getImageDataUrl()).toEqual({ error: tooLargeMessage });
 
-        await page.evaluate(() => (window as any).app.exportImage(1));
+        // A script gets the error, and the user a message
+        expect(
+            await page.evaluate(() =>
+                (window as any).app.exportImage(1).then(
+                    () => null,
+                    (error: Error) => error.message,
+                ),
+            ),
+        ).toBe(tooLargeMessage);
         await expect(
             page.locator('.bp6-toast').filter({
-                hasText: `Failed to export the image. ${tooLargeMessage}`,
+                hasText: `Failed to export the image as PNG: ${tooLargeMessage}`,
             }),
         ).toBeVisible();
         await expect
