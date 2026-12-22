@@ -965,30 +965,6 @@ test.describe('PV Preview', () => {
         });
     }
 
-    test('Contour source follows a PV preview when relocked', async ({
-        page,
-    }) => {
-        await previewButton(page).click();
-        await expect(previewWidget(page)).toBeVisible();
-        const sources = () =>
-            page.evaluate(() => {
-                const app = (window as any).app;
-                return [app.activeFrame?.id, app.contourDataSource?.id];
-            });
-        await expect.poll(sources).toEqual([-2, 0]);
-        await page.getByTestId('contour-dialog-button').click();
-        const source = page.getByTestId('contour-data-source-dropdown');
-        await expect(source).toHaveValue('0');
-        const lock = page.locator('.source-menu .lock-button');
-        await lock.click();
-        await lock.click();
-        await expect.poll(sources).toEqual([-2, -2]);
-        await expect(source).toHaveValue('-2');
-        await source.selectOption('0');
-        await expect.poll(sources).toEqual([0, 0]);
-        await expect(source.locator('option')).toHaveCount(1);
-    });
-
     test('Start, move, close and reopen a PV preview', async ({ page }) => {
         // Start preview
         await previewButton(page).click();

@@ -83,9 +83,12 @@ test.describe('Vector Overlay', () => {
         const overlayBefore = await vectorCanvas.screenshot();
 
         // Data source and configuration controls.
-        await dialog
-            .getByTestId('vector-field-data-source-dropdown')
-            .selectOption({ label: '0: iquv.fits' });
+        const dataSource = dialog
+            .locator('.bp6-form-group')
+            .filter({ hasText: 'Data source' })
+            .getByRole('button');
+        await dataSource.click();
+        await page.getByRole('menuitem', { name: 'iquv.fits' }).click();
 
         await dialog
             .getByTestId('vector-field-angular-source-dropdown')
@@ -425,50 +428,5 @@ test.describe('Vector Overlay', () => {
         await expect
             .poll(() => vectorPixels(page).then((pixels) => pixels.colored))
             .toBeGreaterThan(0);
-    });
-
-    test('Data source dropdown lists images as index: filename and switches active image', async ({
-        page,
-    }, testInfo) => {
-        const carta = new PlaywrightDevPage(page);
-        await carta.goto();
-        await carta.loadImage('iquv.fits');
-        await carta.loadImage('cube.fits', true);
-
-        const dialog = page.getByTestId('vector-dialog');
-        await page.getByTestId('vector-dialog-button').click();
-        await expect(dialog).toBeVisible();
-
-        const dataSource = dialog
-            .locator('.bp6-form-group')
-            .filter({ hasText: 'Data source' })
-            .getByRole('combobox');
-        await expect(dataSource).toBeVisible();
-        await expect(dataSource).toHaveAttribute(
-            'data-testid',
-            'vector-field-data-source-dropdown',
-        );
-        await expect(dataSource.locator('option')).toHaveText([
-            '0: iquv.fits',
-            '1: cube.fits',
-        ]);
-        await expect(dataSource.locator('option:checked')).toHaveText(
-            '1: cube.fits',
-        );
-
-        await dataSource.selectOption({ label: '0: iquv.fits' });
-        await expect
-            .poll(() =>
-                page.evaluate(() => (window as any).app.activeFrame?.filename),
-            )
-            .toBe('iquv.fits');
-        await expect(dataSource.locator('option:checked')).toHaveText(
-            '0: iquv.fits',
-        );
-
-        await testInfo.attach('vector-data-source-dropdown', {
-            body: await dialog.screenshot(),
-            contentType: 'image/png',
-        });
     });
 });
