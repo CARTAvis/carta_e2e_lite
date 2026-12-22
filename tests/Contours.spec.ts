@@ -887,6 +887,9 @@ test.describe('Contours', () => {
                 }),
             )
             .toEqual([true, 1]);
+        // The plot's save and table buttons show only while the mouse is over
+        // it, and the snapshot includes them.
+        await dialog(page).locator('.histogram-plot').hover();
         await expect(
             dialog(page).locator('.histogram-plot canvas').first(),
         ).toHaveScreenshot('contour-cube-histogram.png');
