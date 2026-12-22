@@ -418,4 +418,56 @@ test.describe('Color Blending', () => {
             .poll(async () => (await rgbAt(page, 'redOnly')).some((v) => v > 0))
             .toBe(true);
     });
+
+    test('Data source dropdowns can switch from a blend to its base image', async ({
+        page,
+    }) => {
+        page.setDefaultTimeout(10_000);
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto(LayoutName.Default);
+        await loadBlend(page, files, 'Load with RGB blending');
+        await expect
+            .poll(() => blendState(page))
+            .toMatchObject({ base: files[0] });
+
+        const active = () =>
+            page.evaluate(() => {
+                const app = (window as any).app;
+                return app.activeImage?.store?.selectedFrames
+                    ? 'blend'
+                    : app.activeFrame?.filename;
+            });
+        const baseId = await page.evaluate(() =>
+            String((window as any).app.activeImage.store.baseFrame.id),
+        );
+
+        for (const [button, dropdown] of [
+            ['contour-dialog-button', 'contour-data-source-dropdown'],
+            ['vector-dialog-button', 'vector-field-data-source-dropdown'],
+        ]) {
+            await page.evaluate(() => {
+                const app = (window as any).app;
+                // The Contour dialog keeps its own source: make it the base image first.
+                app.updateActiveImageByFrame(app.frames[0]);
+                const blend = app.imageViewConfigStore.colorBlendingImages[0];
+                app.setActiveImageById(1, blend.id);
+            });
+            await expect.poll(active).toBe('blend');
+
+            await page.getByTestId(button).click();
+            const source = page.getByTestId(dropdown);
+            await expect(source.locator('option:checked')).toHaveText(
+                `0: ${files[0]}`,
+            );
+            // A native select reports no change when its selected option is picked
+            // again, so the base image must not be the selected option. selectOption()
+            // sends a change event anyway, so check the value too.
+            await expect(source).not.toHaveValue(baseId);
+            await source.selectOption(baseId);
+            await expect.poll(active).toBe(files[0]);
+            await expect(source).toHaveValue(baseId);
+            await page.keyboard.press('Escape');
+            await expect(source).toBeHidden();
+        }
+    });
 });
