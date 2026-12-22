@@ -1,6 +1,6 @@
 # Contours test plan
 
-**Source:** [`tests/Contours.spec.ts`](../tests/Contours.spec.ts) · **Cases:** 9
+**Source:** [`tests/Contours.spec.ts`](../tests/Contours.spec.ts) · **Cases:** 10
 
 The first four cases load `HD163296_13CO_2-1_subimage.fits` on channel 24. The matching and control cases use the lightweight `cube.fits` and shifted `matching-cube.fits` fixtures. The export case uses `contour-dashes.fits`, whose value rises with y, so one level draws a straight line. Each runs in a fresh page, drives controls through the UI, inspects read-only frame state, and compares reviewed PNGs of the histogram or unobstructed image viewer.
 
@@ -15,5 +15,6 @@ The first four cases load `HD163296_13CO_2-1_subimage.fits` on channel 24. The m
 | Combined matching           | Apply white contours to the shifted cube, enable spatial and spectral matching together, move the reference to channel 4, then disable spectral and spatial matching in turn.                                | Both matching references stay enabled and the target follows to channel 2 while its contours project onto the reference viewer with white RGB pixels and a reviewed PNG. Disabling spectral matching preserves the spatial overlay; disabling spatial matching removes it while target contours remain. |
 | Histogram and smoothing     | Cancel and confirm Per-cube histogram calculation, restore Per-channel, remove a level tag, then apply Block and Gaussian smoothing with factor 3.                                                           | Cancel leaves the channel histogram selected; the cube histogram completes and matches its PNG; removal changes the applied levels; both smoothing modes reach the frame and produce distinct reviewed viewer PNGs.                                                                                     |
 | Dashed export resolutions   | Zoom `contour-dashes.fits` to 4x with a gray colormap and no grid, apply level 11.5 with Dashed lines, and export the view at Normal (100%), High (200%) and Highest (400%).                                 | The dash length and period along the line in each PNG, divided by the export resolution, match those of the contour canvas on screen within 2 and 1 screen pixels ([carta-frontend#3152](https://github.com/CARTAvis/carta-frontend/issues/3152)).                                                      |
+| Data source dropdown        | Open `cube.fits` and append `matching-cube.fits`; open the Contour dialog, check the Data source combobox options, switch source while locked, then unlock and switch source again.                          | The control is an `HTMLSelect` combobox (`contour-data-source-dropdown`) listing `0: cube.fits` and `1: matching-cube.fits`; switching updates the active image when locked and only the contour data source when unlocked.                                                                             |
 
 Run with `npm test -- --project=test-group1 tests/Contours.spec.ts`.
