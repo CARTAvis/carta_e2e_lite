@@ -3054,70 +3054,94 @@ test.describe('An export waits for the vector overlay', () => {
 
     // A script applies the overlay again to change its style. The backend
     // ignores parameters that have not changed, so no new data arrives.
-    test('applied again from a script with the same parameters', async ({
-        page,
-        carta,
-    }, testInfo) => {
-        await requestVectors(page, carta);
-        const store = () =>
-            page.evaluate(() => {
-                const { progress, tiles } = (window as any).app.activeFrame
-                    .vectorOverlayStore;
-                return { progress, tiles: tiles.length };
-            });
-        await expect.poll(store, { timeout: 30_000 }).toMatchObject({
-            progress: 1,
-        });
-        // With a threshold, the backend compares the parameters.
-        await page.evaluate(() => {
-            const frame = (window as any).app.activeFrame;
-            const c = frame.vectorOverlayConfig;
-            c.setVectorOverlayConfiguration(
-                c.angularSource,
-                c.intensitySource,
-                c.pixelAveraging,
-                c.isFractionalIntensity,
-                true,
-                1e-9,
-                c.isDebiasing,
-                c.qError,
-                c.uError,
-                c.thresholdOption,
-            );
-            frame.applyVectorOverlay();
-        });
-        await expect.poll(store, { timeout: 30_000 }).toMatchObject({
-            progress: 1,
-        });
-        const before = await store();
-        expect(before.tiles, 'vector tiles').toBeGreaterThan(0);
-
-        await page.evaluate(() => {
-            const frame = (window as any).app.activeFrame;
-            frame.vectorOverlayConfig.setThickness(2);
-            frame.applyVectorOverlay();
-        });
-        await page.waitForTimeout(1000);
-        expect(await store(), 'the overlay after the same parameters').toEqual(
-            before,
-        );
-        const svg = await download(
+    // The backend ignores the Stokes errors without debiasing.
+    for (const { name, change } of [
+        { name: 'the same parameters', change: 'thickness' },
+        {
+            name: 'other Stokes errors and debiasing off',
+            change: 'stokes-errors',
+        },
+    ] as const)
+        test(`applied again from a script with ${name}`, async ({
             page,
-            'SVG',
-            testInfo.outputPath('same-parameters.svg'),
-        );
-        expect(
-            await page.evaluate(
-                (svg) =>
-                    new DOMParser()
-                        .parseFromString(svg, 'image/svg+xml')
-                        .querySelectorAll('g[id*="vector-overlay"] line')
-                        .length,
-                svg.toString('utf8'),
-            ),
-            'vector lines in the export',
-        ).toBeGreaterThan(0);
-    });
+            carta,
+        }, testInfo) => {
+            await requestVectors(page, carta);
+            const store = () =>
+                page.evaluate(() => {
+                    const { progress, tiles } = (window as any).app.activeFrame
+                        .vectorOverlayStore;
+                    return { progress, tiles: tiles.length };
+                });
+            await expect.poll(store, { timeout: 30_000 }).toMatchObject({
+                progress: 1,
+            });
+            // With a threshold, the backend compares the parameters.
+            await page.evaluate(() => {
+                const frame = (window as any).app.activeFrame;
+                const c = frame.vectorOverlayConfig;
+                c.setVectorOverlayConfiguration(
+                    c.angularSource,
+                    c.intensitySource,
+                    c.pixelAveraging,
+                    c.isFractionalIntensity,
+                    true,
+                    1e-9,
+                    false,
+                    0,
+                    0,
+                    c.thresholdOption,
+                );
+                frame.applyVectorOverlay();
+            });
+            await expect.poll(store, { timeout: 30_000 }).toMatchObject({
+                progress: 1,
+            });
+            const before = await store();
+            expect(before.tiles, 'vector tiles').toBeGreaterThan(0);
+
+            await page.evaluate((change) => {
+                const frame = (window as any).app.activeFrame;
+                const c = frame.vectorOverlayConfig;
+                if (change === 'thickness') c.setThickness(2);
+                else {
+                    c.setVectorOverlayConfiguration(
+                        c.angularSource,
+                        c.intensitySource,
+                        c.pixelAveraging,
+                        c.isFractionalIntensity,
+                        true,
+                        1e-9,
+                        false,
+                        0.2,
+                        0.3,
+                        c.thresholdOption,
+                    );
+                }
+                frame.applyVectorOverlay();
+            }, change);
+            await page.waitForTimeout(1000);
+            expect(
+                await store(),
+                'the overlay after the same parameters',
+            ).toEqual(before);
+            const svg = await download(
+                page,
+                'SVG',
+                testInfo.outputPath(`${change}.svg`),
+            );
+            expect(
+                await page.evaluate(
+                    (svg) =>
+                        new DOMParser()
+                            .parseFromString(svg, 'image/svg+xml')
+                            .querySelectorAll('g[id*="vector-overlay"] line')
+                            .length,
+                    svg.toString('utf8'),
+                ),
+                'vector lines in the export',
+            ).toBeGreaterThan(0);
+        });
 
     test('and fails when the data never arrives', async ({
         page,
@@ -3148,6 +3172,53 @@ test.describe('An export waits for the vector overlay', () => {
 });
 
 test.describe('An export waits for the contours', () => {
+    // The smoothing factor is an integer in the message to the backend, which
+    // sends nothing for a factor that it reads as the same.
+    test('and not for a fractional smoothing factor', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        await carta.loadImage('M17_SWex.fits');
+        await carta.plotContour(0, [0.1, 0.2], 2, 4);
+        const progress = () =>
+            page.evaluate(
+                () => (window as any).app.activeFrame.contourProgress,
+            );
+        await expect.poll(progress, { timeout: 30_000 }).toBe(1);
+
+        // The dialog takes only whole numbers.
+        await page.getByTestId('contour-dialog-button').click();
+        const dialog = page.getByTestId('contour-dialog');
+        await dialog.getByTestId('contour-dailog-config-tab-title').click();
+        const factor = dialog.getByPlaceholder('Smoothing factor');
+        await factor.fill('4.5');
+        await factor.press('Tab');
+        await expect(factor).toHaveValue('5');
+        await dialog.getByTestId('contour-config-apply-button').click();
+        await expect.poll(progress, { timeout: 30_000 }).toBe(1);
+        await page.getByTestId('contour-dialog-header-close-button').click();
+
+        // A script may set a fraction, which is sent as an integer.
+        await carta.plotContour(0, [0.1, 0.2], 2, 5.5);
+        await page.waitForTimeout(1000);
+        expect(await progress(), 'contour progress after 5.5').toBe(1);
+        const svg = await download(
+            page,
+            'SVG',
+            testInfo.outputPath('fractional-smoothing.svg'),
+        );
+        expect(
+            await page.evaluate(
+                (svg) =>
+                    new DOMParser()
+                        .parseFromString(svg, 'image/svg+xml')
+                        .querySelectorAll('g[id*="contours"] path').length,
+                svg.toString('utf8'),
+            ),
+            'contour paths in the export',
+        ).toBeGreaterThan(0);
+    });
+
     test('of a new smoothing factor', async ({
         page,
         carta,
