@@ -510,14 +510,8 @@ test.describe('Contours', () => {
             .poll(state)
             .toMatchObject({ active: 'matching-cube.fits' });
         await openDialog(page);
-        const source = dialog(page)
-            .locator('.source-menu')
-            .getByRole('button')
-            .first();
-        await source.click();
-        await page
-            .getByRole('menuitem', { name: 'cube.fits', exact: true })
-            .click();
+        const source = dialog(page).getByTestId('contour-data-source-dropdown');
+        await source.selectOption({ label: '0: cube.fits' });
         await expect.poll(state).toMatchObject({
             active: 'cube.fits',
             source: 'cube.fits',
@@ -525,10 +519,7 @@ test.describe('Contours', () => {
         });
         await dialog(page).locator('.source-menu .lock-button').click();
         await expect.poll(state).toMatchObject({ locked: false });
-        await source.click();
-        await page
-            .getByRole('menuitem', { name: 'matching-cube.fits' })
-            .click();
+        await source.selectOption({ label: '1: matching-cube.fits' });
         await expect.poll(state).toMatchObject({
             active: 'cube.fits',
             source: 'matching-cube.fits',
@@ -946,5 +937,61 @@ test.describe('Contours', () => {
         await closeDialog(page);
         await expect.poll(() => contourPixels(page)).not.toBe(blockPixels);
         await expect(viewer(page)).toHaveScreenshot('contour-gaussian.png');
+    });
+
+    test('Data source dropdown lists images as index: filename and switches source', async ({
+        page,
+    }, testInfo) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('cube.fits');
+        await carta.loadImage('matching-cube.fits', true);
+        await openDialog(page);
+
+        const state = () =>
+            page.evaluate(() => {
+                const app = (window as any).app;
+                return {
+                    active: app.activeFrame?.filename,
+                    source: app.contourDataSource?.filename,
+                    locked: app.isFrameLockedToContour,
+                };
+            });
+
+        const source = dialog(page)
+            .locator('.source-menu')
+            .getByRole('combobox');
+        await expect(source).toBeVisible();
+        await expect(source).toHaveAttribute(
+            'data-testid',
+            'contour-data-source-dropdown',
+        );
+        await expect(source.locator('option')).toHaveText([
+            '0: cube.fits',
+            '1: matching-cube.fits',
+        ]);
+        await expect(source.locator('option:checked')).toHaveText(
+            '1: matching-cube.fits',
+        );
+
+        await source.selectOption({ label: '0: cube.fits' });
+        await expect.poll(state).toMatchObject({
+            active: 'cube.fits',
+            source: 'cube.fits',
+            locked: true,
+        });
+
+        await dialog(page).locator('.source-menu .lock-button').click();
+        await expect.poll(state).toMatchObject({ locked: false });
+        await source.selectOption({ label: '1: matching-cube.fits' });
+        await expect.poll(state).toMatchObject({
+            active: 'cube.fits',
+            source: 'matching-cube.fits',
+        });
+
+        await testInfo.attach('contour-data-source-dropdown', {
+            body: await dialog(page).screenshot(),
+            contentType: 'image/png',
+        });
     });
 });
