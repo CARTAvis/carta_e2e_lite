@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import type { TestInfo } from '@playwright/test';
 import { expect, test, type Page } from '../fixtures';
 import { PlaywrightDevPage } from '../utilities';
 
@@ -94,6 +95,7 @@ async function waitForContours(page: Page, count: number, index = 0) {
 
 // contour-dashes.fits from test_data/create-contour-dashes.mjs: pixel (x, y)
 // holds y, so the level 11.5 is a straight line across the image.
+// contour-dashes-matched.fits covers the same sky with pixels half as wide.
 const dashImage = { width: 96, height: 24, level: 11.5 };
 
 type Dashes = { dash: number; period: number; count: number };
@@ -174,6 +176,109 @@ async function measureDashes(
             scale,
         count: inner.length,
     };
+}
+
+// Shows the dash fixtures without colors that measureDashes could count, with
+// the first image centered at zoom 4.
+async function showDashImage(page: Page) {
+    await page.evaluate(({ width, height }) => {
+        const app = (window as any).app;
+        app.overlaySettings.grid.setVisible(false);
+        app.frames.forEach((frame: any) =>
+            frame.renderConfig.setColorMap('gray'),
+        );
+        app.frames[0].setZoom(4);
+        app.frames[0].setCenter(width / 2, height / 2);
+    }, dashImage);
+    await expect
+        .poll(() =>
+            page.evaluate(() => (window as any).app.frames[0].zoomLevel),
+        )
+        .toBe(4);
+}
+
+// Applies one dashed contour to the active image, which is frame `index`.
+async function applyDashedContour(page: Page, index = 0) {
+    await openDialog(page);
+    const input = dialog(page)
+        .getByTestId('contour-config-level-input-form')
+        .locator('input');
+    await input.fill(String(dashImage.level));
+    await input.press('Enter');
+    await expect(tags(page)).toHaveCount(1);
+    await dialog(page).getByTestId('contour-dailog-styling-tab-title').click();
+    const style = dialog(page).getByRole('tabpanel', { name: 'Styling' });
+    await style
+        .getByRole('button', { name: /^(None|Negative only|Dashed)$/ })
+        .click();
+    await page.getByRole('menuitem', { name: 'Dashed', exact: true }).click();
+    await expect(
+        style.getByRole('button', { name: 'Dashed', exact: true }),
+    ).toBeVisible();
+    await dialog(page).getByTestId('contour-config-apply-button').click();
+    await waitForContours(page, 1, index);
+    await closeDialog(page);
+    expect(await contour(page, index)).toMatchObject({
+        levels: [dashImage.level],
+        dashMode: 'Dashed',
+    });
+}
+
+// Exports the image view at every resolution, and checks that the dashes in
+// each PNG are those of the screen.
+async function expectExportsKeepDashes(page: Page, testInfo: TestInfo) {
+    const devicePixelRatio = await page.evaluate(() => window.devicePixelRatio);
+    // Wait until the screen shows the dashed line.
+    await expect
+        .poll(
+            async () =>
+                (
+                    await measureDashes(
+                        page,
+                        { selector: '#contour-canvas' },
+                        devicePixelRatio,
+                    )
+                ).count,
+        )
+        .toBeGreaterThanOrEqual(4);
+    const screen = await measureDashes(
+        page,
+        { selector: '#contour-canvas' },
+        devicePixelRatio,
+    );
+    // The line is about 380 screen pixels long, so it
+    // holds several whole dashes, each shorter than its period.
+    expect(screen.dash).toBeGreaterThan(0);
+    expect(screen.dash).toBeLessThan(screen.period);
+
+    for (const [label, ratio] of [
+        ['Normal (100%)', 1],
+        ['High (200%)', 2],
+        ['Highest (400%)', 4],
+    ] as const) {
+        await page.getByTestId('export-image-view-button').click();
+        const download = page.waitForEvent('download');
+        await page.getByRole('menuitem', { name: label }).click();
+        const path = testInfo.outputPath(`contour-dashes-${ratio}.png`);
+        await (await download).saveAs(path);
+        const png = (await readFile(path)).toString('base64');
+        const exported = await measureDashes(
+            page,
+            { png },
+            devicePixelRatio * ratio,
+        );
+        // An anti-aliased dash end adds up to one device pixel at each
+        // end, which is at most 2 screen pixels at 100%.
+        expect(exported.count, label).toBeGreaterThanOrEqual(4);
+        expect(
+            Math.abs(exported.dash - screen.dash),
+            `${label} dash ${exported.dash} vs screen ${screen.dash}`,
+        ).toBeLessThanOrEqual(2);
+        expect(
+            Math.abs(exported.period - screen.period),
+            `${label} period ${exported.period} vs screen ${screen.period}`,
+        ).toBeLessThanOrEqual(1);
+    }
 }
 
 test.describe('Contours', () => {
@@ -1034,102 +1139,54 @@ test.describe('Contours', () => {
         const carta = new PlaywrightDevPage(page);
         await carta.goto();
         await carta.loadImage('contour-dashes.fits');
-        await page.evaluate(({ width, height }) => {
-            const app = (window as any).app;
-            app.overlaySettings.grid.setVisible(false);
-            const frame = app.frames[0];
-            frame.renderConfig.setColorMap('gray');
-            frame.setZoom(4);
-            frame.setCenter(width / 2, height / 2);
-        }, dashImage);
-        await expect
-            .poll(() =>
-                page.evaluate(() => (window as any).app.frames[0].zoomLevel),
-            )
-            .toBe(4);
+        await showDashImage(page);
+        await applyDashedContour(page);
+        await expectExportsKeepDashes(page, testInfo);
+    });
 
-        await openDialog(page);
-        const input = dialog(page)
-            .getByTestId('contour-config-level-input-form')
-            .locator('input');
-        await input.fill(String(dashImage.level));
-        await input.press('Enter');
-        await expect(tags(page)).toHaveCount(1);
-        await dialog(page)
-            .getByTestId('contour-dailog-styling-tab-title')
-            .click();
-        const style = dialog(page).getByRole('tabpanel', { name: 'Styling' });
-        await style
-            .getByRole('button', { name: /^(None|Negative only|Dashed)$/ })
-            .click();
-        await page
-            .getByRole('menuitem', { name: 'Dashed', exact: true })
-            .click();
-        await expect(
-            style.getByRole('button', { name: 'Dashed', exact: true }),
-        ).toBeVisible();
-        await dialog(page).getByTestId('contour-config-apply-button').click();
-        await waitForContours(page, 1);
-        await closeDialog(page);
-        expect(await contour(page)).toMatchObject({
-            levels: [dashImage.level],
-            dashMode: 'Dashed',
-        });
+    test('Exports of a spatially matched image keep the dashes of the screen', async ({
+        page,
+    }, testInfo) => {
+        // The dashes of a matched image follow the zoom of its reference, which
+        // an export scales too (CARTAvis/carta-frontend#3152).
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('contour-dashes.fits');
+        await carta.loadImage('contour-dashes-matched.fits', true);
+        await showDashImage(page);
 
-        const devicePixelRatio = await page.evaluate(
-            () => window.devicePixelRatio,
-        );
-        // Wait until the screen shows the dashed line.
-        await expect
-            .poll(
-                async () =>
-                    (
-                        await measureDashes(
-                            page,
-                            { selector: '#contour-canvas' },
-                            devicePixelRatio,
-                        )
-                    ).count,
-            )
-            .toBeGreaterThanOrEqual(4);
-        const screen = await measureDashes(
-            page,
-            { selector: '#contour-canvas' },
-            devicePixelRatio,
-        );
-        // The line is 95 image pixels, 380 screen pixels at zoom 4, so it
-        // holds several whole dashes, each shorter than its period.
-        expect(screen.dash).toBeGreaterThan(0);
-        expect(screen.dash).toBeLessThan(screen.period);
-
-        for (const [label, ratio] of [
-            ['Normal (100%)', 1],
-            ['High (200%)', 2],
-            ['Highest (400%)', 4],
-        ] as const) {
-            await page.getByTestId('export-image-view-button').click();
-            const download = page.waitForEvent('download');
-            await page.getByRole('menuitem', { name: label }).click();
-            const path = testInfo.outputPath(`contour-dashes-${ratio}.png`);
-            await (await download).saveAs(path);
-            const png = (await readFile(path)).toString('base64');
-            const exported = await measureDashes(
-                page,
-                { png },
-                devicePixelRatio * ratio,
-            );
-            // An anti-aliased dash end adds up to one device pixel at each
-            // end, which is at most 2 screen pixels at 100%.
-            expect(exported.count, label).toBeGreaterThanOrEqual(4);
-            expect(
-                Math.abs(exported.dash - screen.dash),
-                `${label} dash ${exported.dash} vs screen ${screen.dash}`,
-            ).toBeLessThanOrEqual(2);
-            expect(
-                Math.abs(exported.period - screen.period),
-                `${label} period ${exported.period} vs screen ${screen.period}`,
-            ).toBeLessThanOrEqual(1);
+        const state = () =>
+            page.evaluate(() => {
+                const app = (window as any).app;
+                const matched = app.frames[1];
+                return {
+                    active: app.activeFrame?.filename,
+                    reference: matched.spatialReference?.filename ?? null,
+                    referenceZoom: matched.spatialReference?.zoomLevel,
+                    scale: matched.spatialTransform?.scale,
+                };
+            });
+        if (!(await state()).reference) {
+            await carta.selectMenuItem('Widgets', [
+                'Info Panels',
+                'Image List Widget',
+            ]);
+            const imageList = page.locator('.layer-list-widget').last();
+            await imageList.getByTestId('image-list-1-matching-xy').click();
+            await imageList.getByTestId('image-list-1-image-name').click();
+            await carta.closeWidget('layer-list');
         }
+        const matched = {
+            active: 'contour-dashes-matched.fits',
+            reference: 'contour-dashes.fits',
+            referenceZoom: 4,
+            // Its pixels are half as wide as those of the reference.
+            scale: expect.closeTo(0.5, 3),
+        };
+        await expect.poll(state).toEqual(matched);
+
+        await applyDashedContour(page, 1);
+        await expectExportsKeepDashes(page, testInfo);
     });
 
     test('Data source dropdown lists images as index: filename and switches source', async ({
