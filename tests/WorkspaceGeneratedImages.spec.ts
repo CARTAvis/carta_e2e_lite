@@ -20,11 +20,10 @@ import {
 import { SavedNames, saveToBackend } from './helpers/workspaceBackend';
 
 // W7e: the channel and the Stokes that an image generation used, after a save and a restore.
-// A moment, PV or fitting request uses the channel and the Stokes that its source image shows when
-// the request is sent. The workspace saves neither, so a restore makes the image again from the
-// plane that the source image shows when it was saved. The fixture names each plane by the
-// amplitude of its Gaussian (see test_data/create-generation-planes.mjs). The expected failures are
-// CARTAvis/carta-frontend#3150.
+// The workspace saves the plane that an image was made from, and a moment, PV or fitting request
+// tells the backend which plane to use. A restore must make the image again from the saved plane,
+// whatever plane the source image shows (CARTAvis/carta-frontend#3150). The fixture names each plane
+// by the amplitude of its Gaussian (see test_data/create-generation-planes.mjs).
 
 /** The fixture, as test_data/create-generation-planes.mjs writes it. */
 const generationPlanes = {
@@ -346,19 +345,6 @@ test.describe('Workspace generated images', () => {
                     },
                     expected,
                 });
-                if (!isControl) {
-                    // CARTA defect (CARTAvis/carta-frontend#3150): MomentRequest, PvRequest and
-                    // FittingRequest carry no Stokes, and FittingRequest no channel. The backend
-                    // uses the plane that the source shows, and the workspace saves neither, so a
-                    // restore makes the image from the plane of the saved source. Check that known
-                    // wrong value first, so that another failure is not taken for this defect.
-                    // Remove both when the requests carry the plane.
-                    expect(
-                        after,
-                        `the known wrong value: ${image} is made from ${label(generation.switchTo)}`,
-                    ).toBeCloseTo(generation.expected(generation.switchTo), 0);
-                    test.fail();
-                }
                 expect(
                     after,
                     `the value of ${image} after the restore (${planeOf(after, generation)})`,
@@ -369,10 +355,9 @@ test.describe('Workspace generated images', () => {
 });
 
 // W7e: the source is the middle of three images, and it still shows the plane of the moment when
-// the workspace is saved. The restore sets the plane of each image in the frontend. The frontend
-// sends the plane of an image to the backend only while the image is shown. In a single panel the
-// source is not shown after the restore, so the backend makes the moment from the plane it opened
-// the source at (CARTAvis/carta-frontend#3150).
+// the workspace is saved. The frontend sends the plane that an image shows to the backend only while
+// the image is shown. In a single panel the source is not shown after the restore, so the backend
+// knows the plane of the moment only from the request (CARTAvis/carta-frontend#3150).
 
 const middleCases = [
     {
@@ -464,19 +449,6 @@ test.describe('Workspace generated images of an image between others', () => {
                 restored: after,
                 expected,
             });
-            if (!multiPanel) {
-                // CARTA defect (CARTAvis/carta-frontend#3150): the backend makes the moment again from
-                // Stokes I, because the frontend does not send the plane of a source that is not shown.
-                // Check that known wrong value first. Remove both when the request carries the plane.
-                expect(
-                    after,
-                    `the known wrong value: ${moment} is made from Stokes I`,
-                ).toBeCloseTo(peak({ channel: 2, stokes: 0 }), 0);
-                test.fail();
-            }
-            // With multiple panels the value is right only because the plane of the shown source
-            // reaches the backend before the moment request. The backend does not keep that order, so
-            // this control is not evidence that a restore is right.
             expect(
                 after,
                 `the value of ${moment} after the restore`,
@@ -611,14 +583,6 @@ test.describe('Workspace PV preview', () => {
             restored: after,
             plane: label(from),
         });
-        // CARTA defect (CARTAvis/carta-frontend#3150): PvRequest carries no Stokes, so the backend
-        // makes the preview from the plane that the source shows. Check that known wrong value
-        // first. Remove both when the preview request carries the plane.
-        expect(
-            stokesOf(after),
-            `the known wrong value: the peak ${after} of the preview is from ${label(switchTo)}`,
-        ).toBe(switchTo.stokes);
-        test.fail();
         expect(
             stokesOf(after),
             `the Stokes of the peak ${after} of the preview after the restore`,
