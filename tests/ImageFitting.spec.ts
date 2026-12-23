@@ -1,5 +1,10 @@
 import { test, expect, type Locator, type Page } from '../fixtures';
-import { PlaywrightDevPage } from '../utilities';
+import {
+    activate,
+    fixtureRelativePath,
+    pixel,
+    PlaywrightDevPage,
+} from '../utilities';
 
 test('Auto-fits Gaussian_triple.fits', async ({ page }) => {
     test.setTimeout(90_000);
@@ -453,6 +458,42 @@ test.describe('Image fitting controls', () => {
             'gaussian-pair-fitted-ellipse.png',
             { maxDiffPixelRatio: 0.02 },
         );
+    });
+
+    // CARTAvis/carta-frontend#3172: the residual image and the next file must not get the same file ID.
+    test('A file opened after a fit that makes only a residual image does not replace it', async ({
+        page,
+    }) => {
+        await openFitting(page, new PlaywrightDevPage(page));
+        await fittingDialog(page)
+            .getByRole('checkbox', { name: 'Residual' })
+            .check({ force: true });
+        await fitAndWait(page);
+        const frames = () =>
+            page.evaluate(() =>
+                (window as any).app.frames.map((f: any) => ({
+                    id: f.frameInfo.fileId,
+                    name: f.filename,
+                })),
+            );
+        await expect.poll(frames).toHaveLength(2);
+        const fitted = await frames();
+        const residual = fitted.find((f: any) => /residual/.test(f.name));
+        await activate(page, residual.name);
+        const value = await pixel(page, 40, 40, true);
+        await page.evaluate(
+            (folder) =>
+                (window as any).app.appendFile(folder, 'blend-red.fits'),
+            fixtureRelativePath,
+        );
+        const opened = await frames();
+        expect(opened).toHaveLength(3);
+        expect(opened).toEqual(expect.arrayContaining(fitted));
+        expect(new Set(opened.map((f: any) => f.id)).size).toBe(3);
+        // The backend also still has the residual image.
+        await activate(page, residual.name);
+        await pixel(page, 41, 41, true);
+        expect(await pixel(page, 40, 40, true)).toBe(value);
     });
 
     test('Locked parameters, solver, background, components and Clear', async ({
