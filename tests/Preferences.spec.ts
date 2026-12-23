@@ -1591,7 +1591,7 @@ preferencesTest.describe('Preferences', () => {
 
     preferencesTest(
         'PV preview size converts between MB and GB without changing the saved limit',
-        async ({ page }) => {
+        async ({ page, saved }) => {
             await tab(page, 'Performance');
             await numeric(
                 page,
@@ -1601,21 +1601,6 @@ preferencesTest.describe('Preferences', () => {
                 false,
             );
             const group = field(page, 'PV preview cube size limit');
-            // CARTA defect: a unit switch changes the input's min and max
-            // (PreferenceDialogComponent.tsx:885-886) while SafeNumericInput
-            // still passes its old text (SafeNumericInput.tsx:96, refreshed
-            // only after the render at :46-47). Blueprint clamps that old
-            // number to the new bounds (numericInput.js:86) and reports it
-            // (numericInput.js:149-154), which handlePvPreviewCubeSizeChange
-            // saves (PreferenceDialogComponent.tsx:90-92). GB to MB saves the
-            // 100 MB minimum (0.5 read as MB), MB to GB the 2 GB maximum (750
-            // read as GB). GB to MB passed only when the check ran before the
-            // clamped save, so the marker covers both switches.
-            // Remove test.fail when a unit switch keeps the saved limit.
-            preferencesTest.fail(
-                true,
-                'Switching the unit reads the old number in the new unit and saves it clamped: 100 MB after GB to MB, 2 GB after MB to GB',
-            );
             await group.locator('select').selectOption('MB');
             await expect(group.locator('input')).toHaveValue('500');
             await stored(page, 'pvPreviewCubeSizeLimit', 0.5);
@@ -1627,6 +1612,44 @@ preferencesTest.describe('Preferences', () => {
             await group.locator('select').selectOption('GB');
             await expect(group.locator('input')).toHaveValue('0.75');
             await stored(page, 'pvPreviewCubeSizeLimit', 0.75);
+
+            await group.locator('select').selectOption('MB');
+            await expect(group.locator('input')).toHaveValue('750');
+            await group.locator('input').fill('812.5');
+            await group.locator('input').press('Tab');
+            await stored(page, 'pvPreviewCubeSizeLimit', 0.8125);
+            await expect.poll(() => saved.pvPreviewCubeSizeLimit).toBe(0.8125);
+            await group.locator('select').selectOption('GB');
+            await expect(group.locator('input')).toHaveValue('0.8125');
+            await stored(page, 'pvPreviewCubeSizeLimit', 0.8125);
+        },
+    );
+
+    preferencesTest(
+        'PV preview size keeps the last edit when switching units immediately',
+        async ({ page, saved }) => {
+            await tab(page, 'Performance');
+            const group = field(page, 'PV preview cube size limit');
+            // Dispatch both edits and the unit switch within the 100 ms throttle window.
+            await group.evaluate((element) => {
+                const input = element.querySelector('input')!;
+                const select = element.querySelector('select')!;
+                const setValue = Object.getOwnPropertyDescriptor(
+                    HTMLInputElement.prototype,
+                    'value',
+                )!.set!;
+                input.focus();
+                for (const value of ['0.5', '0.56']) {
+                    setValue.call(input, value);
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+                input.blur();
+                select.value = 'MB';
+                select.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+            await expect(group.locator('input')).toHaveValue('560');
+            await stored(page, 'pvPreviewCubeSizeLimit', 0.56);
+            await expect.poll(() => saved.pvPreviewCubeSizeLimit).toBe(0.56);
         },
     );
 
