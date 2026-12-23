@@ -3150,3 +3150,95 @@ test.describe('Spectral flux density unit conversion', () => {
         );
     });
 });
+
+for (const mode of ['Steps', 'Lines']) {
+    test(`X profiler shows an isolated peak in ${mode} mode`, async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.setTestPreferences();
+        await carta.loadImage('isolated-peak.fits');
+        await page.mouse.move(0, 0);
+        await page.evaluate((mode) => {
+            const app = (window as any).app;
+            const widget =
+                app.widgetsStore.spatialProfileWidgets.get(
+                    'spatial-profiler-0',
+                );
+            widget.setPlotType(mode);
+            widget.setPrimaryLineColor('#0066ff');
+            widget.setLineWidth(2);
+            const pos = { x: 3, y: 8 };
+            app.activeFrame.setCursorPosition(pos);
+            app.activeFrame.updateCursorRegion(pos);
+        }, mode);
+        await waitForSpatialProfile(page, 'x', 0);
+        const plot = page
+            .getByTestId('spatial-profiler-0-content')
+            .locator('.line-plot-component');
+        const canvas = plot.locator('canvas[role="img"]');
+        await expect(canvas).toBeVisible();
+        await waitForPaint(page);
+        await expect(plot).toHaveScreenshot(`isolated-peak-${mode}.png`);
+        const result = await canvas.evaluate((canvas: HTMLCanvasElement) => {
+            let fiber = (canvas as any)[
+                Object.keys(canvas).find((key) =>
+                    key.startsWith('__reactFiber$'),
+                )!
+            ];
+            while (fiber && !fiber.stateNode?.plotRef) fiber = fiber.return;
+            const chart = fiber.stateNode.plotRef;
+            const { x, y } = chart.scales;
+            const ratio = chart.currentDevicePixelRatio;
+            // Allow for subpixel placement and antialiased stroke edges.
+            function blueAt(px: number, py: number) {
+                const rgba = chart.ctx.getImageData(
+                    Math.round(x.getPixelForValue(px) * ratio) - 1,
+                    Math.round(y.getPixelForValue(py) * ratio) - 1,
+                    3,
+                    3,
+                ).data;
+                for (let i = 0; i < rgba.length; i += 4) {
+                    if (
+                        rgba[i] < 40 &&
+                        rgba[i + 1] > 70 &&
+                        rgba[i + 1] < 140 &&
+                        rgba[i + 2] > 215 &&
+                        rgba[i + 3] > 100
+                    )
+                        return true;
+                }
+                return false;
+            }
+            const result = {
+                data: chart.data.datasets[0].data.slice(6, 9).map((p) => p.y),
+                control: blueAt(12, 4),
+                peak: blueAt(7, 5),
+                shoulders: [blueAt(6.65, 5), blueAt(7.35, 5)],
+                // A line bridging (4, 1) to (7, 5) to (10, 2) would pass
+                // through (6, 11/3) and (8, 4). Check those pixels too.
+                gaps: [
+                    blueAt(6, 5),
+                    blueAt(8, 5),
+                    blueAt(6, 11 / 3),
+                    blueAt(8, 4),
+                ],
+            };
+            // Show the same samples across 16,384 X positions. A subpixel
+            // step must remain visible even when zoomed all the way out.
+            chart.options.scales.x.min = -8192;
+            chart.options.scales.x.max = 8192;
+            chart.update('none');
+            return { ...result, zoomedOutPeak: blueAt(7, 5) };
+        });
+        expect(result).toEqual({
+            zoomedOutPeak: true,
+            data: [NaN, 5, NaN],
+            control: true,
+            peak: true,
+            shoulders: [mode === 'Steps', mode === 'Steps'],
+            gaps: [false, false, false, false],
+        });
+    });
+}
