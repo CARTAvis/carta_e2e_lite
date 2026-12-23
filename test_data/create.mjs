@@ -230,6 +230,7 @@ await import('./create-catalogs.mjs');
 await import('./create-analysis.mjs');
 await import('./create-viewer.mjs');
 await import('./create-profiles.mjs');
+await import('./create-contour-loop.mjs');
 await import('./create-generation-planes.mjs');
 await import('./create-pv-matched.mjs');
 

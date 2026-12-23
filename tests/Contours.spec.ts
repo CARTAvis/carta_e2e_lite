@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '../fixtures';
-import { PlaywrightDevPage } from '../utilities';
+import { expectSettledScreenshot, PlaywrightDevPage } from '../utilities';
 
 const dialog = (page: Page) => page.getByTestId('contour-dialog');
 const tags = (page: Page) =>
@@ -92,6 +92,146 @@ async function waitForContours(page: Page, count: number, index = 0) {
 }
 
 test.describe('Contours', () => {
+    for (const roundingFactor of [4, 3, 6] as const) {
+        test(`A solid contour stays closed at rounding factor ${roundingFactor}`, async ({
+            page,
+        }) => {
+            const carta = new PlaywrightDevPage(page);
+            await carta.goto();
+            await carta.loadImage('contour-loop.fits');
+            await page.evaluate(() =>
+                (window as any).app.activeFrame.setCenter(6, 9.5),
+            );
+            await carta.setZoom(0, 90);
+
+            const previousRoundingFactor = await page.evaluate(
+                () => (window as any).app.preferenceStore.contourDecimation,
+            );
+            try {
+                await page.getByTestId('preference-dialog-button').click();
+                const preferences = page.getByRole('dialog', {
+                    name: 'Preferences',
+                    exact: true,
+                });
+                await preferences
+                    .getByRole('tab', { name: 'Performance' })
+                    .click();
+                const rounding = preferences.getByPlaceholder(
+                    'Contour rounding factor',
+                );
+                await rounding.fill(String(roundingFactor));
+                await rounding.press('Tab');
+                await expect
+                    .poll(() =>
+                        page.evaluate(
+                            () =>
+                                (window as any).app.preferenceStore
+                                    .contourDecimation,
+                        ),
+                    )
+                    .toBe(roundingFactor);
+                await page.keyboard.press('Escape');
+                await expect(preferences).toBeHidden();
+
+                await openDialog(page);
+                const input = dialog(page)
+                    .getByTestId('contour-config-level-input-form')
+                    .locator('input');
+                await input.fill('1');
+                await input.press('Enter');
+                await dialog(page)
+                    .getByTestId('contour-dailog-config-tab-title')
+                    .click();
+                await dialog(page)
+                    .getByRole('tabpanel', { name: 'Configuration' })
+                    .locator('select')
+                    .selectOption('0');
+                await dialog(page)
+                    .getByTestId('contour-config-apply-button')
+                    .click();
+                await waitForContours(page, 1);
+
+                await dialog(page)
+                    .getByTestId('contour-dailog-styling-tab-title')
+                    .click();
+                const style = dialog(page).getByRole('tabpanel', {
+                    name: 'Styling',
+                });
+                await style.getByTestId('contour-thickness-input').fill('4');
+                await style.getByTestId('contour-thickness-input').press('Tab');
+                await style
+                    .getByRole('button', { name: 'Negative only' })
+                    .click();
+                await page
+                    .getByRole('menuitem', { name: 'None', exact: true })
+                    .click();
+                await style.locator('.color-swatch-button').click();
+                await page.getByTitle('#FFFFFF').click();
+                await page.keyboard.press('Escape');
+                await closeDialog(page);
+                await expect
+                    .poll(() => whiteContourPixels(page))
+                    .toBeGreaterThan(0);
+
+                expect((await contour(page)).vertices).toBe(7);
+                const [first, last] = await page.evaluate(() => {
+                    const store = (
+                        window as any
+                    ).app.activeFrame.contourStores.get(1);
+                    const gl: WebGL2RenderingContext = store.gl;
+                    const oldBuffer = gl.getParameter(
+                        gl.COPY_READ_BUFFER_BINDING,
+                    );
+                    gl.bindBuffer(gl.COPY_READ_BUFFER, store.vertexBuffers[0]);
+                    try {
+                        const floatsPerPoint = 8; // Two strip vertices per contour point.
+                        return [0, store.vertexCount - 1].map((point) => {
+                            const vertex = new Float32Array(4);
+                            gl.getBufferSubData(
+                                gl.COPY_READ_BUFFER,
+                                point *
+                                    floatsPerPoint *
+                                    Float32Array.BYTES_PER_ELEMENT,
+                                vertex,
+                            );
+                            const normal = new Int16Array(vertex.buffer, 12, 2);
+                            return {
+                                position: [vertex[0], vertex[1]],
+                                normal: [...normal],
+                            };
+                        });
+                    } finally {
+                        gl.bindBuffer(gl.COPY_READ_BUFFER, oldBuffer);
+                    }
+                });
+                // The first point is (5 5/16, 9 1/2) before quantization.
+                const expectedPosition = {
+                    3: [16 / 3, 28 / 3],
+                    4: [5.25, 9.5],
+                    6: [16 / 3, 9.5],
+                }[roundingFactor].map(Math.fround);
+                expect(last).toEqual(first);
+                expect(first.position).toEqual(expectedPosition);
+                if (roundingFactor !== 4) {
+                    await expectSettledScreenshot(
+                        page,
+                        viewer(page),
+                        `closed-contour-factor-${roundingFactor}.png`,
+                    );
+                }
+            } finally {
+                await page.evaluate(
+                    (value) =>
+                        (window as any).app.preferenceStore.setPreference(
+                            'contourDecimation',
+                            value,
+                        ),
+                    previousRoundingFactor,
+                );
+            }
+        });
+    }
+
     test('All generators update levels from the channel histogram', async ({
         page,
     }) => {
