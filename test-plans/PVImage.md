@@ -1,6 +1,6 @@
 # PVImage test plan
 
-**Source:** [`tests/PVImage.spec.ts`](../tests/PVImage.spec.ts) · **Cases:** 25
+**Source:** [`tests/PVImage.spec.ts`](../tests/PVImage.spec.ts) · **Cases:** 26
 
 PV generator validation, output, preview and cancellation.
 
@@ -37,6 +37,7 @@ PV generator validation, output, preview and cancellation.
 | Rest-frame velocity conventions, error reset and toggle off  | Try radio/optical/relativistic 1000 km/s, invalid inputs, mode switch, toggle off. | Effective z matches each convention, errors clear on mode change, invalid input falls back to z = 0, toggle off hides controls and z = 0.       |
 | Contour source follows a PV preview when relocked            | Unlock and relock Contours with the preview active, then select the cube.          | The dropdown shows the preview on relock. Switching back activates the cube and removes the preview option.                                     |
 | Start, move, close and reopen a PV preview                   | Start preview, move its line, then close and reopen it.                            | Line coordinates change, the preview profile updates, and the widget reopens; mask the pointer-dependent cursor readout in the moved-state PNG. |
+| Region List follows the cursor in the preview                | Open a preview and the Region List, then move the mouse over two preview pixels.   | The Region List shows the world coordinates of the info bar at each pixel, and keeps the last ones when the cursor returns to the source image. |
 | Restarted preview applies width and axes order               | Close preview, change average width and axes order, then restart.                  | Selected values persist and the reversed preview matches its PNG baseline.                                                                      |
 | Rebin controls retain preview eligibility                    | Set the supported size limit and increment XY and Z rebin.                         | Both values become 2 and preview stays enabled.                                                                                                 |
 | Generate a preview within a rectangle region                 | Select a line cut and rectangle preview region.                                    | Preview remains eligible and renders.                                                                                                           |
