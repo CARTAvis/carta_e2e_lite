@@ -12,6 +12,7 @@ Sky, spectral, intensity and time conversions, including images whose native fra
 - Spectral cubes are 16×16×5 with pixel (x, y, z) = [1, 2, 4, 8, 16][z] × (1 + y/16): VRAD and VOPT (CO 1-0 rest frequency), WAVE, AWAV and WAVE-LOG (Hα rest frequency), FREQ-LSR, VELO-LSR, FREQ without RESTFRQ, WAVE with only RESTWAV, and an LSRK FREQ cube with DATE-OBS and ALMA's OBSGEO at RA 90, Dec 23.4. Air wavelengths use the Greisen et al. (2006) refractive index, which AST evaluates at the air wavelength.
 - `conv-z2-co65.fits` and `conv-z2-co54.fits`: 31-channel CO 6-5 and 5-4 cubes at z = 2, 20 km/s radio channels, Gaussian lines (amplitudes 6 and 4, σ = 3 channels) at channel 15 on a baseline of 1.
 - `conv-perplane-beam.fits`: 32×32×5 Jy/beam, 1″ pixels, VRAD 0–40 km/s, pixel (x, y, z) = (z + 1)(1 + y/32), CASA `BEAMS` table with beams 4×3, 6×4, 3×2, 5×3.5 and 7×5″ (PA 0).
+- With `CARTA_BACKEND_URL` set, every worker shares one backend, and the VELO-LSR case is skipped: loading `conv-velo-lsr.fits` aborts a Linux backend (CARTAvis/carta-backend#1710).
 - `conv-time-utc/tt/gps.fits`: 16:00:00 UTC on 2026-01-01, -02, -03, written as DATE-OBS (UTC), MJD-OBS (TT) and DATE-OBS (GPS).
 - Profiles are read from `widgetsStore.spectralProfileWidgets` (`plotData`), cursor text from the Cursor Info widget and the viewer's cursor bar, region centers from `regionSet`. Viewer, beam and profile plots are compared with PNG baselines.
 

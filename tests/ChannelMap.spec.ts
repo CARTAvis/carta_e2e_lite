@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '../fixtures';
-import { PlaywrightDevPage } from '../utilities';
+import { backendSocket, PlaywrightDevPage } from '../utilities';
 
 const widget = (page: Page) => page.locator('.channel-map-control-containers');
 const field = (page: Page, label: string) =>
@@ -408,26 +408,21 @@ test.describe('Channel Map Widget', () => {
         let holding = false;
         const held: (string | Buffer)[] = [];
         let release = () => {};
-        const cartaPort = new URL(baseURL!).port;
-        await page.routeWebSocket(
-            new RegExp(`localhost:${cartaPort}/`),
-            (ws) => {
-                const server = ws.connectToServer();
-                server.onMessage((message) => {
-                    const type = Buffer.isBuffer(message)
-                        ? message.readUInt16LE(0)
-                        : -1;
-                    // RASTER_TILE_DATA = 32, RASTER_TILE_SYNC = 49
-                    if (holding && (type === 32 || type === 49))
-                        held.push(message);
-                    else ws.send(message);
-                });
-                release = () => {
-                    holding = false;
-                    held.splice(0).forEach((message) => ws.send(message));
-                };
-            },
-        );
+        await page.routeWebSocket(backendSocket(baseURL!), (ws) => {
+            const server = ws.connectToServer();
+            server.onMessage((message) => {
+                const type = Buffer.isBuffer(message)
+                    ? message.readUInt16LE(0)
+                    : -1;
+                // RASTER_TILE_DATA = 32, RASTER_TILE_SYNC = 49
+                if (holding && (type === 32 || type === 49)) held.push(message);
+                else ws.send(message);
+            });
+            release = () => {
+                holding = false;
+                held.splice(0).forEach((message) => ws.send(message));
+            };
+        });
         const carta = new PlaywrightDevPage(page);
         await carta.goto();
         await carta.loadImage('cube.fits');

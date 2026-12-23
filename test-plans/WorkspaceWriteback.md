@@ -7,7 +7,7 @@ Which stored workspace a read and a write-back reach, with the worker's real bac
 ## Setup and checks
 
 - Each case saves its workspaces through the UI under names with one prefix (`e2e-` and 8 random characters) and registers every name before it is used, also a name that the case only tries. The cases delete them through the backend's API afterwards and check that their files are gone.
-- The case reads what the backend stored from the workspace files in the worker's HOME (`.carta/config/workspaces/`).
+- The case reads what the backend stored from the workspace files in the worker's HOME (`.carta/config/workspaces/`). With carta-controller, it reads them through the controller's API, because the controller keeps them in its database.
 - A case that needs a missing image edits the stored file as test data: it moves an image to a folder that does not exist (`/w7-gone-a` and so on), or renames it to `w7-missing.fits`. The seed is attached.
 - A second writer is the same workspace saved again through `PUT /api/database/workspace`, with image B moved to `/w7-second-writer-b` and the description "saved by the second writer" as its mark.
 - Each GET and PUT of the workspace API is recorded with its path, the name the backend decodes from it, its query string, the name in a PUT body and the name of the workspace a GET answered with.

@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '../fixtures';
-import { PlaywrightDevPage } from '../utilities';
+import { backendSocket, PlaywrightDevPage } from '../utilities';
 
 test('Auto-fits Gaussian_triple.fits', async ({ page }) => {
     test.setTimeout(90_000);
@@ -591,8 +591,7 @@ test.describe('Image fitting controls', () => {
         sendProgress: boolean,
     ) {
         const state = { held: undefined as Buffer | undefined, stops: 0 };
-        const port = new URL(baseURL).port;
-        await page.routeWebSocket(new RegExp(`localhost:${port}/`), (ws) => {
+        await page.routeWebSocket(backendSocket(baseURL), (ws) => {
             const server = ws.connectToServer();
             ws.onMessage((message) => {
                 const bytes = Buffer.isBuffer(message)

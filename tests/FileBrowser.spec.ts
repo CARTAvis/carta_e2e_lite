@@ -7,6 +7,7 @@ import {
     rmSync,
 } from 'node:fs';
 import path from 'node:path';
+import { backendIsRemote } from '../scripts/carta-backend';
 import {
     fixtureBrowserPath,
     fixtureFolder,
@@ -129,6 +130,14 @@ function primaryHeaderCards(file: string) {
     return cards;
 }
 
+// These tests make their folders on this machine, which a remote backend
+// cannot read.
+const skipLocalFiles = () =>
+    test.skip(
+        backendIsRemote,
+        'Makes its files on this machine, which a remote backend cannot read',
+    );
+
 function makeFilterDirectory() {
     const root = mkdtempSync(path.join(path.dirname(fixtureFolder), 'filter-'));
     const files = [
@@ -160,6 +169,7 @@ test.describe('File Browser', () => {
     test('Fuzzy, unix and regex filters list the expected rows and load a match', async ({
         page,
     }) => {
+        skipLocalFiles();
         page.setDefaultTimeout(10_000);
         const directory = makeFilterDirectory();
         const carta = new PlaywrightDevPage(page);
@@ -241,6 +251,7 @@ test.describe('File Browser', () => {
     test('Path input, breadcrumbs and refresh navigate the listing', async ({
         page,
     }) => {
+        skipLocalFiles();
         page.setDefaultTimeout(10_000);
         const directory = makeFilterDirectory();
         const carta = new PlaywrightDevPage(page);
@@ -540,6 +551,7 @@ test.describe('File Browser', () => {
     test('Image arithmetic composes an expression by click and loads its sum', async ({
         page,
     }) => {
+        skipLocalFiles();
         page.setDefaultTimeout(15_000);
         // Image arithmetic clears the filter, so use a short listing.
         const root = mkdtempSync(

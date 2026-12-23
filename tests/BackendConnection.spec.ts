@@ -9,11 +9,12 @@ import {
     open,
     pixel,
     PlaywrightDevPage,
+    backendSocket,
     renderedPixelRgb,
 } from '../utilities';
 
 // Fault only this page's transport; never stop the shared backend.
-async function connectionFault(page: Page) {
+async function connectionFault(page: Page, baseURL: string) {
     let client: WebSocketRoute;
     let server: WebSocketRoute;
     let blocked = false;
@@ -23,7 +24,7 @@ async function connectionFault(page: Page) {
     let held = 0;
     await page.routeWebSocket(
         // The page's only WebSocket goes to this worker's backend.
-        (url) => url.hostname === 'localhost',
+        backendSocket(baseURL),
         (ws) => {
             attempts++;
             if (blocked) {
@@ -157,8 +158,9 @@ test.describe('Backend Connection', () => {
 
     test('Retry restores the image, channel, region and profiler without reloading', async ({
         page,
+        baseURL,
     }) => {
-        const fault = await connectionFault(page);
+        const fault = await connectionFault(page, baseURL!);
         await prepareImage(page);
         await page.getByTestId('rectangle-region-shortcut-button').click();
         const canvas = page
@@ -201,8 +203,9 @@ test.describe('Backend Connection', () => {
 
     test('Retry clears interrupted generation and temporary maps and allows a new map', async ({
         page,
+        baseURL,
     }) => {
-        const fault = await connectionFault(page);
+        const fault = await connectionFault(page, baseURL!);
         await open(page);
         const [temporary] = await generate(page, ['0']);
         await activate(page, 'cube.fits');
@@ -249,8 +252,9 @@ test.describe('Backend Connection', () => {
 
     test('An unavailable server keeps Retry usable and recovers when the connection returns', async ({
         page,
+        baseURL,
     }) => {
-        const fault = await connectionFault(page);
+        const fault = await connectionFault(page, baseURL!);
         await prepareImage(page);
         fault.block(true);
         fault.disconnect();

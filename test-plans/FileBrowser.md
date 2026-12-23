@@ -12,6 +12,7 @@ File Browser dialog controls that LoadingFiles does not cover: filter modes, pat
 - Pixel values are checked against the fixture formulas: `cube.fits` channel 0 is 1 + y/16 and `stokes.Q.fits` is twice that.
 - The default sort is by date, so listed names are compared without their order.
 - The filter case restores the `fileFilteringType` preference to fuzzy in `finally`, because other specs locate the fuzzy filter by its placeholder.
+- With a remote backend (`CARTA_BACKEND_REMOTE`, see the README): the filter, path and image-arithmetic cases are skipped, because they create their temporary directory on this machine.
 
 ## Cases
 

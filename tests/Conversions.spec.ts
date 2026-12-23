@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '../fixtures';
+import { externalBackendUrl } from '../scripts/carta-backend';
 import {
     LayoutName,
     PlaywrightDevPage,
@@ -658,6 +659,12 @@ test.describe('Spectral Axis Conversions', () => {
     test('CTYPE VELO-LSR is read as a native-only velocity axis without rest-frame correction', async ({
         page,
     }) => {
+        // On Linux the backend aborts on this file (CARTAvis/carta-backend#1710).
+        // A shared backend would take every other worker's session with it.
+        test.skip(
+            !!externalBackendUrl,
+            'Crashes a shared backend on Linux: CARTAvis/carta-backend#1710',
+        );
         const { coordinate, conversion, system } = await openProfile(
             page,
             'conv-velo-lsr.fits',

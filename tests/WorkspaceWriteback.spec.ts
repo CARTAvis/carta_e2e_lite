@@ -22,6 +22,11 @@ import {
     workspaceDialog,
 } from './helpers/workspace';
 import {
+    authHeaders,
+    controllerCall,
+    usesController,
+} from './helpers/controllerApi';
+import {
     SavedNames,
     saveToBackend,
     stored,
@@ -137,6 +142,16 @@ const imageNames = (workspace: any) =>
 
 /** Rewrites a stored workspace file, as the data preparation of a test. Returns the new content. */
 function rewriteStored(home: string, name: string, change: (w: any) => void) {
+    if (usesController) {
+        const { name: _, ...workspace } = stored(home, name);
+        change(workspace);
+        const { status } = controllerCall('PUT', '/api/database/workspace', {
+            workspaceName: name,
+            workspace,
+        });
+        expect(status, 'the PUT of the test data').toBe(200);
+        return stored(home, name);
+    }
     const file = path.join(workspaceFolder(home), `${name}.json`);
     const workspace = JSON.parse(readFileSync(file, 'utf8'));
     change(workspace);
@@ -207,7 +222,7 @@ async function saveAsSecondWriter(
         `${await apiAddress(backend.url)}/database/workspace`,
         {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...authHeaders() },
             body: JSON.stringify({ workspaceName: name, workspace }),
         },
     );
@@ -415,7 +430,10 @@ test.describe('Workspace write-back', () => {
         });
         // Whatever the UI does with the name, no file other than the first one exists, and the
         // first one is not changed.
-        expect(storedNames(cartaBackend.home).sort()).toEqual([plain]);
+        // With carta-controller, the workers share one user, so look only at the names of this test.
+        expect(
+            storedNames(cartaBackend.home).filter((name) => name.startsWith(p)),
+        ).toEqual([plain]);
         expect(stored(cartaBackend.home, plain)).toEqual(before);
         saved.names.delete(slashed);
     });
@@ -479,7 +497,7 @@ test.describe('Workspace write-back', () => {
             'blend-blue.fits',
         ]);
         expect(writtenName, 'the name written into the workspace').toBe(second);
-        const withoutFirstSource = (w: any) => ({
+        const withoutFirstSource = ({ name: _, ...w }: any) => ({
             ...w,
             files: w.files.map((f: any, i: number) =>
                 i === 0 ? { ...f, source: undefined } : f,

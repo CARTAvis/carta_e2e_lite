@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from './fixtures';
 import { appendFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { backendIsRemote, scratchBrowserPath } from './scripts/carta-backend';
 import dotenv from 'dotenv';
 import path from 'path';
 dotenv.config({ path: path.resolve(__dirname, '.env') });
@@ -96,6 +98,66 @@ export const fixtureRelativePath = path
     .split(path.sep)
     .join('/');
 export const fixtureBrowserPath = `/${fixtureRelativePath}`;
+
+// A remote backend cannot write into the fixture folder, and this machine
+// cannot read what it writes: tests save into the scratch folder there, under
+// names of their own.
+export const saveFolder = backendIsRemote
+    ? scratchBrowserPath
+    : fixtureBrowserPath;
+export const remoteFileSuffix = () =>
+    backendIsRemote ? `-${randomUUID()}` : '';
+export const skipSavingWithoutScratch = () =>
+    test.skip(
+        backendIsRemote && !scratchBrowserPath,
+        'Set CARTA_SCRATCH_FOLDER to save files with a remote backend',
+    );
+
+/**
+ * Types a folder into the file browser's path field and waits until the list
+ * shows it. Save and Export write into the listed folder, so a click before
+ * the new list arrives saves into the old one.
+ */
+export async function enterBrowserFolder(browser: Locator, folder: string) {
+    await browser.locator('.edit-path-button').click();
+    const directory = browser.getByPlaceholder(
+        'Input directory path with respect to the top level folder',
+    );
+    await directory.fill(folder);
+    await directory.press('Enter');
+    const trim = (p: string) => p.replace(/^\/+|\/+$/g, '');
+    // fileList is empty until the first list arrives.
+    await expect
+        .poll(async () => {
+            const listed: string | undefined = await browser
+                .page()
+                .evaluate(
+                    () =>
+                        (window as any).app.fileBrowserStore.fileList
+                            ?.directory,
+                );
+            return listed === undefined || listed === null
+                ? null
+                : trim(listed);
+        })
+        .toBe(trim(folder));
+}
+
+/**
+ * Clicks a file in the file browser. The scratch folder keeps the files of
+ * earlier runs: there the list is filtered to the file first, so that its row
+ * is shown however long the list is.
+ */
+export async function clickBrowserFile(browser: Locator, fileName: string) {
+    if (backendIsRemote) {
+        const filter = browser.getByPlaceholder(
+            'Filter by filename with fuzzy search',
+        );
+        await filter.fill(fileName);
+        await filter.press('Enter');
+    }
+    await browser.getByText(fileName, { exact: true }).click();
+}
 export const moments = [
     ['-1', 'Mean value of the spectrum', 'average'],
     ['0', 'Integrated value of the spectrum', 'integrated'],
@@ -563,6 +625,15 @@ export async function checkMap(
     }
 }
 
+/**
+ * Matches the page's WebSocket to the backend at baseURL, or to the
+ * controller in front of it.
+ */
+export function backendSocket(baseURL: string) {
+    const host = new URL(baseURL).host;
+    return (url: URL) => url.host === host;
+}
+
 export async function fault(
     page: Page,
     mode: 'reject' | 'cancel' | 'disconnect' | 'load',
@@ -572,8 +643,7 @@ export async function fault(
     let pending: Buffer | undefined;
     let intercepted = 0,
         cancelled = 0;
-    const cartaPort = new URL(baseURL).port;
-    await page.routeWebSocket(new RegExp(`localhost:${cartaPort}/`), (ws) => {
+    await page.routeWebSocket(backendSocket(baseURL), (ws) => {
         const server = ws.connectToServer();
         ws.onMessage((message) => {
             const bytes = Buffer.isBuffer(message)

@@ -1,7 +1,15 @@
 import { expect, test, type Page } from '../fixtures';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { fixtureBrowserPath, PlaywrightDevPage } from '../utilities';
+import { backendIsRemote } from '../scripts/carta-backend';
+import {
+    clickBrowserFile,
+    enterBrowserFolder,
+    PlaywrightDevPage,
+    remoteFileSuffix,
+    saveFolder,
+    skipSavingWithoutScratch,
+} from '../utilities';
 
 async function regionRgbCount(page: Page, rgb: [number, number, number]) {
     return page.evaluate((rgb) => {
@@ -537,10 +545,12 @@ test.describe('Regions', () => {
     test('Saves regions to a file and loads them back into the image', async ({
         page,
     }) => {
+        skipSavingWithoutScratch();
         const carta = new PlaywrightDevPage(page);
+        const suffix = remoteFileSuffix();
         const formats = [
             {
-                fileName: 'regions-roundtrip-e2e.crtf',
+                fileName: `regions-roundtrip-e2e${suffix}.crtf`,
                 filePath: path.resolve(
                     __dirname,
                     '../test_data/regions-roundtrip-e2e.crtf',
@@ -548,7 +558,7 @@ test.describe('Regions', () => {
                 snapshot: 'region-load-save-crtf-viewer.png',
             },
             {
-                fileName: 'regions-roundtrip-e2e.reg',
+                fileName: `regions-roundtrip-e2e${suffix}.reg`,
                 filePath: path.resolve(
                     __dirname,
                     '../test_data/regions-roundtrip-e2e.reg',
@@ -557,7 +567,7 @@ test.describe('Regions', () => {
                 ds9: true,
             },
         ];
-        const regionDirectory = fixtureBrowserPath;
+        const regionDirectory = saveFolder!;
         for (const format of formats) rmSync(format.filePath, { force: true });
 
         try {
@@ -612,18 +622,13 @@ test.describe('Regions', () => {
             await page.getByTestId('region-dialog-header-close-button').click();
 
             const browser = page.getByTestId('file-browser-dialog');
-            const directory = browser.getByPlaceholder(
-                'Input directory path with respect to the top level folder',
-            );
             for (const format of formats) {
                 await page.getByRole('menuitem', { name: 'File' }).click();
                 await page
                     .getByRole('menuitem', { name: 'Export Regions' })
                     .click();
                 await expect(browser).toBeVisible();
-                await browser.locator('.edit-path-button').click();
-                await directory.fill(regionDirectory);
-                await directory.press('Enter');
+                await enterBrowserFolder(browser, regionDirectory);
                 if (format.ds9) {
                     await browser
                         .getByTestId('export-region-file-type-dropdown')
@@ -639,10 +644,14 @@ test.describe('Regions', () => {
                     .getByRole('button', { name: 'Export regions' })
                     .click();
                 await expect(browser).toBeHidden();
-                await expect.poll(() => existsSync(format.filePath)).toBe(true);
-                expect(readFileSync(format.filePath, 'utf8')).toContain(
-                    'Round Trip ROI',
-                );
+                if (!backendIsRemote) {
+                    await expect
+                        .poll(() => existsSync(format.filePath))
+                        .toBe(true);
+                    expect(readFileSync(format.filePath, 'utf8')).toContain(
+                        'Round Trip ROI',
+                    );
+                }
             }
 
             await row.dblclick();
@@ -664,12 +673,8 @@ test.describe('Regions', () => {
                     .getByRole('menuitem', { name: 'Import Regions' })
                     .click();
                 await expect(browser).toBeVisible();
-                await browser.locator('.edit-path-button').click();
-                await directory.fill(regionDirectory);
-                await directory.press('Enter');
-                await browser
-                    .getByText(format.fileName, { exact: true })
-                    .click();
+                await enterBrowserFolder(browser, regionDirectory);
+                await clickBrowserFile(browser, format.fileName);
                 await expect(
                     browser.getByRole('button', { name: 'Load region' }),
                 ).toBeEnabled();
@@ -699,6 +704,7 @@ test.describe('Regions', () => {
                                             y: rounded(region.size.y),
                                         },
                                         color: region.color,
+                                        name: region.nameString,
                                     };
                                 });
                         }),
@@ -709,6 +715,7 @@ test.describe('Regions', () => {
                             center: originalGeometry.center,
                             size: originalGeometry.size,
                             color: '#2EE6D6',
+                            name: 'Round Trip ROI',
                         },
                     ]);
                 await expect(row).toContainText('Rectangle');
@@ -1153,16 +1160,18 @@ test.describe('Regions', () => {
     test('Saves and reloads all annotation types through CRTF and DS9 dialogs', async ({
         page,
     }) => {
+        skipSavingWithoutScratch();
         test.setTimeout(90_000);
         page.setDefaultTimeout(10_000);
         const carta = new PlaywrightDevPage(page);
+        const suffix = remoteFileSuffix();
         const formats = [
             { type: 'CRTF', extension: 'crtf' },
             { type: 'DS9', extension: 'reg' },
         ];
         const files = formats.map((format) => ({
             ...format,
-            name: `annotations-roundtrip-e2e.${format.extension}`,
+            name: `annotations-roundtrip-e2e${suffix}.${format.extension}`,
             path: path.resolve(
                 __dirname,
                 `../test_data/annotations-roundtrip-e2e.${format.extension}`,
@@ -1179,14 +1188,9 @@ test.describe('Regions', () => {
                 .first()
                 .click({ position: { x: 100, y: 100 } });
             const browser = page.getByTestId('file-browser-dialog');
-            const directory = browser.getByPlaceholder(
-                'Input directory path with respect to the top level folder',
-            );
             for (const file of files) {
                 await carta.selectMenuItem('File', 'Export Regions');
-                await browser.locator('.edit-path-button').click();
-                await directory.fill(fixtureBrowserPath);
-                await directory.press('Enter');
+                await enterBrowserFolder(browser, saveFolder!);
                 await browser
                     .getByTestId('export-region-file-type-dropdown')
                     .click();
@@ -1218,7 +1222,8 @@ test.describe('Regions', () => {
                 ).toBeVisible();
                 await exportButton.click();
                 await expect(browser).toBeHidden();
-                await expect.poll(() => existsSync(file.path)).toBe(true);
+                if (!backendIsRemote)
+                    await expect.poll(() => existsSync(file.path)).toBe(true);
             }
             await page.getByTestId('region-list-0-header-title').click();
             const deleteAll = async () => {
@@ -1245,10 +1250,8 @@ test.describe('Regions', () => {
             await deleteAll();
             for (const file of files) {
                 await carta.selectMenuItem('File', 'Import Regions');
-                await browser.locator('.edit-path-button').click();
-                await directory.fill(fixtureBrowserPath);
-                await directory.press('Enter');
-                await browser.getByText(file.name, { exact: true }).click();
+                await enterBrowserFolder(browser, saveFolder!);
+                await clickBrowserFile(browser, file.name);
                 await browser
                     .getByRole('button', { name: 'Load region', exact: true })
                     .click();

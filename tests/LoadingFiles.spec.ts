@@ -12,7 +12,9 @@ import {
 } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { backendIsRemote } from '../scripts/carta-backend';
 import {
+    enterBrowserFolder,
     fixtureBrowserPath,
     fixtureFolder,
     getFrames,
@@ -20,6 +22,8 @@ import {
     PlaywrightDevPage,
     pixel,
     renderedRgb,
+    saveFolder,
+    skipSavingWithoutScratch,
 } from '../utilities';
 
 const directory = fixtureBrowserPath;
@@ -30,6 +34,11 @@ test.describe('Loading Files', () => {
     test('Saves a spectral subset and reopens its pixels', async ({
         page,
     }, testInfo) => {
+        skipSavingWithoutScratch();
+        // A remote backend saves into the scratch folder, which this machine
+        // cannot read: there the reopened image alone checks the saved file.
+        // With a leading slash, Save Image fails with a local backend.
+        const saveFolderName = saveFolder!.replace(/^\//, '');
         const carta = new PlaywrightDevPage(page);
         const filename = `e2e-save-${randomUUID()}.fits`;
         const output = path.join(fixtureFolder, filename);
@@ -38,12 +47,7 @@ test.describe('Loading Files', () => {
         try {
             await carta.selectMenuItem('File', 'Save Image');
             const browser = page.getByTestId('file-browser-dialog');
-            await browser.locator('.edit-path-button').click();
-            const directory = browser.getByPlaceholder(
-                'Input directory path with respect to the top level folder',
-            );
-            await directory.fill(fixtureBrowserPath.slice(1));
-            await directory.press('Enter');
+            await enterBrowserFolder(browser, saveFolderName);
             const name = browser.getByPlaceholder('Enter file name');
             await name.fill('');
             const save = browser.getByRole('button', {
@@ -62,11 +66,16 @@ test.describe('Loading Files', () => {
             await name.fill(filename);
             await save.click();
             await expect(browser).toBeHidden({ timeout: 30_000 });
-            await expect.poll(() => existsSync(output)).toBe(true);
-            const header = readFileSync(output)
-                .subarray(0, 2880)
-                .toString('ascii');
-            expect(header).toMatch(/NAXIS3\s*=\s*3\s/);
+            if (backendIsRemote) {
+                await carta.selectMenuItem('File', 'Open Image');
+                await enterBrowserFolder(browser, saveFolderName);
+            } else {
+                await expect.poll(() => existsSync(output)).toBe(true);
+                const header = readFileSync(output)
+                    .subarray(0, 2880)
+                    .toString('ascii');
+                expect(header).toMatch(/NAXIS3\s*=\s*3\s/);
+            }
             await carta.loadImage(filename);
             await expect
                 .poll(() => getFrames(page))
@@ -733,6 +742,10 @@ for (const catalog of [false, true]) {
     test(`${catalog ? 'Catalog' : 'Image'} browser loads the intended row after sorting and filtering`, async ({
         page,
     }, testInfo) => {
+        test.skip(
+            backendIsRemote,
+            'Creates its files on this machine, which a remote backend cannot read',
+        );
         test.setTimeout(90_000);
         page.setDefaultTimeout(10_000);
         const files = makeSortingFiles(catalog);

@@ -13,6 +13,7 @@ Whole-file region export in world and pixel coordinates, group editing of severa
 - Marker sizes are measured on `#catalog-canvas` as the ink width across each source's projected center, within 1 px. The tolerance covers a center that falls between two canvas pixels.
 - TXT exports are read from the browser download. Values are checked against the fixture formulas in `create-fitting.mjs` (gaussian-pair) and `create.mjs` (gaussian-emission-line).
 - Exported region files go to `test_data/cat-export-*.{crtf,reg}` and are removed in `finally`.
+- With a remote backend (`CARTA_BACKEND_REMOTE`, see the README): the case that compares the exported text is skipped, because this machine cannot read the files. The selected-regions case exports into `CARTA_SCRATCH_FOLDER` under a name with a UUID and, instead of reading the file, imports it back at the end and checks that only the two exported boxes return beside the ellipse. Without `CARTA_SCRATCH_FOLDER` it is skipped.
 
 ## Cases
 

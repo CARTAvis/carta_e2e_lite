@@ -1,7 +1,16 @@
 import { expect, test, type Page } from '../fixtures';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { fixtureBrowserPath, PlaywrightDevPage } from '../utilities';
+import { backendIsRemote } from '../scripts/carta-backend';
+import {
+    clickBrowserFile,
+    enterBrowserFolder,
+    fixtureBrowserPath,
+    PlaywrightDevPage,
+    remoteFileSuffix,
+    saveFolder,
+    skipSavingWithoutScratch,
+} from '../utilities';
 
 // cube.fits: 16x16 SIN, CRPIX 8 (1-based), CRVAL 180/-30, CDELT 0.001 deg, ICRS.
 // Inverse SIN projection copied from test_data/create-regions.mjs, so world
@@ -278,12 +287,7 @@ async function fillExportForm(
 ) {
     const browser = fileBrowser(page);
     await expect(browser).toBeVisible();
-    await browser.locator('.edit-path-button').click();
-    const directory = browser.getByPlaceholder(
-        'Input directory path with respect to the top level folder',
-    );
-    await directory.fill(fixtureBrowserPath);
-    await directory.press('Enter');
+    await enterBrowserFolder(browser, saveFolder!);
     const typeButton = browser.getByTestId('export-region-file-type-dropdown');
     await typeButton.click();
     await page
@@ -310,6 +314,10 @@ test.describe('Region Export Files', () => {
     test('Exports CRTF and ds9 files in world and pixel coordinates with the expected text', async ({
         page,
     }) => {
+        test.skip(
+            backendIsRemote,
+            'Checks the text of the exported files, which this machine cannot read from a remote backend',
+        );
         page.setDefaultTimeout(10_000);
         const files = (
             [
@@ -458,8 +466,11 @@ test.describe('Several Selected Regions', () => {
     test('Moves, locks, hides, exports and deletes only the selected regions', async ({
         page,
     }) => {
+        skipSavingWithoutScratch();
         page.setDefaultTimeout(10_000);
-        const fileName = 'cat-export-selected.crtf';
+        // A remote backend exports into the scratch folder, which this machine
+        // cannot read: there the test imports the file back at the end.
+        const fileName = `cat-export-selected${remoteFileSuffix()}.crtf`;
         rmSync(exportPath(fileName), { force: true });
         try {
             const carta = new PlaywrightDevPage(page);
@@ -548,13 +559,18 @@ test.describe('Several Selected Regions', () => {
                 .getByRole('button', { name: 'Export regions' })
                 .click();
             await expect(fileBrowser(page)).toBeHidden();
-            await expect
-                .poll(() => existsSync(exportPath(fileName)))
-                .toBe(true);
-            expectFileLines(
-                readFileSync(exportPath(fileName), 'utf8'),
-                expectedRegionFile('CRTF', 'Pixel', [regions[0], regions[2]]),
-            );
+            if (!backendIsRemote) {
+                await expect
+                    .poll(() => existsSync(exportPath(fileName)))
+                    .toBe(true);
+                expectFileLines(
+                    readFileSync(exportPath(fileName), 'utf8'),
+                    expectedRegionFile('CRTF', 'Pixel', [
+                        regions[0],
+                        regions[2],
+                    ]),
+                );
+            }
 
             // Lock: both selected regions lock, delete is disabled.
             await expect(dialog).toBeVisible();
@@ -641,6 +657,41 @@ test.describe('Several Selected Regions', () => {
             // Rows are numbered by position: the ellipse is now the only one.
             await expect(row(1)).toContainText('Ellipse');
             await expect(row(2)).toHaveCount(0);
+
+            if (backendIsRemote) {
+                // Only the two selected regions come back, where and as they
+                // were when they were exported.
+                await carta.selectMenuItem('File', 'Import Regions');
+                const browser = fileBrowser(page);
+                await enterBrowserFolder(browser, saveFolder!);
+                await clickBrowserFile(browser, fileName);
+                await browser
+                    .getByRole('button', { name: 'Load region', exact: true })
+                    .click();
+                await expect(browser).toBeHidden();
+                await expect
+                    .poll(() =>
+                        page.evaluate(() =>
+                            (window as any).app.activeFrame.regionSet.regions
+                                .filter((r: any) => r.regionId > 0)
+                                .map((r: any) => ({
+                                    type: r.regionType,
+                                    points: r.controlPoints.map((p: any) => [
+                                        p.x,
+                                        p.y,
+                                    ]),
+                                    name: r.name,
+                                })),
+                        ),
+                    )
+                    .toEqual(
+                        [regions[1], regions[0], regions[2]].map((r) => ({
+                            type: r.type,
+                            points: r.points,
+                            name: r.name ?? '',
+                        })),
+                    );
+            }
         } finally {
             rmSync(exportPath(fileName), { force: true });
         }

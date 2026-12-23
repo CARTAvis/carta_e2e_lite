@@ -1,9 +1,11 @@
 import { copyFileSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { backendIsRemote } from '../scripts/carta-backend';
 import { test, expect } from '../fixtures';
 import {
     activate,
+    backendSocket,
     checkMap,
     clickGenerate,
     control,
@@ -390,6 +392,10 @@ test.describe('Regions and Spectral Settings', () => {
         ],
     ] as const)
         test(`crops map to ${name} region`, async ({ page }) => {
+            test.skip(
+                name === 'ellipse' && backendIsRemote,
+                'Copies the image on this machine, which a remote backend cannot read',
+            );
             const fixtureDirectory =
                 process.env.MOMENT_FIXTURE_DIRECTORY ?? fixtureFolder;
             const isEllipse = name === 'ellipse';
@@ -717,25 +723,22 @@ test.describe('Injected Failures', () => {
         // cursor profile stays pending. Protobuf omits a file ID of 0, so its
         // body does not start with the file_id tag (0x0d).
         let hold = false;
-        await page.routeWebSocket(
-            new RegExp(`localhost:${new URL(baseURL!).port}/`),
-            (ws) => {
-                const server = ws.connectToServer();
-                server.onMessage((message) => {
-                    const bytes = Buffer.isBuffer(message)
-                        ? message
-                        : Buffer.from(message);
-                    if (
-                        hold &&
-                        bytes.length >= 8 &&
-                        bytes.readUInt16LE(0) === 26 &&
-                        (bytes[8] !== 0x0d || bytes.readInt32LE(9) === 0)
-                    )
-                        return;
-                    ws.send(message);
-                });
-            },
-        );
+        await page.routeWebSocket(backendSocket(baseURL!), (ws) => {
+            const server = ws.connectToServer();
+            server.onMessage((message) => {
+                const bytes = Buffer.isBuffer(message)
+                    ? message
+                    : Buffer.from(message);
+                if (
+                    hold &&
+                    bytes.length >= 8 &&
+                    bytes.readUInt16LE(0) === 26 &&
+                    (bytes[8] !== 0x0d || bytes.readInt32LE(9) === 0)
+                )
+                    return;
+                ws.send(message);
+            });
+        });
         await open(page);
         const button = control(page, 'generate-button');
         await expect(button).toBeEnabled();
