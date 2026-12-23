@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '../fixtures';
 import {
     fixtureBrowserPath,
@@ -349,6 +350,81 @@ test.describe('Color Blending', () => {
         await expect(page.locator('#raster-canvas')).toHaveCount(0);
         await rasterToggle.click();
         await expectRgb(page, 'redGreen', [255, 0, 0]);
+    });
+
+    test('A blend whose raster was hidden while too large exports once the view fits', async ({
+        page,
+    }) => {
+        // CARTAvis/carta-frontend#3109: only a raster redraw cleared the
+        // too-large state, so a hidden raster kept the export failing.
+        page.setDefaultTimeout(10_000);
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto(LayoutName.Default);
+        await loadBlend(page, files, 'Load with RGB blending');
+        await expectRgb(page, 'redGreen', [255, 255, 0]);
+
+        const view = await page.evaluate(() => {
+            const app = (window as any).app;
+            const gl = document.createElement('canvas').getContext('webgl2')!;
+            const maxRenderbufferSize = gl.getParameter(
+                gl.MAX_RENDERBUFFER_SIZE,
+            ) as number;
+            // Release the probe, next to CARTA's own WebGL contexts
+            gl.getExtension('WEBGL_lose_context')?.loseContext();
+            return {
+                width: app.fullViewWidth as number,
+                height: app.fullViewHeight as number,
+                maxRenderbufferSize,
+            };
+        });
+        const setViewSize = (width: number, height: number) =>
+            page.evaluate(
+                ([w, h]) => (window as any).app.setImageViewDimensions(w, h),
+                [width, height],
+            );
+        const exportError = () =>
+            page.evaluate(() => {
+                try {
+                    (window as any).app.getImageDataUrl('white');
+                    return null;
+                } catch (error) {
+                    return (error as Error).message;
+                }
+            });
+        const tooLargeMessage =
+            'The image view is too large for the browser to draw the image. Make the image view smaller.';
+
+        await setViewSize(view.maxRenderbufferSize + 1000, 300);
+        await expect(
+            page.locator('.bp6-toast').filter({ hasText: tooLargeMessage }),
+        ).toBeVisible();
+        expect(await exportError()).toBe(tooLargeMessage);
+
+        await page.evaluate(() =>
+            (window as any).app.activeImage.store.toggleRasterVisible(),
+        );
+        await expect(page.locator('#raster-canvas')).toHaveCount(0);
+        await setViewSize(view.width, view.height);
+
+        // The layers that are left export, at the requested resolution
+        expect(await exportError()).toBeNull();
+        const [download] = await Promise.all([
+            page.waitForEvent('download', { timeout: 30_000 }),
+            page.evaluate(() => (window as any).app.exportImage(2)),
+        ]);
+        const png = await readFile(await download.path());
+        // The width and height in the PNG header
+        expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([
+            Math.floor(view.width * 2),
+            Math.floor(view.height * 2),
+        ]);
+
+        // The raster draws again when it is shown
+        await page.evaluate(() =>
+            (window as any).app.activeImage.store.toggleRasterVisible(),
+        );
+        await expectRgb(page, 'redGreen', [255, 255, 0]);
+        expect(await exportError()).toBeNull();
     });
 
     test('File menu creates a blend from matched images and needs an image', async ({
