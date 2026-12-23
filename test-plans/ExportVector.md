@@ -1,6 +1,6 @@
 # ExportVector test plan
 
-**Source:** [`tests/ExportVector.spec.ts`](../tests/ExportVector.spec.ts) · **Cases:** 41
+**Source:** [`tests/ExportVector.spec.ts`](../tests/ExportVector.spec.ts) · **Cases:** 50
 
 SVG and PDF exports of the image view compared with the PNG export, which composites the canvases on the screen.
 

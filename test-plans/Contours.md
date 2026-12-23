@@ -1,6 +1,6 @@
 # Contours test plan
 
-**Source:** [`tests/Contours.spec.ts`](../tests/Contours.spec.ts) · **Cases:** 8
+**Source:** [`tests/Contours.spec.ts`](../tests/Contours.spec.ts) · **Cases:** 9
 
 The first four cases load `HD163296_13CO_2-1_subimage.fits` on channel 24. The matching and control cases use the lightweight `cube.fits` and shifted `matching-cube.fits` fixtures. Each runs in a fresh page, drives controls through the UI, inspects read-only frame state, and compares reviewed PNGs of the histogram or unobstructed image viewer.
 
@@ -14,5 +14,6 @@ The first four cases load `HD163296_13CO_2-1_subimage.fits` on channel 24. The m
 | Spectral matching           | Apply white contours to the shifted cube, enable only spectral matching, move the reference to channel 4, then unmatch and move the reference again.                                                         | The target follows to channel 2 and its contour pixels change; the reference never displays the target contour without spatial matching. The target viewer PNG has white RGB pixels, and unmatching preserves its channel and contour image.                                                            |
 | Combined matching           | Apply white contours to the shifted cube, enable spatial and spectral matching together, move the reference to channel 4, then disable spectral and spatial matching in turn.                                | Both matching references stay enabled and the target follows to channel 2 while its contours project onto the reference viewer with white RGB pixels and a reviewed PNG. Disabling spectral matching preserves the spatial overlay; disabling spatial matching removes it while target contours remain. |
 | Histogram and smoothing     | Cancel and confirm Per-cube histogram calculation, restore Per-channel, remove a level tag, then apply Block and Gaussian smoothing with factor 3.                                                           | Cancel leaves the channel histogram selected; the cube histogram completes and matches its PNG; removal changes the applied levels; both smoothing modes reach the frame and produce distinct reviewed viewer PNGs.                                                                                     |
+| Data source dropdown        | Open `cube.fits` and append `matching-cube.fits`; open the Contour dialog, check the Data source combobox options, switch source while locked, then unlock and switch source again.                         | The control is an `HTMLSelect` combobox (`contour-data-source-dropdown`) listing `0: cube.fits` and `1: matching-cube.fits`; switching updates the active image when locked and only the contour data source when unlocked.                                                                               |
 
 Run with `npm test -- --project=test-group1 tests/Contours.spec.ts`.
