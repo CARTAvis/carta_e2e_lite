@@ -81,10 +81,10 @@ async function snapshotViewer(
 async function useSinglePanel(page: Page) {
     await page.evaluate(async () => {
         const app = (window as any).app;
-        await app.preferenceStore.setPreference('imagePanelMode', 'fixed');
-        await app.preferenceStore.setPreference('imagePanelColumns', 1);
-        await app.preferenceStore.setPreference('imagePanelRows', 1);
-        app.widgetsStore.setImageMultiPanelEnabled(true);
+        app.imageViewConfigStore.setMultiPanelMode('fixed');
+        app.imageViewConfigStore.setPanelColumns(1);
+        app.imageViewConfigStore.setPanelRows(1);
+        app.imageViewConfigStore.setMultiPanelEnabled(true);
     });
 }
 
@@ -926,9 +926,9 @@ test.describe('Image Viewer Controls', () => {
         await carta.loadImage('single.fits', true);
         await page.evaluate(async () => {
             const app = (window as any).app;
-            await app.preferenceStore.setPreference('imagePanelMode', 'fixed');
-            await app.preferenceStore.setPreference('imagePanelColumns', 2);
-            await app.preferenceStore.setPreference('imagePanelRows', 1);
+            app.imageViewConfigStore.setMultiPanelMode('fixed');
+            app.imageViewConfigStore.setPanelColumns(2);
+            app.imageViewConfigStore.setPanelRows(1);
         });
         const previous = page.getByTestId(
             'image-view-header-previous-page-button',
@@ -1112,12 +1112,9 @@ test.describe('Image Viewer', () => {
         await expect(page.getByTestId('image-view-header-title')).toContainText(
             'HD163296_13CO_2-1_subimage.fits',
         );
-        await page.evaluate(async () => {
-            await (window as any).app.preferenceStore.setPreference(
-                'imagePanelColumns',
-                2,
-            );
-        });
+        await page.evaluate(() =>
+            (window as any).app.imageViewConfigStore.setPanelColumns(2),
+        );
         await page
             .getByTestId('image-view-header-multipanel-view-switch')
             .click();

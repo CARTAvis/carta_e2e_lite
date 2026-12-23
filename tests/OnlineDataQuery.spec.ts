@@ -262,6 +262,302 @@ for (const database of ['SIMBAD', 'VizieR']) {
     });
 }
 
+test('Search radius sends the same SIMBAD circle before and after switching to a larger unit', async ({
+    page,
+}, testInfo) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    const fileBrowser = page.getByTestId('file-browser-dialog');
+    await fileBrowser.locator('.edit-path-button').click();
+    const directory = fileBrowser.getByPlaceholder(
+        'Input directory path with respect to the top level folder',
+    );
+    await directory.fill(
+        process.env.CATALOG_IMAGE_DIRECTORY ?? `${fixtureBrowserPath}/catalogs`,
+    );
+    await directory.press('Enter');
+    await carta.loadImage('catalog-image.fits');
+
+    const sent: string[] = [];
+    await page.route('**/sim-tap/sync?**', async (route) => {
+        const query =
+            new URL(route.request().url()).searchParams.get('query') ?? '';
+        // Mirror checks also ask for a row; only the queries carry a circle.
+        if (query.includes('CIRCLE')) sent.push(query);
+        await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            headers: { 'access-control-allow-origin': '*' },
+            body: JSON.stringify({
+                metadata: [
+                    { name: 'ra', datatype: 'DOUBLE', unit: 'deg' },
+                    { name: 'dec', datatype: 'DOUBLE', unit: 'deg' },
+                    { name: 'main_id', datatype: 'CHAR' },
+                ],
+                data: [[180.004, -30.003, 'Alpha']],
+            }),
+        });
+    });
+
+    await carta.selectMenuItem('View', 'Online Data Query');
+    const dialog = page.getByRole('dialog', { name: 'Online Data Query' });
+    const units = dialog.getByTestId('catalog-query-radius-units-button');
+    const radius = dialog.getByTestId('catalog-query-search-radius-input');
+    // Wait for each unit menu to close, so the next one opens on a settled dialog.
+    const chooseUnit = async (unit: string) => {
+        await units.click();
+        const item = page.getByRole('menuitem', { name: unit, exact: true });
+        await item.click();
+        await expect(item).toBeHidden();
+        await expect(units).toHaveText(unit);
+    };
+    await chooseUnit('arcsec');
+    await radius.fill('363.069');
+    await radius.press('Enter');
+    await expect(radius).toHaveValue('363.069');
+    await dialog.getByRole('button', { name: 'Query', exact: true }).click();
+    await expect(dialog).toBeHidden();
+
+    await carta.selectMenuItem('View', 'Online Data Query');
+    await expect(radius).toHaveValue('363.069');
+    // 363.069 / 3600 = 0.10085250, which rounds to 0.100853; multiplying by 1/3600 gave 0.100852.
+    await chooseUnit('deg');
+    await expect(radius).toHaveValue('0.100853');
+
+    await dialog.getByRole('button', { name: 'Query', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    expect(sent).toHaveLength(2);
+    for (const query of sent)
+        expect(query).toMatch(/CIRCLE\('ICRS',[^)]*,0\.100853\)/);
+    await testInfo.attach('online-query-radius.png', {
+        body: await page.getByTestId('viewer-div').screenshot(),
+        contentType: 'image/png',
+    });
+});
+
+test('Filters, sorts, selects and resets an online catalog in memory', async ({
+    page,
+}, testInfo) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    const fileBrowser = page.getByTestId('file-browser-dialog');
+    await fileBrowser.locator('.edit-path-button').click();
+    const directory = fileBrowser.getByPlaceholder(
+        'Input directory path with respect to the top level folder',
+    );
+    await directory.fill(
+        process.env.CATALOG_IMAGE_DIRECTORY ?? `${fixtureBrowserPath}/catalogs`,
+    );
+    await directory.press('Enter');
+    await carta.loadImage('catalog-image.fits');
+    await page.route('**/sim-tap/sync?**', (route) =>
+        route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            headers: { 'access-control-allow-origin': '*' },
+            body: JSON.stringify({
+                metadata: [
+                    { name: 'ra', datatype: 'DOUBLE', unit: 'deg' },
+                    { name: 'dec', datatype: 'DOUBLE', unit: 'deg' },
+                    { name: 'main_id', datatype: 'CHAR' },
+                ],
+                data: [
+                    [180.004, -30.003, 'A'],
+                    [179.999, -30, 'B'],
+                    [180.002, -29.998, 'C'],
+                    [179.997, -30.002, 'D'],
+                ],
+            }),
+        }),
+    );
+    await carta.selectMenuItem('View', 'Online Data Query');
+    const dialog = page.getByRole('dialog', { name: 'Online Data Query' });
+    await dialog.getByRole('button', { name: 'Query', exact: true }).click();
+    await expect(dialog).toBeHidden();
+
+    const catalog = page.locator('.catalog-overlay');
+    const info = catalog.getByTestId('catalog-table-filtering-info');
+    // The main_id cells top to bottom. A cell's test ID names its data row, not the row it shows in.
+    const shownCells = async () => {
+        const cells = await catalog
+            .locator('[data-testid^="filterable-table-"][data-testid$="-2"]')
+            .evaluateAll((elements) =>
+                elements
+                    .filter((element) =>
+                        /^filterable-table-\d+-2$/.test(
+                            element.getAttribute('data-testid') ?? '',
+                        ),
+                    )
+                    .map((element) => ({
+                        id: element.getAttribute('data-testid')!,
+                        top: element.getBoundingClientRect().top,
+                        text: element.textContent ?? '',
+                    })),
+            );
+        return cells.sort((a, b) => a.top - b.top);
+    };
+    const names = async (count: number) =>
+        (await shownCells()).slice(0, count).map((cell) => cell.text);
+    // The selected table rows, and the rows of the query they show.
+    const selected = () =>
+        page.evaluate(() => {
+            const store = (window as any).app.catalogStore;
+            const profile = store.catalogProfileStores.get(
+                store.activeCatalogFiles[0],
+            );
+            const rows = Array.from(profile.selectedPointIndices) as number[];
+            const source = profile.rows ?? profile;
+            return { rows, queryRows: source.getSortedIndices(rows) };
+        });
+    await expect(info).toContainText('total 4 entries');
+    expect(await names(4)).toEqual(['A', 'B', 'C', 'D']);
+
+    await catalog
+        .getByTestId('filterable-table-filter-input-0')
+        .first()
+        .fill('>=179.998');
+    await catalog.getByTestId('catalog-filter-button').click();
+    // An online catalog counts the rows a filter keeps as its top rows, as before the Row Source.
+    await expect(info).toContainText('of top 3 entries. Total 4 entries');
+    await expect.poll(() => names(3)).toEqual(['A', 'B', 'C']);
+
+    const header = catalog.getByTestId('filterable-table-header-0').last();
+    await header.click();
+    await expect.poll(() => names(3)).toEqual(['B', 'C', 'A']);
+    await expect(info).toContainText('of top 3 entries. Total 4 entries');
+    // The first shown row is B, the second row of the query.
+    await catalog.getByTestId((await shownCells())[0].id).click();
+    await expect.poll(selected).toEqual({ rows: [0], queryRows: [1] });
+    await catalog.getByTestId('catalog-plot-button').click();
+    await expect
+        .poll(() =>
+            page.evaluate(() => {
+                const store = (window as any).app.catalogStore;
+                // The overlay draws as many sources as it counts; its buffers keep the catalog's size.
+                return store.catalogCounts.get(store.activeCatalogFiles[0]);
+            }),
+        )
+        .toBe(3);
+    await header.click();
+    await expect.poll(() => names(3)).toEqual(['A', 'C', 'B']);
+
+    await catalog.getByTestId('catalog-reset-button').click();
+    await expect(info).toContainText('total 4 entries');
+    await expect.poll(() => names(4)).toEqual(['A', 'B', 'C', 'D']);
+    await testInfo.attach('online-catalog-table.png', {
+        body: await catalog.screenshot(),
+        contentType: 'image/png',
+    });
+});
+
+test('Draws only the online sources a filter keeps when they are not adjacent rows', async ({
+    page,
+}, testInfo) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    const fileBrowser = page.getByTestId('file-browser-dialog');
+    await fileBrowser.locator('.edit-path-button').click();
+    const directory = fileBrowser.getByPlaceholder(
+        'Input directory path with respect to the top level folder',
+    );
+    await directory.fill(
+        process.env.CATALOG_IMAGE_DIRECTORY ?? `${fixtureBrowserPath}/catalogs`,
+    );
+    await directory.press('Enter');
+    await carta.loadImage('catalog-image.fits');
+    const rows: [number, number, string][] = [
+        [180.004, -30.003, 'A'],
+        [179.999, -30, 'B'],
+        [180.002, -29.998, 'C'],
+        [179.997, -30.002, 'D'],
+    ];
+    await page.route('**/sim-tap/sync?**', (route) =>
+        route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            headers: { 'access-control-allow-origin': '*' },
+            body: JSON.stringify({
+                metadata: [
+                    { name: 'ra', datatype: 'DOUBLE', unit: 'deg' },
+                    { name: 'dec', datatype: 'DOUBLE', unit: 'deg' },
+                    { name: 'main_id', datatype: 'CHAR' },
+                ],
+                data: rows,
+            }),
+        }),
+    );
+    await carta.selectMenuItem('View', 'Online Data Query');
+    const dialog = page.getByRole('dialog', { name: 'Online Data Query' });
+    await dialog.getByRole('button', { name: 'Query', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    const catalog = page.locator('.catalog-overlay');
+
+    // Keep A and C, the first and third rows, and drop B between them.
+    await catalog
+        .getByTestId('filterable-table-filter-input-0')
+        .first()
+        .fill('>=180');
+    await catalog.getByTestId('catalog-filter-button').click();
+    await expect(
+        catalog.getByTestId('catalog-table-filtering-info'),
+    ).toContainText('of top 2 entries. Total 4 entries');
+    await catalog.getByTestId('catalog-plot-button').click();
+
+    // Independent SIN projection from the fixture's reference pixel and WCS.
+    const radians = Math.PI / 180;
+    const project = ([ra, dec]: [number, number, string]) => {
+        const delta = (ra - 180) * radians;
+        const latitude = dec * radians;
+        const reference = -30 * radians;
+        return {
+            x: expect.closeTo(
+                7 - (Math.cos(latitude) * Math.sin(delta)) / radians / 0.001,
+                3,
+            ),
+            y: expect.closeTo(
+                7 +
+                    (Math.sin(latitude) * Math.cos(reference) -
+                        Math.cos(latitude) *
+                            Math.sin(reference) *
+                            Math.cos(delta)) /
+                        radians /
+                        0.001,
+                3,
+            ),
+        };
+    };
+    const drawn = () =>
+        page.evaluate(() => {
+            const store = (window as any).app.catalogStore;
+            const id = store.activeCatalogFiles[0];
+            const points = store.catalogGLData.get(id);
+            const count = store.catalogCounts.get(id) ?? 0;
+            return Array.from({ length: count }, (_, i) => ({
+                x: points.x[i],
+                y: points.y[i],
+            }));
+        });
+    await expect.poll(drawn).toEqual([project(rows[0]), project(rows[2])]);
+
+    // Select C in the table: the viewer centres on the source it marks, C and not the B it skipped.
+    const shownC = catalog
+        .locator('[data-testid^="filterable-table-"][data-testid$="-2"]')
+        .filter({ hasText: /^C$/ });
+    await shownC.click();
+    await expect
+        .poll(() =>
+            page.evaluate(() => {
+                const center = (window as any).app.activeFrame.center;
+                return { x: center.x, y: center.y };
+            }),
+        )
+        .toEqual(project(rows[2]));
+    await testInfo.attach('online-catalog-filtered-overlay.png', {
+        body: await page.getByTestId('viewer-div').screenshot(),
+        contentType: 'image/png',
+    });
+});
+
 for (const mode of ['object', 'center'] as const) {
     test(`HiPS query by ${mode} retries a failed download and renders the image`, async ({
         page,

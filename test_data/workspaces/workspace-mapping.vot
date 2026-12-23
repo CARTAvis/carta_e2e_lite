@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VOTABLE version="1.4" xmlns="http://www.ivoa.net/xml/VOTable/v1.3">
+ <RESOURCE type="results"><COOSYS ID="coords" system="eq_FK5"/>
+  <TABLE name="e2e">
+   <FIELD name="Name" datatype="char" arraysize="*" ref="coords"/>
+   <FIELD name="RAJ2000" datatype="double" unit="deg" ref="coords"/>
+   <FIELD name="DEJ2000" datatype="double" unit="deg" ref="coords"/>
+   <FIELD name="Major" datatype="double" unit="pix" ref="coords"/>
+   <FIELD name="Temp" datatype="double" unit="K" ref="coords"/>
+   <FIELD name="PA" datatype="double" unit="deg" ref="coords"/>
+   <DATA><TABLEDATA>
+<TR><TD>M-A</TD><TD>180.00461899</TD><TD>-30.00399992</TD><TD>1</TD><TD>30</TD><TD>2</TD></TR>
+<TR><TD>M-B</TD><TD>179.99422626</TD><TD>-30.00399987</TD><TD>3</TD><TD>10</TD><TD>0</TD></TR>
+<TR><TD>M-C</TD><TD>180.00461857</TD><TD>-29.99499992</TD><TD>2</TD><TD>40</TD><TD>16</TD></TR>
+<TR><TD>M-D</TD><TD>179.99422679</TD><TD>-29.99499987</TD><TD>4</TD><TD>20</TD><TD>1</TD></TR>
+</TABLEDATA></DATA>
+  </TABLE>
+ </RESOURCE>
+</VOTABLE>
