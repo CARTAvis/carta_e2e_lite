@@ -1,6 +1,6 @@
 # MomentMap test plan
 
-**Source:** [`tests/MomentMap.spec.ts`](../tests/MomentMap.spec.ts) · **Scenarios:** 41 Playwright tests
+**Source:** [`tests/MomentMap.spec.ts`](../tests/MomentMap.spec.ts) · **Scenarios:** 42 Playwright tests
 
 Moment generator data, controls, lifecycle and failure recovery.
 
@@ -58,6 +58,7 @@ Moment generator data, controls, lifecycle and failure recovery.
 | [toggles cursor modes and exits on typing](../tests/MomentMap.spec.ts)                                | Toggle channel-range and mask cursor modes; then type an endpoint.                        | Modes are mutually exclusive, drag updates correct bounds, and typing exits selection mode.                     |
 | [preserves Keep setting across tabs](../tests/MomentMap.spec.ts)                                      | Toggle Keep, leave the tab and return.                                                    | Rendered switch state agrees with stored setting after remount.                                                 |
 | [uses selected Stokes plane in generated map](../tests/MomentMap.spec.ts)                             | Generate from two Stokes planes of an IQUV cube.                                          | Representative output pixels differ and match the selected plane.                                               |
+| [keeps the moment image when a file is opened before it arrives](../tests/MomentMap.spec.ts)          | Hold the moment response, and open another file.                                          | All three images stay open.                                                                                     |
 | [clears rejected request and retries](../tests/MomentMap.spec.ts)                                     | Inject a backend rejection and retry normally.                                            | Requesting flag clears, no failed map remains, and retry succeeds.                                              |
 | [enables Generate after replacing an image with a pending cursor profile](../tests/MomentMap.spec.ts) | Drop the cursor profile after a cursor move, then open another cube.                      | Generate should be enabled for the new cube; it stays disabled, marked as an expected failure.                  |
 | [clears cancelled request and retries](../tests/MomentMap.spec.ts)                                    | Inject cancellation acknowledgment after progress appears and retry.                      | Progress closes, no cancelled map is added, and retry succeeds.                                                 |

@@ -9,6 +9,7 @@ import {
     control,
     fault,
     fixtureFolder,
+    fixtureRelativePath,
     generate,
     getFrames,
     group,
@@ -665,6 +666,60 @@ test.describe('Regions and Spectral Settings', () => {
         await moveSettings(page);
         const [q] = await generate(page, ['0'], 'iquv.fits');
         await checkMap(page, q, '0', [2, 4, 8, 16, 32]);
+    });
+});
+
+test.describe('File IDs', () => {
+    // CARTAvis/carta-frontend#3172: the frontend chooses the file ID of the moment image. If the backend
+    // chose it, the file opened next would get the same ID, and replace the image.
+    test('A file opened before the moment image arrives does not replace it', async ({
+        page,
+        baseURL,
+    }) => {
+        // Hold MOMENT_RESPONSE (62) until the file is open.
+        let isHolding = true;
+        let release: (() => void) | undefined;
+        await page.routeWebSocket(
+            new RegExp(`localhost:${new URL(baseURL!).port}/`),
+            (ws) => {
+                const server = ws.connectToServer();
+                server.onMessage((message) => {
+                    const bytes = Buffer.isBuffer(message)
+                        ? message
+                        : Buffer.from(message);
+                    if (
+                        isHolding &&
+                        bytes.length >= 8 &&
+                        bytes.readUInt16LE(0) === 62
+                    ) {
+                        release = () => ws.send(message);
+                        return;
+                    }
+                    ws.send(message);
+                });
+            },
+        );
+        await open(page);
+        await selectMoments(page, ['0']);
+        await clickGenerate(page);
+        await expect.poll(() => release !== undefined).toBe(true);
+        await page.evaluate(
+            (folder) =>
+                (window as any).app.appendFile(folder, 'blend-red.fits'),
+            fixtureRelativePath,
+        );
+        isHolding = false;
+        release!();
+
+        await expect
+            .poll(async () => (await getFrames(page)).map((f) => f.filename))
+            .toHaveLength(3);
+        const frames = await getFrames(page);
+        expect(new Set(frames.map((f) => f.id)).size).toBe(3);
+        expect(frames.map((f) => f.filename)).toContain('blend-red.fits');
+        // The backend also still has the moment image.
+        const map = frames.find((f) => /\.moment\./.test(f.filename))!;
+        await checkMap(page, map, '0');
     });
 });
 
