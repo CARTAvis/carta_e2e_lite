@@ -1021,37 +1021,52 @@ test.describe('PV Preview', () => {
             .getByTestId('region-list-table')
             .getByTestId('region-list-table-row-1');
         await expect(cursorRow).toBeVisible();
+        const list = page.getByTestId('region-list-table');
+        await expect(list.getByText('Center', { exact: true })).toBeVisible();
 
-        // The pixel under the mouse, from the preview's cursor info
-        const hoveredPixel = () =>
+        const cursor = () =>
             page.evaluate(() => {
-                const pos = (window as any).app.activeFrame.cursorInfo
-                    ?.posImageSpace;
-                return pos
-                    ? { x: Math.round(pos.x), y: Math.round(pos.y) }
-                    : null;
+                const frame = (window as any).app.activeFrame;
+                const { posImageSpace, infoWCS } = frame.cursorInfo;
+                const { x, y } = frame.regionSet.regions[0].center;
+                return {
+                    hovered: {
+                        x: Math.round(posImageSpace.x),
+                        y: Math.round(posImageSpace.y),
+                    },
+                    center: { x, y },
+                    wcs: { x: infoWCS.x, y: infoWCS.y },
+                };
             });
+        const infoBar = preview.getByTestId('viewer-cursor-info-bar');
         const stage = preview.locator(
             '.region-stage > .konvajs-content > canvas',
         );
         const box = (await stage.boundingBox())!;
-        let previous = await hoveredPixel();
+        let previous = await cursor();
         // The preview is a few pixels wide, so the mouse moves along the spectral axis only.
         for (const fy of [0.3, 0.6]) {
             await stage.hover({
                 position: { x: box.width * 0.3, y: box.height * fy },
             });
-            await expect.poll(() => hoveredPixel()).not.toEqual(previous);
-            const hovered = (await hoveredPixel())!;
-            // The pixel center of the cursor region follows the mouse.
-            await expect(cursorRow).toContainText(
-                `(${hovered.x.toFixed(1)}, ${hovered.y.toFixed(1)})`,
+            await expect
+                .poll(() => cursor().then((c) => c.hovered))
+                .not.toEqual(previous.hovered);
+            const current = await cursor();
+            expect(current.center).toEqual(current.hovered);
+            expect(current.wcs.y).not.toBe(previous.wcs.y);
+            // The Region List shows the same world coordinates as the bar under the preview.
+            await expect(infoBar).toContainText(
+                `WCS: (${current.wcs.x}, ${current.wcs.y})`,
             );
-            previous = hovered;
+            await expect(cursorRow).toContainText(
+                `${current.wcs.x}${current.wcs.y}`,
+            );
+            previous = current;
         }
 
         // Move twice and leave the preview within one cursor throttle interval.
-        // Keep the preview active so its last pixel stays visible in the list.
+        // Keep the preview active so its last position stays visible in the list.
         await page.evaluate(() => {
             const app = (window as any).app;
             const frame = app.activeFrame;
@@ -1059,7 +1074,9 @@ test.describe('PV Preview', () => {
             frame.setCursorPosition({ x: 0, y: 17 });
             app.setHoveredFrame(app.frames[0]);
         });
-        await expect(cursorRow).toContainText('(0.0, 17.0)');
+        const last = await cursor();
+        expect(last.center).toEqual({ x: 0, y: 17 });
+        await expect(cursorRow).toContainText(`${last.wcs.x}${last.wcs.y}`);
     });
 
     test('Restarted preview applies width and axes order', async ({ page }) => {
