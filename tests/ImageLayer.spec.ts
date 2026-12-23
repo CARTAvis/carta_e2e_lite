@@ -273,7 +273,7 @@ test.describe('Image Layer Widget', () => {
             restFrequency.getByRole('tab', { name: 'Rest Frequency' }),
         ).toHaveAttribute('aria-selected', 'true');
         await expect(
-            restFrequency.getByTestId('rest-freq-input-3').first(),
+            restFrequency.getByTestId('rest-freq-input-0'),
         ).toBeVisible();
         await page
             .locator('.floating-widget')
