@@ -1,6 +1,6 @@
 # ExportImage test plan
 
-**Source:** [`tests/ExportImage.spec.ts`](../tests/ExportImage.spec.ts) · **Cases:** 14
+**Source:** [`tests/ExportImage.spec.ts`](../tests/ExportImage.spec.ts) · **Cases:** 15
 
 Image view export as PNG, SVG and PDF, the export background preference and the vector format preference (carta-frontend #1007, #2050).
 
