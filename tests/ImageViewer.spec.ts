@@ -44,6 +44,24 @@ async function rasterRGBA(canvas: Locator) {
     });
 }
 
+/** Picks a resolution in the toolbar export menu and downloads the PNG. */
+async function exportPngFromToolbar(page: Page, resolution: string) {
+    const menu = page.locator('.bp6-popover-content').filter({
+        has: page.getByRole('button', { name: 'PNG', exact: true }),
+    });
+    if (!(await menu.isVisible()))
+        await page.getByTestId('export-image-view-button').click();
+    const radio = menu.getByRole('radio', { name: resolution, exact: true });
+    await menu
+        .locator('label')
+        .filter({ hasText: new RegExp(`^\\s*${resolution}\\s*$`) })
+        .click();
+    await expect(radio).toBeChecked();
+    const pending = page.waitForEvent('download');
+    await menu.getByRole('button', { name: 'PNG', exact: true }).click();
+    return pending;
+}
+
 async function settleViewer(viewer: Locator) {
     await viewer.page().mouse.move(0, 0);
     await expect(viewer.locator('.image-ratio-popup')).toHaveCSS(
@@ -114,15 +132,8 @@ test.describe('Image Viewer Controls', () => {
             .toBe(255);
         const expectedPixel = await rasterRGBA(raster);
         const sizes: Array<[number, number]> = [];
-        for (const [index, label] of [
-            'Normal (100%)',
-            'High (200%)',
-            'Highest (400%)',
-        ].entries()) {
-            await page.getByTestId('export-image-view-button').click();
-            const downloadPromise = page.waitForEvent('download');
-            await page.getByRole('menuitem', { name: label }).click();
-            const download = await downloadPromise;
+        for (const [index, label] of ['100%', '200%', '400%'].entries()) {
+            const download = await exportPngFromToolbar(page, label);
             expect(download.suggestedFilename()).toMatch(
                 /^cube\.fits-image-\d{4}(?:-\d{2}){5}\.png$/,
             );
@@ -172,6 +183,15 @@ test.describe('Image Viewer Controls', () => {
                 ).toBeLessThanOrEqual(ratio);
             }
         }
+        // After the exports, the view is back at the screen resolution.
+        await page.mouse.click(5, 300);
+        await expect(
+            page.getByRole('button', { name: 'PNG', exact: true }),
+        ).toHaveCount(0);
+        await viewerCanvas.hover();
+        await expect
+            .poll(() => page.evaluate(() => (window as any).app.imageRatio))
+            .toBe(1);
         await expect(page.locator('#raster-canvas').first()).toHaveScreenshot(
             'image-viewer-export-raster.png',
         );
@@ -3204,12 +3224,9 @@ test('Independent axis zoom: PNG export and workspace round trip', async ({
     const expected = await state();
     expect(expected.zoom.x).not.toBe(expected.zoom.y);
     const sizes: number[][] = [];
-    for (const [index, label] of ['High (200%)', 'Normal (100%)'].entries()) {
+    for (const [index, label] of ['200%', '100%'].entries()) {
         await viewerCanvas.hover();
-        await page.getByTestId('export-image-view-button').click();
-        const pending = page.waitForEvent('download');
-        await page.getByRole('menuitem', { name: label }).click();
-        const download = await pending;
+        const download = await exportPngFromToolbar(page, label);
         const target = testInfo.outputPath(`pv-axis-export-${index}.png`);
         await download.saveAs(target);
         const png = await readFile(target);
