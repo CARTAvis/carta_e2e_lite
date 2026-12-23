@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '../fixtures';
+import { expect, test, type Locator, type Page } from '../fixtures';
 import {
     fixtureBrowserPath,
     load,
@@ -67,6 +67,146 @@ preferencesTest.afterEach(async ({ page, saved }) => {
 async function tab(page: Page, name: string) {
     await dialog(page).getByRole('tab', { name, exact: true }).click();
 }
+
+// The dialog opens with a zoom transition: wait for its final size before measuring or resizing it.
+async function waitForFinalSize(preferences: Locator) {
+    let previous = '';
+    await expect
+        .poll(async () => {
+            const current = JSON.stringify(await preferences.boundingBox());
+            const stable = current === previous;
+            previous = current;
+            return stable;
+        })
+        .toBe(true);
+}
+
+preferencesTest(
+    'shows every tab without scrolling at the default size',
+    async ({ page }) => {
+        const preferences = dialog(page);
+        await waitForFinalSize(preferences);
+        const tabs = preferences.getByRole('tablist');
+        const overflow = await tabs.evaluate((element) => ({
+            vertical: element.scrollHeight - element.clientHeight,
+            horizontal: element.scrollWidth - element.clientWidth,
+        }));
+        expect(overflow).toEqual({ vertical: 0, horizontal: 0 });
+    },
+);
+
+preferencesTest(
+    'does not scroll the tab list horizontally',
+    async ({ page }) => {
+        const preferences = dialog(page);
+        await waitForFinalSize(preferences);
+        const tabs = preferences.getByRole('tablist');
+        // A label wider than the list, as fonts or a vertical scrollbar can make it.
+        await page.addStyleTag({
+            content:
+                '.preference-dialog .bp6-tab-list > .bp6-tab[aria-selected="true"] { transform: translateX(20px); }',
+        });
+        expect(
+            await tabs.evaluate(
+                (element) => element.scrollWidth - element.clientWidth,
+            ),
+        ).toBeGreaterThan(0);
+        await tabs.hover();
+        await page.mouse.wheel(100, 0);
+        await page.evaluate(
+            () =>
+                new Promise((resolve) =>
+                    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+                ),
+        );
+        expect(await tabs.evaluate((element) => element.scrollLeft)).toBe(0);
+    },
+);
+
+preferencesTest(
+    'scrolls the tabs and settings independently',
+    async ({ page }) => {
+        const preferences = dialog(page);
+        await waitForFinalSize(preferences);
+        const bounds = (await preferences.boundingBox())!;
+        const x = bounds.x + bounds.width / 2;
+        const y = bounds.y + bounds.height - 1;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x, y - 225, { steps: 10 });
+        await page.mouse.up();
+
+        const tabs = preferences.getByRole('tablist');
+        const globalTab = tabs.getByRole('tab', {
+            name: 'Global',
+            exact: true,
+        });
+        const settings = preferences
+            .getByRole('tabpanel')
+            .locator('.scroll-shadow-cover');
+        const scrollTop = (element: Element) => element.scrollTop;
+
+        await tabs.hover();
+        const initialSettingsY = (await settings.boundingBox())!.y;
+        await page.mouse.wheel(0, 250);
+        await expect.poll(() => tabs.evaluate(scrollTop)).toBeGreaterThan(0);
+        expect((await settings.boundingBox())!.y).toBe(initialSettingsY);
+        expect(await settings.evaluate(scrollTop)).toBe(0);
+
+        const tabsScrollTop = await tabs.evaluate(scrollTop);
+        await settings.hover({ position: { x: 2, y: 20 } });
+        await page.mouse.wheel(0, 250);
+        await expect
+            .poll(() => settings.evaluate(scrollTop))
+            .toBeGreaterThan(0);
+        expect(await tabs.evaluate(scrollTop)).toBe(tabsScrollTop);
+
+        await tabs.hover();
+        await page.mouse.wheel(0, -250);
+        await expect.poll(() => tabs.evaluate(scrollTop)).toBe(0);
+        await expect(globalTab).toBeInViewport();
+        expect(await settings.evaluate(scrollTop)).toBeGreaterThan(0);
+
+        // Make the shared ancestor scrollable so a chained wheel event has somewhere to go.
+        await page.addStyleTag({
+            content:
+                '.preference-dialog .bp6-dialog-body::after { content: ""; display: block; height: 60px; }',
+        });
+        const body = preferences.locator('.bp6-dialog-body');
+        expect(
+            await body.evaluate(
+                (element) => element.scrollHeight - element.clientHeight,
+            ),
+        ).toBeGreaterThan(0);
+
+        for (const [pane, otherPane] of [
+            [tabs, settings],
+            [settings, tabs],
+        ]) {
+            const bottom = await pane.evaluate((element) => {
+                element.scrollTop = element.scrollHeight;
+                return element.scrollTop;
+            });
+            expect(bottom).toBeGreaterThan(0);
+            await pane.hover({ position: { x: 2, y: 20 } });
+            const otherScrollTop = await otherPane.evaluate(scrollTop);
+            expect(await body.evaluate(scrollTop)).toBe(0);
+
+            await page.mouse.wheel(0, 250);
+            await page.evaluate(
+                () =>
+                    new Promise((resolve) =>
+                        requestAnimationFrame(() =>
+                            requestAnimationFrame(resolve),
+                        ),
+                    ),
+            );
+            expect(await pane.evaluate(scrollTop)).toBe(bottom);
+            expect(await otherPane.evaluate(scrollTop)).toBe(otherScrollTop);
+            expect(await body.evaluate(scrollTop)).toBe(0);
+        }
+    },
+);
 
 async function stored(page: Page, key: string, value: unknown) {
     await expect
