@@ -1284,8 +1284,8 @@ test.describe('PV Preview', () => {
         const carta = new PlaywrightDevPage(page);
 
         const verifyPreviewPixels = async (
-            expectedSpectralSize: number,
-            isTransposed: boolean,
+            expectedWidth: number,
+            expectedHeight: number,
             label: string,
         ) => {
             await expect(rebinXyInput(page)).toHaveValue('1');
@@ -1296,30 +1296,25 @@ test.describe('PV Preview', () => {
 
             await expect
                 .poll(() =>
-                    page.evaluate(
-                        ({ expectedSpectral, transposed }) => {
-                            const frame = Array.from(
-                                (window as any).app.previewFrames.values(),
-                            )[0] as any;
-                            const data = frame?.previewPVRasterData as
-                                | Float32Array
-                                | undefined;
-                            if (!frame || !data) return false;
-                            const w = frame.frameInfo.fileInfoExtended.width;
-                            const h = frame.frameInfo.fileInfoExtended.height;
-                            const spectralSize = transposed ? w : h;
-                            return (
-                                spectralSize === expectedSpectral &&
-                                data.length === w * h
-                            );
-                        },
-                        {
-                            expectedSpectral: expectedSpectralSize,
-                            transposed: isTransposed,
-                        },
-                    ),
+                    page.evaluate(() => {
+                        const frame = Array.from(
+                            (window as any).app.previewFrames.values(),
+                        )[0] as any;
+                        if (!frame?.previewPVRasterData) return null;
+                        const { width, height } =
+                            frame.frameInfo.fileInfoExtended;
+                        return [
+                            width,
+                            height,
+                            frame.previewPVRasterData.length,
+                        ];
+                    }),
                 )
-                .toBe(true);
+                .toEqual([
+                    expectedWidth,
+                    expectedHeight,
+                    expectedWidth * expectedHeight,
+                ]);
 
             // Switch to linear grayscale so every rendered pixel maps directly
             // from previewPVRasterData using [scaleMinVal, scaleMaxVal].
@@ -1354,11 +1349,9 @@ test.describe('PV Preview', () => {
                 .toBe(true);
             await waitForPaint(page);
 
-            const result = await page.evaluate((transposed) => {
+            const result = await page.evaluate(() => {
                 const app = (window as any).app;
-                const frame = Array.from(
-                    app.previewFrames.values(),
-                )[0] as any;
+                const frame = Array.from(app.previewFrames.values())[0] as any;
                 const canvas = document.querySelector(
                     '.pv-preview-widget #raster-canvas',
                 ) as HTMLCanvasElement | null;
@@ -1376,6 +1369,11 @@ test.describe('PV Preview', () => {
                 const minVal = frame.renderConfig.scaleMinVal;
                 const maxVal = frame.renderConfig.scaleMaxVal;
                 const range = maxVal - minVal;
+                if (!Number.isFinite(range) || range <= 0) {
+                    throw new Error(
+                        `Invalid grayscale range [${minVal}, ${maxVal}]`,
+                    );
+                }
                 const view = frame.requiredFrameView;
                 const zoomX = frame.effectiveZoomLevel.x;
                 const zoomY = frame.effectiveZoomLevel.y;
@@ -1401,7 +1399,9 @@ test.describe('PV Preview', () => {
                         px >= canvas.width ||
                         py >= canvas.height
                     ) {
-                        return null;
+                        throw new Error(
+                            `Preview pixel (${ix}, ${iy}) falls outside the canvas at (${px}, ${py})`,
+                        );
                     }
                     const offset = (py * canvas.width + px) * 4;
                     return [
@@ -1413,7 +1413,10 @@ test.describe('PV Preview', () => {
                 };
 
                 const expectedGray = (val: number) => {
-                    const norm = Math.min(1, Math.max(0, (val - minVal) / range));
+                    const norm = Math.min(
+                        1,
+                        Math.max(0, (val - minVal) / range),
+                    );
                     return Math.round(norm * 255);
                 };
 
@@ -1426,23 +1429,32 @@ test.describe('PV Preview', () => {
                 let checkedPixels = 0;
 
                 const renderedGray = (ix: number, iy: number) => {
-                    const rgb = sampleRgb(ix, iy);
-                    return rgb ? rgb[0] : null;
+                    return sampleRgb(ix, iy)[0];
                 };
 
                 for (let iy = 0; iy < h; iy++) {
                     for (let ix = 0; ix < w; ix++) {
                         const val = data[iy * w + ix];
                         const rgb = sampleRgb(ix, iy);
-                        if (!Number.isFinite(val) || !rgb) continue;
+                        if (!Number.isFinite(val)) continue;
                         checkedPixels++;
                         const expected = expectedGray(val);
                         // 8-bit grayscale colormap LUT quantization allows <= 3 LSB error
                         if (
                             rgb[3] !== 255 ||
-                            Math.abs(rgb[0] - expected) > 3
+                            rgb
+                                .slice(0, 3)
+                                .some(
+                                    (channel) =>
+                                        Math.abs(channel - expected) > 3,
+                                )
                         ) {
-                            mismatches.push({ x: ix, y: iy, expected, actual: rgb });
+                            mismatches.push({
+                                x: ix,
+                                y: iy,
+                                expected,
+                                actual: rgb,
+                            });
                         }
                     }
                 }
@@ -1458,17 +1470,19 @@ test.describe('PV Preview', () => {
                         const vPrev = data[(iy - 1) * w + ix];
                         if (!Number.isFinite(vCurr) || !Number.isFinite(vPrev))
                             continue;
-                        if (Math.abs(expectedGray(vCurr) - expectedGray(vPrev)) > 5) {
+                        if (
+                            Math.abs(
+                                expectedGray(vCurr) - expectedGray(vPrev),
+                            ) > 5
+                        ) {
                             dataDiffers = true;
                         }
                         const gCurr = renderedGray(ix, iy);
                         const gPrev = renderedGray(ix, iy - 1);
-                        if (gCurr !== null && gPrev !== null) {
-                            maxRenderedDiff = Math.max(
-                                maxRenderedDiff,
-                                Math.abs(gCurr - gPrev),
-                            );
-                        }
+                        maxRenderedDiff = Math.max(
+                            maxRenderedDiff,
+                            Math.abs(gCurr - gPrev),
+                        );
                     }
                     if (dataDiffers && maxRenderedDiff === 0) {
                         repeatedRows.push(iy);
@@ -1484,17 +1498,19 @@ test.describe('PV Preview', () => {
                         const vPrev = data[iy * w + (ix - 1)];
                         if (!Number.isFinite(vCurr) || !Number.isFinite(vPrev))
                             continue;
-                        if (Math.abs(expectedGray(vCurr) - expectedGray(vPrev)) > 5) {
+                        if (
+                            Math.abs(
+                                expectedGray(vCurr) - expectedGray(vPrev),
+                            ) > 5
+                        ) {
                             dataDiffers = true;
                         }
                         const gCurr = renderedGray(ix, iy);
                         const gPrev = renderedGray(ix - 1, iy);
-                        if (gCurr !== null && gPrev !== null) {
-                            maxRenderedDiff = Math.max(
-                                maxRenderedDiff,
-                                Math.abs(gCurr - gPrev),
-                            );
-                        }
+                        maxRenderedDiff = Math.max(
+                            maxRenderedDiff,
+                            Math.abs(gCurr - gPrev),
+                        );
                     }
                     if (dataDiffers && maxRenderedDiff === 0) {
                         repeatedCols.push(ix);
@@ -1502,16 +1518,13 @@ test.describe('PV Preview', () => {
                 }
 
                 return {
-                    width: w,
-                    height: h,
-                    transposed,
                     checkedPixels,
                     mismatchCount: mismatches.length,
                     firstMismatches: mismatches.slice(0, 12),
                     repeatedRows,
                     repeatedCols,
                 };
-            }, isTransposed);
+            });
 
             expect(result.checkedPixels, label).toBeGreaterThan(0);
             expect(result.repeatedRows, `${label} repeated rows`).toEqual([]);
@@ -1529,13 +1542,14 @@ test.describe('PV Preview', () => {
             const line = frame.regionSet.regions.find(
                 (region: any) => region.regionType === 1,
             );
-            if (!line) throw new Error('Expected Region 1 line from beforeEach');
+            if (!line)
+                throw new Error('Expected Region 1 line from beforeEach');
             line.setControlPoints([
                 { x: 15, y: 45 },
                 { x: 75, y: 45 },
             ]);
         });
-        await verifyPreviewPixels(110, false, 'HD163296 110ch default');
+        await verifyPreviewPixels(61, 110, 'HD163296 110ch default');
 
         await previewCloseBtn(page).click();
         await expect(previewWidget(page)).toBeHidden({ timeout: 5000 });
@@ -1555,7 +1569,7 @@ test.describe('PV Preview', () => {
         });
         await carta.selectMenuItem('Widgets', 'PV Generator');
         await pvCutDropdown(page).selectOption({ label: 'Region 1' });
-        await verifyPreviewPixels(25, false, 'M17_SWex 25ch default');
+        await verifyPreviewPixels(115, 25, 'M17_SWex 25ch default');
 
         await previewCloseBtn(page).click();
         await expect(previewWidget(page)).toBeHidden({ timeout: 5000 });
@@ -1565,6 +1579,6 @@ test.describe('PV Preview', () => {
         await expect(axesOrderSelect(page)).toHaveValue(
             'X-axis: Spectral, Y-axis: Spatial',
         );
-        await verifyPreviewPixels(25, true, 'M17_SWex 25ch transposed');
+        await verifyPreviewPixels(25, 115, 'M17_SWex 25ch transposed');
     });
 });
