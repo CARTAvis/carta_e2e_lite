@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { test as base, expect, type Locator, type Page } from '../fixtures';
-import { PlaywrightDevPage, pixel } from '../utilities';
+import { PlaywrightDevPage, pixel, waitForOverlayOpen } from '../utilities';
 
 const test = base.extend<{
     carta: PlaywrightDevPage;
@@ -81,10 +81,10 @@ async function snapshotViewer(
 async function useSinglePanel(page: Page) {
     await page.evaluate(async () => {
         const app = (window as any).app;
-        await app.preferenceStore.setPreference('imagePanelMode', 'fixed');
-        await app.preferenceStore.setPreference('imagePanelColumns', 1);
-        await app.preferenceStore.setPreference('imagePanelRows', 1);
-        app.widgetsStore.setImageMultiPanelEnabled(true);
+        app.imageViewConfigStore.setMultiPanelMode('fixed');
+        app.imageViewConfigStore.setPanelColumns(1);
+        app.imageViewConfigStore.setPanelRows(1);
+        app.imageViewConfigStore.setMultiPanelEnabled(true);
     });
 }
 
@@ -278,6 +278,61 @@ test.describe('Image Viewer Controls', () => {
         await snapshotViewer(viewerCanvas, 'image-viewer-matched.png');
         await choose('None');
         await expect.poll(state).toEqual({ spatial: null, spectral: null });
+    });
+
+    test('Closing an image during a throttled view update leaves no pending tiles', async ({
+        page,
+        carta,
+    }) => {
+        await carta.loadImage('disk_0.fits');
+        // Zoom in, so that a pan needs tiles that are not cached yet
+        await carta.setZoom(0, 4);
+        await page.evaluate(() => (window as any).app.waitForImageData());
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () => (window as any).app.tileService.remainingTiles,
+                ),
+            )
+            .toBe(0);
+
+        // View updates are throttled to one call per 50 ms, with a trailing call.
+        // Pan twice within 50 ms, so that the second pan waits in the trailing
+        // call, then close the image before the trailing call runs.
+        const remainingTiles = await page.evaluate(async () => {
+            const app = (window as any).app;
+            const delay = (ms: number) =>
+                new Promise((resolve) => setTimeout(resolve, ms));
+            const frame = app.activeFrame;
+            frame.setCenter(100, 100);
+            await delay(10);
+            frame.setCenter(400, 400);
+            await delay(10);
+            app.closeCurrentFile(false);
+            await delay(300);
+            return {
+                frames: app.frames.length,
+                tiles: app.tileService.remainingTiles,
+            };
+        });
+        expect(remainingTiles).toEqual({ frames: 0, tiles: 0 });
+
+        // The next image loads all its tiles, so the image data is ready
+        await carta.loadImage('M17_SWex.fits');
+        const isReady = await page.evaluate(() =>
+            Promise.race([
+                (window as any).app.waitForImageData().then(() => true),
+                new Promise((resolve) =>
+                    setTimeout(() => resolve(false), 10_000),
+                ),
+            ]),
+        );
+        expect(isReady).toBe(true);
+        expect(
+            await page.evaluate(
+                () => (window as any).app.tileService.remainingTiles,
+            ),
+        ).toBe(0);
     });
 
     test('Ruler creation renders a measured region', async ({
@@ -576,6 +631,42 @@ test.describe('Image Viewer Controls', () => {
             .toBe(false);
     });
 
+    test('Pan and zoom refuses a world center that AST cannot convert', async ({
+        page,
+        carta,
+    }) => {
+        // RA---SIN centered at RA 269.09, Dec -21.96. RA 5:56:21 (89.09 deg) at the same Dec is on the far side of
+        // the sky, which a SIN projection cannot show. "1:91:00" passes the HMS format check, but AST cannot read it.
+        await carta.loadImage('HD163296_13CO_2-1_subimage.fits');
+        await useSinglePanel(page);
+        await page.getByTestId('image-view-header-settings-button').click();
+        const centerX = page
+            .getByRole('textbox', { name: 'X WCS coordinate' })
+            .first();
+        await expect(centerX).toHaveValue(/^\d+:\d+:\d+\.\d+$/);
+        const center = () =>
+            page.evaluate(() => {
+                const { x, y } = (window as any).app.activeFrame.center;
+                return { x, y };
+            });
+        const validCenter = await center();
+        const validX = await centerX.inputValue();
+
+        for (const refused of ['1:91:00', '5:56:21']) {
+            await centerX.fill(refused);
+            await centerX.press('Tab');
+            await expect(centerX).toHaveValue(validX);
+            await expect.poll(center).toEqual(validCenter);
+        }
+
+        // A world center inside the projection still moves the view
+        await centerX.fill('17:56:20');
+        await centerX.press('Tab');
+        await expect
+            .poll(() => center().then(({ x }) => x))
+            .not.toBeCloseTo(validCenter.x, 3);
+    });
+
     test('Overlay font controls reject invalid sizes and restore visibility', async ({
         page,
         carta,
@@ -835,9 +926,9 @@ test.describe('Image Viewer Controls', () => {
         await carta.loadImage('single.fits', true);
         await page.evaluate(async () => {
             const app = (window as any).app;
-            await app.preferenceStore.setPreference('imagePanelMode', 'fixed');
-            await app.preferenceStore.setPreference('imagePanelColumns', 2);
-            await app.preferenceStore.setPreference('imagePanelRows', 1);
+            app.imageViewConfigStore.setMultiPanelMode('fixed');
+            app.imageViewConfigStore.setPanelColumns(2);
+            app.imageViewConfigStore.setPanelRows(1);
         });
         const previous = page.getByTestId(
             'image-view-header-previous-page-button',
@@ -1021,12 +1112,9 @@ test.describe('Image Viewer', () => {
         await expect(page.getByTestId('image-view-header-title')).toContainText(
             'HD163296_13CO_2-1_subimage.fits',
         );
-        await page.evaluate(async () => {
-            await (window as any).app.preferenceStore.setPreference(
-                'imagePanelColumns',
-                2,
-            );
-        });
+        await page.evaluate(() =>
+            (window as any).app.imageViewConfigStore.setPanelColumns(2),
+        );
         await page
             .getByTestId('image-view-header-multipanel-view-switch')
             .click();
@@ -1057,6 +1145,7 @@ test.describe('Image Viewer', () => {
         const help = page.getByTestId('image-view-header-help-button');
         await help.click();
         await expect(page.locator('.help-drawer')).toBeVisible();
+        await waitForOverlayOpen(page.locator('.help-drawer'));
         await page.keyboard.press('Escape');
         await expect(page.locator('.help-drawer')).toBeHidden();
         await page.getByTestId('image-view-header-maximize-button').click();
@@ -1199,7 +1288,7 @@ test.describe('Image Viewer', () => {
         await expect
             .poll(() =>
                 page.evaluate(
-                    () => (window as any).app.overlaySettings.labels.isHidden,
+                    () => (window as any).app.overlaySettings.isLabelsHidden,
                 ),
             )
             .toBe(true);
@@ -2057,6 +2146,157 @@ test.describe('Image Viewer', () => {
             viewerCanvas,
             'M17_SWex_viewer_settings_labels.png',
         );
+    });
+
+    test('Toggle labels button syncs the numbers and labels visible switches', async ({
+        page,
+        carta,
+    }) => {
+        const numbers = page.getByRole('tabpanel', {
+            name: 'Numbers',
+            exact: true,
+        });
+        const labels = page.getByRole('tabpanel', {
+            name: 'Labels',
+            exact: true,
+        });
+        const numbersVisible = settingsField(numbers, /^Visible$/).getByRole(
+            'checkbox',
+        );
+        const labelsVisible = settingsField(labels, /^Visible$/).getByRole(
+            'checkbox',
+        );
+        const toggleLabels = page.getByTestId('toggle-labels-button');
+
+        await carta.loadImage('M17_SWex.fits');
+        await page.getByTestId('image-view-header-settings-button').click();
+        await page.getByRole('tab', { name: 'Numbers', exact: true }).click();
+        await expect(numbersVisible).toBeChecked();
+        await page.getByRole('tab', { name: 'Labels', exact: true }).click();
+        await expect(labelsVisible).toBeChecked();
+
+        // Hide labels from the viewer toolbar: both switches turn off
+        await toggleLabels.click();
+        await expect(toggleLabels).not.toHaveClass(/bp6-active/);
+        await expect(labelsVisible).not.toBeChecked();
+        await page.getByRole('tab', { name: 'Numbers', exact: true }).click();
+        await expect(numbersVisible).not.toBeChecked();
+
+        // Show them again: both switches turn back on
+        await toggleLabels.click();
+        await expect(toggleLabels).toHaveClass(/bp6-active/);
+        await expect(numbersVisible).toBeChecked();
+        await page.getByRole('tab', { name: 'Labels', exact: true }).click();
+        await expect(labelsVisible).toBeChecked();
+
+        // Turning both off in the settings makes the toolbar button inactive
+        await labelsVisible.uncheck({ force: true });
+        await page.getByRole('tab', { name: 'Numbers', exact: true }).click();
+        await numbersVisible.uncheck({ force: true });
+        await expect(toggleLabels).not.toHaveClass(/bp6-active/);
+
+        // Restoring from toolbar, hiding again, then turning a switch on in settings re-activates the button
+        await toggleLabels.click();
+        await expect(toggleLabels).toHaveClass(/bp6-active/);
+        await toggleLabels.click();
+        await expect(toggleLabels).not.toHaveClass(/bp6-active/);
+        await expect(numbersVisible).not.toBeChecked();
+        await numbersVisible.check({ force: true });
+        await expect(numbersVisible).toBeChecked();
+        await expect(toggleLabels).toHaveClass(/bp6-active/);
+
+        // A manual show-and-hide cancels the saved numbers-only visibility.
+        await toggleLabels.click();
+        await numbersVisible.check({ force: true });
+        await numbersVisible.uncheck({ force: true });
+        await toggleLabels.click();
+        await expect(numbersVisible).toBeChecked();
+        await page.getByRole('tab', { name: 'Labels', exact: true }).click();
+        await expect(labelsVisible).toBeChecked();
+    });
+
+    test('Opening or appending an image keeps toolbar-hidden labels off', async ({
+        page,
+        carta,
+    }) => {
+        await useSinglePanel(page);
+        await carta.loadImage('M17_SWex.fits');
+        const toggleLabels = page.getByTestId('toggle-labels-button');
+        await toggleLabels.click();
+        await expect(toggleLabels).not.toHaveClass(/bp6-active/);
+
+        const frameNames = () =>
+            page.evaluate(() =>
+                (window as any).app.frames.map((frame: any) => frame.filename),
+            );
+        await carta.loadImage('cube.fits', true);
+        await expect.poll(frameNames).toEqual(['M17_SWex.fits', 'cube.fits']);
+        await expect(toggleLabels).not.toHaveClass(/bp6-active/);
+
+        await carta.loadImage('matching-cube.fits');
+        await expect.poll(frameNames).toEqual(['matching-cube.fits']);
+        await expect(toggleLabels).not.toHaveClass(/bp6-active/);
+        await page.getByTestId('image-view-header-settings-button').click();
+        await page.getByRole('tab', { name: 'Labels', exact: true }).click();
+        const labels = page.getByRole('tabpanel', {
+            name: 'Labels',
+            exact: true,
+        });
+        await expect(
+            settingsField(labels, /^Visible$/).getByRole('checkbox'),
+        ).not.toBeChecked();
+    });
+
+    test('A changed label visibility preference applies when the next image loads', async ({
+        page,
+        carta,
+    }) => {
+        // Keep the label visibility preference change in this page only.
+        await page.route('**/database/preferences', async (route) => {
+            if (route.request().method() === 'GET') await route.fallback();
+            else await route.fulfill({ json: { success: true } });
+        });
+        await carta.loadImage('M17_SWex.fits');
+        const labelsShown = () =>
+            page.evaluate(
+                () => (window as any).app.overlaySettings.labels.isShown,
+            );
+        await expect.poll(labelsShown).toBe(true);
+
+        await page.getByTestId('preference-dialog-button').click();
+        const preferences = page.getByRole('dialog', { name: 'Preferences' });
+        await preferences
+            .getByRole('tab', { name: 'WCS and Image Overlay' })
+            .click();
+        const labelsVisible = settingsField(
+            preferences.getByRole('tabpanel'),
+            /^Labels visible$/,
+        ).getByRole('checkbox');
+        await expect(labelsVisible).toBeChecked();
+        await labelsVisible.locator('..').click();
+        await expect(labelsVisible).not.toBeChecked();
+        await page.getByTestId('preference-dialog-header-close-button').click();
+
+        // The preference is a default for new images: the open image keeps its labels
+        expect(await labelsShown()).toBe(true);
+        await page.getByTestId('image-view-header-settings-button').click();
+        await page.getByRole('tab', { name: 'Labels', exact: true }).click();
+        const labels = page.getByRole('tabpanel', {
+            name: 'Labels',
+            exact: true,
+        });
+        const labelsSwitch = settingsField(labels, /^Visible$/).getByRole(
+            'checkbox',
+        );
+        await expect(labelsSwitch).toBeChecked();
+
+        // Appending an image applies it
+        await carta.loadImage('cube.fits', true);
+        await expect
+            .poll(() => page.evaluate(() => (window as any).app.frames.length))
+            .toBe(2);
+        await expect.poll(labelsShown).toBe(false);
+        await expect(labelsSwitch).not.toBeChecked();
     });
 
     test('Image viewer settings: colorbar', async ({

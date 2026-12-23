@@ -159,20 +159,19 @@ const angularSources = [
     ['NaNMinor', 21, 10, 9, 'NaN', 150, 90],
     ['NaNAngle', 13, 20, 7, 3, 'NaN', 100],
 ];
-writeFileSync(
-    output('catalog-angular-size.vot'),
+const angularVot = (rows, sizeUnit = 'arcsec') =>
     vot(
         'eq_FK5',
         [
             ['Name', 'char'],
             ['RAJ2000', 'double', 'deg'],
             ['DEJ2000', 'double', 'deg'],
-            ['MajorAxis', 'double', 'arcsec'],
-            ['MinorAxis', 'double', 'arcsec'],
+            ['MajorAxis', 'double', sizeUnit],
+            ['MinorAxis', 'double', sizeUnit],
             ['PositionAngle', 'double', 'deg'],
             ['Flux', 'double', 'Jy'],
         ],
-        angularSources.map(([name, x, y, major, minor, angle, flux]) => [
+        rows.map(([name, x, y, major, minor, angle, flux]) => [
             name,
             (180 - (x - 11) / 3600).toFixed(8),
             (-30 + (y - 11) / 3600).toFixed(8),
@@ -181,6 +180,22 @@ writeFileSync(
             angle,
             flux,
         ]),
+    );
+writeFileSync(output('catalog-angular-size.vot'), angularVot(angularSources));
+const angularNanSources = [
+    ['Valid', 5, 5, 4, 2, 0, 10],
+    ['NaNMajor', 19, 5, 'NaN', 2, 0, 20],
+    ['NaNMinor', 19, 19, 4, 'NaN', 0, 30],
+];
+writeFileSync(output('catalog-angular-nan.vot'), angularVot(angularNanSources));
+writeFileSync(
+    output('catalog-angular-overflow.vot'),
+    angularVot(
+        [
+            ['Valid', 5, 5, 0.001, 0.0005, 0, 10],
+            ['Overflow', 19, 5, 1e38, 0.0005, 0, 20],
+        ],
+        'deg',
     ),
 );
 writeFileSync(

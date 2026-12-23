@@ -1017,14 +1017,20 @@ test.describe('Spatial Matching', () => {
             });
             const lo = Math.min(...want.map((w) => w.pi));
             const hi = Math.max(...want.map((w) => w.pi));
-            for (const [i, b] of blocks.entries())
-                await expectVector(
-                    page,
-                    b,
-                    -want[i].pa,
-                    (10 + ((want[i].pi - lo) / (hi - lo)) * 50) * ratio,
-                    `channel ${z} ${b.x},${b.y}`,
-                );
+            // The overlay canvas is redrawn in an animation frame after React
+            // renders the complete store (VectorOverlayView componentDidUpdate),
+            // so it can still show the previous channel: retry until it shows
+            // this one.
+            await expect(async () => {
+                for (const [i, b] of blocks.entries())
+                    await expectVector(
+                        page,
+                        b,
+                        -want[i].pa,
+                        (10 + ((want[i].pi - lo) / (hi - lo)) * 50) * ratio,
+                        `channel ${z} ${b.x},${b.y}`,
+                    );
+            }).toPass({ timeout: 10_000 });
         };
         await applyVectors(page, {
             angle: 'Computed PA',

@@ -111,6 +111,72 @@ async function ink(page: Page, selector: string) {
     }, selector);
 }
 
+async function imagePosToCanvasCss(page: Page, imageX: number, imageY: number) {
+    return page.evaluate(
+        ({ imageX, imageY }) => {
+            const canvas =
+                document.querySelector<HTMLCanvasElement>('#catalog-canvas')!;
+            const bounds = canvas.getBoundingClientRect();
+            const view = (window as any).app.activeFrame.requiredFrameView;
+            return {
+                x:
+                    ((imageX - view.xMin) / (view.xMax - view.xMin)) *
+                    bounds.width,
+                y:
+                    ((view.yMax - imageY) / (view.yMax - view.yMin)) *
+                    bounds.height,
+            };
+        },
+        { imageX, imageY },
+    );
+}
+
+async function sourceRegionInk(
+    page: Page,
+    imageX: number,
+    imageY: number,
+    imageRadius = 6,
+) {
+    return page.evaluate(
+        ({ imageX, imageY, imageRadius }) => {
+            const source =
+                document.querySelector<HTMLCanvasElement>('#catalog-canvas');
+            if (!source?.width || !source.height) return 0;
+            const view = (window as any).app.activeFrame.requiredFrameView;
+            const scaleX = source.width / (view.xMax - view.xMin);
+            const scaleY = source.height / (view.yMax - view.yMin);
+            const centerX = (imageX - view.xMin) * scaleX;
+            const centerY = (view.yMax - imageY) * scaleY;
+            const x0 = Math.max(0, Math.floor(centerX - imageRadius * scaleX));
+            const x1 = Math.min(
+                source.width,
+                Math.ceil(centerX + imageRadius * scaleX),
+            );
+            const y0 = Math.max(0, Math.floor(centerY - imageRadius * scaleY));
+            const y1 = Math.min(
+                source.height,
+                Math.ceil(centerY + imageRadius * scaleY),
+            );
+            const copy = document.createElement('canvas');
+            copy.width = source.width;
+            copy.height = source.height;
+            const context = copy.getContext('2d')!;
+            context.drawImage(source, 0, 0);
+            const rgba = context.getImageData(
+                x0,
+                y0,
+                Math.max(1, x1 - x0),
+                Math.max(1, y1 - y0),
+            ).data;
+            let visible = 0;
+            for (let offset = 3; offset < rgba.length; offset += 4)
+                if (rgba[offset]) visible++;
+            return visible;
+        },
+        { imageX, imageY, imageRadius },
+    );
+}
+
 async function visibleSources(page: Page, imageSize = 16) {
     return page.evaluate((imageSize) => {
         const store = (window as any).app.catalogStore;
@@ -769,6 +835,354 @@ test.describe('Catalog Widget', () => {
         await carta.closeWidget('catalog-overlay-floating-settings');
         await expectCanvasInk(page, '#catalog-canvas');
         await checkViewerAndProfiler(page, testInfo, 'angular-size-catalog');
+    });
+
+    test('Omits sources with NaN sizes in angular size mode', async ({
+        page,
+    }, testInfo) => {
+        const carta = await openImage(page, 'catalog-angular-size-image.fits');
+        let catalog = await openCatalog(page, 'catalog-angular-nan.vot', 3);
+        await plotOverlay(page, catalog, 3, 24);
+
+        await catalog.getByTestId('catalog-size-button').click();
+        const settings = page.locator('.catalog-settings');
+        await settings
+            .getByRole('button', { name: 'Angular size', exact: true })
+            .click();
+        await choose(
+            page,
+            settings.getByTestId('catalog-settings-major-size-column-dropdown'),
+            'MajorAxis',
+        );
+        await carta.closeWidget('catalog-overlay-floating-settings');
+        await carta.closeWidget('catalog-overlay');
+
+        // Valid (5,5) and NaNMinor (19,19) are plotted in circle mode; NaNMajor (19,5) is omitted.
+        await expect.poll(() => sourceRegionInk(page, 5, 5)).toBeGreaterThan(0);
+        await expect
+            .poll(() => sourceRegionInk(page, 19, 19))
+            .toBeGreaterThan(0);
+        await expect.poll(() => sourceRegionInk(page, 19, 5)).toBe(0);
+
+        const viewer = page.getByTestId('viewer-div');
+        await viewer.hover();
+        const selection = page.getByTestId('toolbar-catalog-selection-button');
+        await expect(selection).toBeEnabled();
+        await selection.click();
+        await expect(selection).toHaveClass(/bp6-active/);
+
+        // Clicking at NaNMajor's position must not select row 1 because it is not plotted.
+        await page
+            .locator('#catalog-canvas')
+            .click({ position: await imagePosToCanvasCss(page, 19, 5) });
+        await expect.poll(() => selectedSourceIndices(page)).toHaveLength(1);
+        expect(await selectedSourceIndices(page)).not.toContain(1);
+
+        // Re-open catalog & settings, switch to Ellipse and map MinorAxis.
+        await page.locator('#CatalogWidgetButton').click();
+        catalog = catalogWidget(page);
+        await expect(catalog).toBeVisible();
+        await catalog.getByTestId('catalog-size-button').click();
+        await settings.getByTestId('catalog-settings-shape-dropdown').click();
+        await page.getByTestId('catalog-settings-shape-ellipse-lined').click();
+        await choose(
+            page,
+            settings.getByRole('button', { name: 'None', exact: true }),
+            'MinorAxis',
+        );
+        await carta.closeWidget('catalog-overlay-floating-settings');
+        await carta.closeWidget('catalog-overlay');
+
+        // Only Valid (5,5) has finite major & minor; both NaNMajor and NaNMinor are omitted.
+        await expect.poll(() => sourceRegionInk(page, 5, 5)).toBeGreaterThan(0);
+        await expect.poll(() => sourceRegionInk(page, 19, 5)).toBe(0);
+        await expect.poll(() => sourceRegionInk(page, 19, 19)).toBe(0);
+
+        // Clicking at NaNMinor's position selects the only plotted source (row 0), not row 2.
+        await page
+            .locator('#catalog-canvas')
+            .click({ position: await imagePosToCanvasCss(page, 19, 19) });
+        await expect.poll(() => selectedSourceIndices(page)).toEqual([0]);
+
+        // Switching back to Custom mode plots all 3 sources again (working variant).
+        await page.locator('#CatalogWidgetButton').click();
+        catalog = catalogWidget(page);
+        await catalog.getByTestId('catalog-size-button').click();
+        await settings
+            .getByRole('button', { name: 'Custom', exact: true })
+            .click();
+        await carta.closeWidget('catalog-overlay-floating-settings');
+        await carta.closeWidget('catalog-overlay');
+
+        await expect.poll(() => sourceRegionInk(page, 5, 5)).toBeGreaterThan(0);
+        await expect
+            .poll(() => sourceRegionInk(page, 19, 5))
+            .toBeGreaterThan(0);
+        await expect
+            .poll(() => sourceRegionInk(page, 19, 19))
+            .toBeGreaterThan(0);
+        await checkViewerAndProfiler(page, testInfo, 'angular-nan-omitted');
+    });
+
+    test('Plots angular ellipses without clip bounds and hides them when a mapped column is empty', async ({
+        page,
+    }, testInfo) => {
+        const carta = await openImage(page, 'catalog-angular-size-image.fits');
+        const catalog = await openCatalog(page, 'catalog-angular-nan.vot', 3);
+        await plotOverlay(page, catalog, 3, 24);
+        const catalogId = await page.evaluate(
+            () => (window as any).app.catalogStore.activeCatalogFiles[0],
+        );
+        await catalog.getByTestId('catalog-size-button').click();
+        const settings = page.locator('.catalog-settings');
+        await settings
+            .getByRole('button', { name: 'Angular size', exact: true })
+            .click();
+        await settings.getByTestId('catalog-settings-shape-dropdown').click();
+        await page.getByTestId('catalog-settings-shape-ellipse-lined').click();
+        await choose(
+            page,
+            settings.getByTestId('catalog-settings-major-size-column-dropdown'),
+            'MajorAxis',
+        );
+        await choose(
+            page,
+            settings.getByRole('button', { name: 'None', exact: true }),
+            'MinorAxis',
+        );
+        await carta.closeWidget('catalog-overlay-floating-settings');
+        await carta.closeWidget('catalog-overlay');
+
+        await expect.poll(() => sourceRegionInk(page, 5, 5)).toBeGreaterThan(0);
+        // Exercise the transient store state directly because Angular size has no clip inputs.
+        await page.evaluate(async (catalogId) => {
+            const display = (
+                window as any
+            ).app.catalogStore.getCatalogDisplayStore(catalogId);
+            display.setSizeColumnMin(undefined, 'clipd');
+            display.setSizeColumnMax(undefined, 'clipd');
+            display.setSizeMinorColumnMin(undefined, 'clipd');
+            display.setSizeMinorColumnMax(undefined, 'clipd');
+            await new Promise<void>((resolve) =>
+                requestAnimationFrame(() =>
+                    requestAnimationFrame(() => resolve()),
+                ),
+            );
+        }, catalogId);
+        await expect.poll(() => sourceRegionInk(page, 5, 5)).toBeGreaterThan(0);
+        await expect.poll(() => sourceRegionInk(page, 19, 19)).toBe(0);
+        await checkViewerAndProfiler(
+            page,
+            testInfo,
+            'angular-size-without-clip-bounds',
+        );
+
+        // Removing the column itself still clears its texture and suppresses the draw.
+        await page.evaluate((catalogId) => {
+            const app = (window as any).app;
+            const profile =
+                app.catalogStore.catalogProfileStores.get(catalogId);
+            profile.catalogData.delete(
+                profile.getColumnHeader('MinorAxis').columnIndex,
+            );
+            app.activeFrame.setZoom(app.activeFrame.zoomLevel * 1.05);
+        }, catalogId);
+        await expect.poll(() => ink(page, '#catalog-canvas')).toBe(0);
+    });
+
+    test('Uses the Custom ellipse area fallback for a constant minor column', async ({
+        page,
+    }, testInfo) => {
+        const carta = await openImage(page, 'catalog-angular-size-image.fits');
+        const catalog = await openCatalog(page, 'catalog-angular-nan.vot', 3);
+        await plotOverlay(page, catalog, 3, 24);
+
+        await catalog.getByTestId('catalog-size-button').click();
+        const settings = page.locator('.catalog-settings');
+        await settings.getByTestId('catalog-settings-shape-dropdown').click();
+        await page.getByTestId('catalog-settings-shape-ellipse-lined').click();
+        const sizeInput = settings.getByTestId('catalog-settings-size-input');
+        await sizeInput.fill('36');
+        await sizeInput.press('Tab');
+        const thickness = settings.getByTestId(
+            'catalog-settings-thickness-input',
+        );
+        await thickness.fill('1');
+        await thickness.press('Tab');
+        await choose(
+            page,
+            settings.getByTestId('catalog-settings-major-size-column-dropdown'),
+            'MajorAxis',
+        );
+        await settings.getByRole('tab', { name: 'Minor', exact: true }).click();
+        await choose(
+            page,
+            settings.getByRole('button', { name: 'None', exact: true }).last(),
+            'MinorAxis',
+        );
+        const diameterInk = await sourceRegionInk(page, 5, 5);
+        expect(diameterInk).toBeGreaterThan(0);
+
+        // A constant mapped column has no range. With a major size of 36 px,
+        // the area fallback gives a minor diameter of 2 * sqrt(36 / pi) px.
+        // This is narrower than the diameter fallback's 36 / sqrt(3) px.
+        // Allow for feathering and rasterization when comparing ink counts.
+        await settings
+            .getByRole('button', { name: 'Area', exact: true })
+            .click();
+        await expect
+            .poll(() => sourceRegionInk(page, 5, 5))
+            .toBeLessThan(diameterInk * 0.75);
+        await expect.poll(() => sourceRegionInk(page, 5, 5)).toBeGreaterThan(0);
+        await carta.closeWidget('catalog-overlay-floating-settings');
+        await checkViewerAndProfiler(
+            page,
+            testInfo,
+            'custom-ellipse-minor-area',
+        );
+    });
+
+    test('Skips sources whose angular sizes overflow during conversion when selecting', async ({
+        page,
+    }, testInfo) => {
+        const carta = await openImage(page, 'catalog-angular-size-image.fits');
+        const catalog = await openCatalog(
+            page,
+            'catalog-angular-overflow.vot',
+            2,
+        );
+        await plotOverlay(page, catalog, 2, 24);
+
+        await catalog.getByTestId('catalog-size-button').click();
+        const settings = page.locator('.catalog-settings');
+        await settings
+            .getByRole('button', { name: 'Angular size', exact: true })
+            .click();
+        await choose(
+            page,
+            settings.getByTestId('catalog-settings-major-size-column-dropdown'),
+            'MajorAxis',
+        );
+        // The 1 arcsec-per-pixel image converts 0.001 degrees to 3.6 pixels,
+        // but 1e38 degrees exceeds the float32 range when converted to pixels.
+        await choose(
+            page,
+            settings.getByRole('button', { name: 'arcsec', exact: true }),
+            'deg',
+        );
+        await carta.closeWidget('catalog-overlay-floating-settings');
+        await carta.closeWidget('catalog-overlay');
+
+        await expect.poll(() => sourceRegionInk(page, 5, 5)).toBeGreaterThan(0);
+        await expect.poll(() => sourceRegionInk(page, 19, 5)).toBe(0);
+        await page.getByTestId('viewer-div').hover();
+        const selection = page.getByTestId('toolbar-catalog-selection-button');
+        await selection.click();
+        await expect(selection).toHaveClass(/bp6-active/);
+        await page.locator('#catalog-canvas').click({
+            position: await imagePosToCanvasCss(page, 19, 5),
+        });
+        await expect.poll(() => selectedSourceIndices(page)).toEqual([0]);
+        await checkViewerAndProfiler(page, testInfo, 'angular-size-overflow');
+    });
+
+    test('Keeps catalog selection in the clicked image when a source is omitted', async ({
+        page,
+    }, testInfo) => {
+        const image = 'catalog-angular-size-image.fits';
+        const table = 'catalog-angular-nan.vot';
+        const carta = await openImage(page, image);
+        const visibleCatalogIds = () =>
+            page.evaluate(() => [
+                ...(window as any).app.catalogStore.activeCatalogFiles,
+            ]);
+        const firstCatalog = await openCatalog(page, table, 3);
+        await plotOverlay(page, firstCatalog, 3, 24);
+        const [shown] = await visibleCatalogIds();
+        await firstCatalog.getByTestId('catalog-size-button').click();
+        const settings = page.locator('.catalog-settings');
+        await settings
+            .getByRole('button', { name: 'Angular size', exact: true })
+            .click();
+        await choose(
+            page,
+            settings.getByTestId('catalog-settings-major-size-column-dropdown'),
+            'MajorAxis',
+        );
+        await carta.closeWidget('catalog-overlay-floating-settings');
+        await carta.closeWidget('catalog-overlay');
+
+        // Open the same image as a second, unmatched frame so the catalog coordinates coincide.
+        await page.evaluate(
+            ({ directory, image }) =>
+                (window as any).app
+                    .appendFile(directory, image)
+                    .then(() => undefined),
+            { directory: imageDirectory, image },
+        );
+        const otherCatalog = await openCatalog(page, table, 3);
+        await plotOverlay(page, otherCatalog, 3, 24);
+        const [hidden] = await visibleCatalogIds();
+        expect(hidden).not.toBe(shown);
+        await carta.closeWidget('catalog-overlay');
+        await page.evaluate(() => (window as any).app.setActiveImageByIndex(0));
+        await expect.poll(visibleCatalogIds).toEqual([shown]);
+        await expect.poll(() => sourceRegionInk(page, 5, 5)).toBeGreaterThan(0);
+        await expect.poll(() => sourceRegionInk(page, 19, 5)).toBe(0);
+
+        await page.getByTestId('viewer-div').hover();
+        const selection = page.getByTestId('toolbar-catalog-selection-button');
+        await selection.click();
+        await expect(selection).toHaveClass(/bp6-active/);
+        await page.locator('#catalog-canvas').click({
+            position: await imagePosToCanvasCss(page, 19, 5),
+        });
+        await expect.poll(() => selectedSourceIndices(page)).toEqual([0]);
+        expect(
+            await page.evaluate(
+                (catalogId) => [
+                    ...(
+                        window as any
+                    ).app.catalogStore.catalogProfileStores.get(catalogId)
+                        .selectedPointIndices,
+                ],
+                hidden,
+            ),
+        ).toEqual([]);
+        await checkViewerAndProfiler(
+            page,
+            testInfo,
+            'catalog-selection-visible-image',
+        );
+
+        await page.evaluate(async (catalogId) => {
+            const app = (window as any).app;
+            const otherFrame = app.getFrame(
+                app.catalogStore.getFrameIdByCatalogId(catalogId),
+            );
+            await app.setSpatialReference(app.activeFrame);
+            await app.setSpatialMatchingEnabled(otherFrame, true);
+        }, hidden);
+        await expect.poll(visibleCatalogIds).toEqual([shown, hidden]);
+        await expect
+            .poll(() => sourceRegionInk(page, 19, 5))
+            .toBeGreaterThan(0);
+        await page.locator('#catalog-canvas').click({
+            position: await imagePosToCanvasCss(page, 19, 5),
+        });
+        await expect
+            .poll(async () =>
+                page.evaluate(
+                    (catalogId) => [
+                        ...(
+                            window as any
+                        ).app.catalogStore.catalogProfileStores.get(catalogId)
+                            .selectedPointIndices,
+                    ],
+                    hidden,
+                ),
+            )
+            .toEqual([1]);
     });
 
     test('Handles pixel and invalid coordinates, closes and switches catalogs', async ({

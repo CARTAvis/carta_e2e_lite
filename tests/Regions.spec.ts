@@ -192,6 +192,67 @@ test.describe('Regions', () => {
         ).toHaveCount(0);
     });
 
+    test('Rectangle corners refuse a world coordinate outside the projection', async ({
+        page,
+    }) => {
+        // RA---SIN centered at RA 269.09, Dec -21.96. RA 5:56:21 (89.09 deg) at the same Dec is on the far side of
+        // the sky. A corner there would move the rectangle center to about -9e307.
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('HD163296_13CO_2-1_subimage.fits');
+
+        const canvas = page
+            .locator('.region-stage > .konvajs-content > canvas')
+            .first();
+        const box = await canvas.boundingBox();
+        expect(box).not.toBeNull();
+        await page.getByTestId('rectangle-region-shortcut-button').click();
+        await canvas.dragTo(canvas, {
+            sourcePosition: { x: box!.width * 0.35, y: box!.height * 0.35 },
+            targetPosition: { x: box!.width * 0.65, y: box!.height * 0.65 },
+        });
+        const geometry = () =>
+            page.evaluate(() => {
+                const r = (
+                    window as any
+                ).app.activeFrame.regionSet.regions.find(
+                    (r: any) => r.regionId === 1,
+                );
+                return (
+                    r && {
+                        center: { x: r.center.x, y: r.center.y },
+                        size: { x: r.size.x, y: r.size.y },
+                    }
+                );
+            });
+        await expect.poll(geometry).toBeTruthy();
+        const validGeometry = await geometry();
+
+        await page.getByTestId('region-list-0-header-title').click();
+        await page
+            .getByTestId('region-list-table')
+            .getByTestId('region-list-table-row-2')
+            .dblclick();
+        const dialog = page.locator('.region-dialog');
+        await expect(dialog).toBeVisible();
+        await dialog.getByRole('radiogroup').getByText('World').click();
+        for (const corner of [/^Bottom-left/, /^Top-right/]) {
+            const cornerX = dialog
+                .locator('.bp6-form-group')
+                .filter({
+                    has: page.locator('.bp6-label').filter({ hasText: corner }),
+                })
+                .getByRole('textbox')
+                .first();
+            const validX = await cornerX.inputValue();
+            expect(validX).toMatch(/^\d+:\d+:\d+\.\d+$/);
+            await cornerX.fill('5:56:21');
+            await cornerX.press('Tab');
+            await expect(cornerX).toHaveValue(validX);
+            await expect.poll(geometry).toEqual(validGeometry);
+        }
+    });
+
     test('Creates every region shape and cancels an incomplete polygon', async ({
         page,
     }) => {

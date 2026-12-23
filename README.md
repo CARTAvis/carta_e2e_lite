@@ -42,4 +42,10 @@ Backend stdout and stderr go to `backend-logs/worker-N.log`, one file per worker
 
 To find flaky tests, turn retries off and repeat the tests, for example `npm test -- --retries=0 --repeat-each=3`.
 
+Before pushing a new or changed test, run it several times with no retries:
+
+```sh
+npm run check-flaky
+```
+
 See [`test-plans/README.md`](test-plans/README.md) for test coverage and detailed test plans.

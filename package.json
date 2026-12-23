@@ -9,6 +9,7 @@
     "scripts": {
         "setup": "node scripts/setup.mjs",
         "test": "node scripts/run-projects.mjs",
+        "check-flaky": "node scripts/check-flaky.mjs",
         "report": "playwright show-report",
         "format": "prettier --write .",
         "format:check": "prettier --check ."

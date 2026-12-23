@@ -1,6 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, type Page } from '../fixtures';
-import { PlaywrightDevPage, LayoutName } from '../utilities';
+import {
+    PlaywrightDevPage,
+    LayoutName,
+    fixtureRelativePath,
+    waitForPaint,
+    waitForSpatialProfile,
+    waitForSpectralProfiles,
+} from '../utilities';
 
 for (const [axis, widget] of [
     ['X', 'spatial-profiler-0'],
@@ -434,6 +441,7 @@ test.describe('Spatial Profilers', () => {
             .getByTestId('spatial-profiler-2-content')
             .getByTestId('region-dropdown')
             .selectOption('1');
+        await waitForSpatialProfile(page, 'x', 1, 0);
         await carta.screenShot(
             page
                 .getByTestId('spatial-profiler-2-content')
@@ -609,11 +617,31 @@ test.describe('Spatial Profilers', () => {
             .getByTestId('spatial-profiler-0-header-settings-button')
             .click();
 
+        // Wait for the region's profile and the chosen smoothing before each
+        // screenshot; under load the plot can still show the previous state.
+        const settle = async (type: string) => {
+            await waitForSpatialProfile(page);
+            await expect
+                .poll(() =>
+                    page.evaluate(
+                        () =>
+                            (
+                                window as any
+                            ).app.widgetsStore.spatialProfileWidgets.get(
+                                'spatial-profiler-0',
+                            )?.smoothingStore.type,
+                    ),
+                )
+                .toBe(type);
+            await waitForPaint(page);
+        };
+
         // Select Boxcar smoothing and take a screenshot
         await page.getByRole('tab', { name: 'Smoothing' }).click();
         await page
             .getByTestId('smoothing-settings-method-dropdown')
             .selectOption('Boxcar');
+        await settle('Boxcar');
         await carta.screenShot(
             page.locator(
                 '[data-testid="spatial-profiler-0-content"] .profile-plot > .line-plot-component > .annotation-stage > .konvajs-content > canvas',
@@ -630,6 +658,7 @@ test.describe('Spatial Profilers', () => {
                 'div:nth-child(3) > .bp6-form-content > .bp6-button-group > span:nth-child(3) > .bp6-button',
             )
             .click();
+        await settle('Gaussian');
         await carta.screenShot(
             page.locator(
                 '[data-testid="spatial-profiler-0-content"] .profile-plot > .line-plot-component > .annotation-stage > .konvajs-content > canvas',
@@ -662,6 +691,7 @@ test.describe('Spatial Profilers', () => {
                 '.smoothing-settings-panel > div:nth-child(6) > .bp6-form-content > .bp6-control > .bp6-control-indicator',
             )
             .click();
+        await settle('Binning');
         await carta.screenShot(
             page.locator(
                 '[data-testid="spatial-profiler-0-content"] .profile-plot > .line-plot-component > .annotation-stage > .konvajs-content > canvas',
@@ -669,7 +699,146 @@ test.describe('Spatial Profilers', () => {
             'HD163296_13CO_2-1_subimage_x_region1_binning.png',
         );
     });
+
+    test('Spatial profile top WCS axis labels leave space between them', async ({
+        page,
+    }) => {
+        // carta-frontend #3123: PlotContainerComponent.tsx skipLinearLongTicks ran in
+        // afterTickToLabelConversion and measured the tick spacing with getPixelForValue,
+        // which still used the axis width of the previous layout pass. The top axis then
+        // kept every label of the default-layout spatial profiler, and they touched.
+        // Labels only a few pixels apart also read as one string, so each gap is at
+        // least a fifth of the label width.
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('HD163296_13CO_2-1_subimage.fits');
+        await carta.applyLayout(LayoutName.Default);
+
+        await page.getByTestId('point-region-shortcut-button').click();
+        await page.locator('.region-stage > .konvajs-content > canvas').click({
+            position: { x: 300, y: 130 },
+        });
+        await page.locator('#SpatialProfilerButton').click();
+
+        const profiler = page.getByTestId('spatial-profiler-0-content');
+        await expect
+            .poll(async () => (await topAxisLabels(page))?.plotWidth)
+            .toBeGreaterThan(700);
+        const wide = (await topAxisLabels(page))!;
+        expect(wide.labels.length).toBeGreaterThanOrEqual(2);
+        expectSpacedWcsLabels(wide.labels);
+        // The Y profile's top axis, whose 9 labels once stood about 7 px apart.
+        await expect
+            .poll(async () => (await topAxisLabels(page, 1, Y_LABEL))?.labels)
+            .toBeTruthy();
+        const wideY = (await topAxisLabels(page, 1, Y_LABEL))!;
+        expect(wideY.labels.length).toBeGreaterThanOrEqual(2);
+        expectSpacedWcsLabels(wideY.labels, Y_LABEL);
+        await carta.screenShot(
+            profiler.locator('.profile-plot > .line-plot-component'),
+            'HD163296_13CO_2-1_subimage_x_top_axis.png',
+        );
+
+        // A slightly narrower window keeps the same labels. Chart.js autoSkip,
+        // which keeps ticks from the left, used to pick them here instead and
+        // drop the rightmost label.
+        await page.setViewportSize({ width: 1880, height: 1080 });
+        await expect
+            .poll(async () => (await topAxisLabels(page))?.plotWidth)
+            .toBeLessThan(wide.plotWidth);
+        const narrower = (await topAxisLabels(page))!;
+        expect(narrower.labels.map((label) => label.text)).toEqual(
+            wide.labels.map((label) => label.text),
+        );
+        expectSpacedWcsLabels(narrower.labels);
+
+        // At this width, the docked profiler may still crowd two labels after
+        // Chart.js has fitted the axes.
+        await page.setViewportSize({ width: 600, height: 1080 });
+        await expect
+            .poll(async () => {
+                const axis = await topAxisLabels(page);
+                return axis && axis.plotWidth < 250 && axis.xSpan < wide.xSpan;
+            })
+            .toBe(true);
+        expectSpacedWcsLabels((await topAxisLabels(page))!.labels);
+    });
 });
+
+const X_LABEL = '^17:56:21\\.\\d{3}$';
+const Y_LABEL = '^-21:57:\\d{2}\\.\\d{2}$';
+
+function expectSpacedWcsLabels(
+    labels: { text: string; x: number; width: number }[],
+    pattern = X_LABEL,
+) {
+    expect(labels.length).toBeGreaterThan(0);
+    for (const { text } of labels) {
+        expect(text).toMatch(new RegExp(pattern));
+    }
+    for (let i = 1; i < labels.length; i++) {
+        const gap =
+            labels[i].x -
+            labels[i - 1].x -
+            (labels[i].width + labels[i - 1].width) / 2;
+        expect(
+            gap,
+            `space between ${labels[i - 1].text} and ${labels[i].text}`,
+        ).toBeGreaterThanOrEqual(
+            Math.max(labels[i].width, labels[i - 1].width) / 5,
+        );
+    }
+}
+
+// The top axis labels of a spatial profiler, with their final centres and their
+// widths in the axis font. Null until the profile is drawn with labels that
+// match the pattern.
+async function topAxisLabels(page: Page, profiler = 0, pattern = X_LABEL) {
+    return page
+        .locator(
+            `[data-testid="spatial-profiler-${profiler}-content"] .profile-plot canvas[role="img"]`,
+        )
+        .evaluate((canvas: HTMLCanvasElement, pattern: string) => {
+            let fiber = (canvas as any)[
+                Object.keys(canvas).find((key) =>
+                    key.startsWith('__reactFiber$'),
+                )!
+            ];
+            while (fiber && !fiber.stateNode?.plotRef) fiber = fiber.return;
+            const chart = fiber?.stateNode?.plotRef;
+            const scale = chart?.scales?.['x-secondary'];
+            if (
+                !scale?.ticks?.length ||
+                !chart.data.datasets[0]?.data?.length
+            ) {
+                return null;
+            }
+            const ctx = chart.ctx as CanvasRenderingContext2D;
+            ctx.save();
+            const labels = scale
+                .getLabelItems()
+                .map(({ label, font, options }) => {
+                    ctx.font = font.string;
+                    return {
+                        text: String(label),
+                        x: options.translation[0],
+                        width: ctx.measureText(String(label)).width,
+                    };
+                });
+            ctx.restore();
+            if (
+                !labels.length ||
+                !labels.every(({ text }) => new RegExp(pattern).test(text))
+            ) {
+                return null;
+            }
+            return {
+                plotWidth: chart.width,
+                xSpan: scale.max - scale.min,
+                labels,
+            };
+        }, pattern);
+}
 
 test.describe('Spectral Profilers', () => {
     test('Spectral widget', async ({ page }) => {
@@ -849,6 +1018,9 @@ test.describe('Spectral Profilers', () => {
                 )?.primaryLineColor,
         );
         expect(plotColor).toBe('auto-blue');
+        // A pointer over the plot shows its save and export buttons.
+        await page.mouse.move(0, 0);
+        await waitForSpectralProfiles(page);
         await expect(rmsCanvas).toHaveScreenshot('spectral-region3-rms.png');
 
         await page
@@ -1396,7 +1568,7 @@ test.describe('Spectral Profilers', () => {
           - tabpanel "Fitting":
             - text: Data source
             - combobox:
-              - option "HD163296_13CO_2-1_subimage.fits" [selected]
+              - 'option "0: HD163296_13CO_2-1_subimage.fits" [selected]'
             - img "Open dropdown"
             - text: Profile function
             - combobox:
@@ -1946,6 +2118,222 @@ test.describe('Profiler Matching', () => {
         await expect(page.locator('#raster-canvas').first()).toHaveScreenshot(
             'spatial-matched-viewer.png',
         );
+    });
+
+    test('Spatially matched images all request downsampled cropped profiles while the cursor moves', async ({
+        page,
+    }) => {
+        // CARTAvis/carta-frontend#3092: moving the cursor flags only the image
+        // under it and its spatial reference as moving, so before the fix the
+        // other matched images asked for full-resolution (mip 1), full-range
+        // profiles. Expected: each matched image asks for its own view mip and
+        // bounds (SpatialProfileWidgetStore.getSpatialConfig), and mip 1 again
+        // once the cursor stops.
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('profile-large.fits');
+        // The file browser cannot reselect the file it just loaded, so append
+        // the copies through the scripting API.
+        await page.evaluate(async (folder) => {
+            const app = (window as any).app;
+            await app.appendFile(folder, 'profile-large.fits');
+            await app.appendFile(folder, 'profile-large.fits');
+            app.imageViewConfigStore.setMultiPanelEnabled(false);
+            await app.setSpatialReference(app.frames[0]);
+            for (const frame of app.frames.slice(1)) {
+                if (!frame.spatialReference)
+                    await app.setSpatialMatchingEnabled(frame, true);
+            }
+        }, `./${fixtureRelativePath}`);
+        await expect
+            .poll(() =>
+                page.evaluate(() =>
+                    (window as any).app.frames.map(
+                        (f: any) =>
+                            f.spatialReference?.frameInfo.fileId ?? null,
+                    ),
+                ),
+            )
+            .toEqual([null, 0, 0]);
+
+        // One spatial profiler per image: the docked X and Y profilers show
+        // images 0 and 2, a floating one docked with them shows image 1.
+        await page
+            .getByTestId('spatial-profiler-0-content')
+            .getByTestId('image-dropdown')
+            .selectOption('0');
+        await page
+            .getByTestId('spatial-profiler-1-content')
+            .getByTestId('image-dropdown')
+            .selectOption('2');
+        await page.locator('#SpatialProfilerButton').click();
+        await page
+            .getByTestId('spatial-profiler-2-content')
+            .getByTestId('image-dropdown')
+            .selectOption('1');
+        await carta.dragAndDock(
+            page.getByTestId('spatial-profiler-2-header-title'),
+            page.getByTestId('spatial-profiler-1-header-title'),
+        );
+        await expect
+            .poll(() =>
+                page.evaluate(() =>
+                    [
+                        ...(
+                            window as any
+                        ).app.widgetsStore.spatialProfileWidgets.values(),
+                    ]
+                        .map((w: any) => w.effectiveFrame?.frameInfo.fileId)
+                        .sort(),
+                ),
+            )
+            .toEqual([0, 1, 2]);
+
+        // Zoom out so the 1024 x 1024 px image (test_data/create-profiles.mjs)
+        // is drawn at less than half scale (mip > 1), and centre the view on
+        // its corner so the profile bounds are cropped. Image 1, a matched
+        // image, is in the viewer.
+        await page.evaluate(() => {
+            const app = (window as any).app;
+            app.setActiveImageByIndex(1);
+            app.frames[0].setZoom(0.6);
+            app.frames[0].setCenter(0, 0);
+        });
+        await expect
+            .poll(() =>
+                page.evaluate(() =>
+                    (window as any).app.frames.every(
+                        (f: any) => f.requiredFrameView.mip > 1,
+                    ),
+                ),
+            )
+            .toBe(true);
+        const views = await page.evaluate(() => {
+            const app = (window as any).app;
+            const widgets = [
+                ...app.widgetsStore.spatialProfileWidgets.values(),
+            ];
+            const clamp = (x: number, max: number) =>
+                Math.min(Math.max(x, 0), max);
+            return app.frames.map((f: any) => {
+                const v = f.requiredFrameView;
+                const fileId = f.frameInfo.fileId;
+                const { width, height } = f.frameInfo.fileInfoExtended;
+                const coordinates = [
+                    ...new Set(
+                        widgets
+                            .filter(
+                                (w: any) =>
+                                    w.effectiveFrame?.frameInfo.fileId ===
+                                    fileId,
+                            )
+                            .map((w: any) => w.fullCoordinate),
+                    ),
+                ].sort();
+                return {
+                    fileId,
+                    coordinates,
+                    mip: Math.min(Math.max(v.mip, 1), f.maxMip),
+                    x: [
+                        Math.floor(clamp(v.xMin, width)),
+                        Math.ceil(clamp(v.xMax, width)),
+                    ],
+                    y: [
+                        Math.floor(clamp(v.yMin, height)),
+                        Math.ceil(clamp(v.yMax, height)),
+                    ],
+                };
+            });
+        });
+        for (const view of views) {
+            expect(view.coordinates.length).toBeGreaterThan(0);
+            expect(view.mip).toBeGreaterThan(1);
+            expect(view.x[1]).toBeLessThan(1024);
+            expect(view.y[1]).toBeLessThan(1024);
+        }
+
+        // Record every SET_SPATIAL_REQUIREMENTS the frontend sends.
+        await page.evaluate(() => {
+            const w = window as any;
+            const backend = w.app.backendService;
+            const send = backend.setSpatialRequirements.bind(backend);
+            w.spatialRequirements = [];
+            backend.setSpatialRequirements = (message: any) => {
+                w.spatialRequirements.push(
+                    JSON.parse(
+                        JSON.stringify({
+                            fileId: message.fileId,
+                            regionId: message.regionId,
+                            profiles: message.spatialProfiles,
+                        }),
+                    ),
+                );
+                return send(message);
+            };
+        });
+        const sent = () =>
+            page.evaluate(() => (window as any).spatialRequirements);
+        const cursorRequirements = async (fileId: number) =>
+            (await sent()).filter(
+                (r: any) => r.fileId === fileId && r.regionId === 0,
+            );
+
+        const viewer = page.getByTestId('viewer-div');
+        const box = (await viewer.boundingBox())!;
+        const cx = box.x + box.width / 2;
+        const cy = box.y + box.height / 2;
+        // The view centre is image pixel (0, 0): move up and right over the image.
+        await page.mouse.move(cx + 20, cy - 20);
+        await page.mouse.move(cx + 120, cy - 120, { steps: 20 });
+
+        for (const view of views) {
+            // While moving, each image asks for its own mip and bounds for
+            // every profile its widgets show.
+            const expectedProfiles = view.coordinates.map(
+                (coordinate: 'x' | 'y') => ({
+                    coordinate,
+                    mip: view.mip,
+                    start: view[coordinate][0],
+                    end: view[coordinate][1],
+                }),
+            );
+            await expect
+                .poll(
+                    async () =>
+                        (await cursorRequirements(view.fileId)).map((r: any) =>
+                            r.profiles
+                                .map((p: any) => ({
+                                    coordinate: p.coordinate,
+                                    mip: p.mip,
+                                    start: p.start,
+                                    end: p.end,
+                                }))
+                                .sort((a: any, b: any) =>
+                                    a.coordinate.localeCompare(b.coordinate),
+                                ),
+                        ),
+                    {
+                        message: `file ${view.fileId} should request downsampled cropped profiles while the cursor moves`,
+                        timeout: 2000,
+                    },
+                )
+                .toContainEqual(expectedProfiles);
+        }
+
+        // Once the cursor stops, every image asks for full resolution again.
+        for (const view of views) {
+            await expect
+                .poll(async () =>
+                    (await cursorRequirements(view.fileId))
+                        .at(-1)
+                        ?.profiles.map((p: any) => [
+                            p.mip,
+                            p.start ?? 0,
+                            p.end ?? 0,
+                        ]),
+                )
+                .toEqual([[1, 0, 0]]);
+        }
     });
 
     test('Spectral matching moves the viewer channel and spectral marker with the reference', async ({

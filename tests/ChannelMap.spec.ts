@@ -33,6 +33,43 @@ async function expectChannels(page: Page, channels: number[]) {
         .toBe(true);
 }
 
+// Per channel of cube.fits (file 0, Stokes I): whether the backend ended its
+// tile stream, how many tiles are still requested, and whether every tile the
+// view needs is in the GPU cache, which the panel is drawn from.
+const channelTiles = (page: Page, channels: number[]) =>
+    page.evaluate((channels) => {
+        const app = (window as any).app;
+        const service = app.tileService;
+        const frame = app.frames[0];
+        const [tiles] = frame.requiredTiles;
+        return channels.map((channel) => {
+            const key = `${frame.frameInfo.fileId}_${frame.stokes}_${channel}`;
+            return {
+                streamed: service.completedChannels.get(key) === true,
+                pending: service.pendingRequests.get(key)?.size ?? 0,
+                cached: tiles.every((tile: any) =>
+                    service.getTile(
+                        tile.encode(),
+                        frame.frameInfo.fileId,
+                        channel,
+                        true,
+                    ),
+                ),
+            };
+        });
+    }, channels);
+
+// A panel is drawn once its channel's tiles are cached.
+async function waitForChannelTiles(page: Page, channels: number[]) {
+    await expect
+        .poll(async () =>
+            (await channelTiles(page, channels)).every(
+                (c) => c.cached && !c.pending,
+            ),
+        )
+        .toBe(true);
+}
+
 async function toggle(page: Page, label: string) {
     await field(page, label).locator('.bp6-control-indicator').first().click();
 }
@@ -325,6 +362,9 @@ test.describe('Channel Map Widget', () => {
         await expect(image.locator('option')).toHaveCount(2);
         await image.selectOption({ label: '0: cube.fits' });
         await expect(labels(page)).toHaveCount(4);
+        // Tiles that arrive after the switch are dropped and never requested
+        // again (see the next test), so let channels 0-3 arrive first.
+        await waitForChannelTiles(page, [0, 1, 2, 3]);
         await image.selectOption({ label: '1: single.fits' });
         await expect(page.getByTestId('image-view-header-title')).toContainText(
             'single.fits',
@@ -345,6 +385,77 @@ test.describe('Channel Map Widget', () => {
         await setNumber(startChannel(page), 0);
         await image.selectOption({ label: '0: cube.fits' });
         await expect(labels(page)).toHaveCount(4);
+        await waitForChannelTiles(page, [0, 1, 2, 3]);
+        await carta.closeWidget('channel-map-control');
+        await page.locator('.root-menu').hover();
+        await expect(page.locator('#raster-canvas').first()).toHaveScreenshot(
+            'ChannelMap-SourceRestored.png',
+        );
+    });
+
+    test('Requests the tiles again when the image is switched back before they arrive', async ({
+        page,
+        baseURL,
+    }) => {
+        // CARTA defect: TileService.handleStreamedTiles (TileService.ts:598)
+        // drops a tile whose channel is not in the displayed image's channel
+        // array, but leaves it in pendingRequests. getRequiredRequestTiles
+        // (TileService.ts:242) then skips the "pending" tile when the image
+        // is shown again, so its panel stays blank. Remove test.fail when
+        // switching back requests the dropped tiles again.
+        test.fail();
+        // Hold raster tiles and their sync messages until released.
+        let holding = false;
+        const held: (string | Buffer)[] = [];
+        let release = () => {};
+        const cartaPort = new URL(baseURL!).port;
+        await page.routeWebSocket(
+            new RegExp(`localhost:${cartaPort}/`),
+            (ws) => {
+                const server = ws.connectToServer();
+                server.onMessage((message) => {
+                    const type = Buffer.isBuffer(message)
+                        ? message.readUInt16LE(0)
+                        : -1;
+                    // RASTER_TILE_DATA = 32, RASTER_TILE_SYNC = 49
+                    if (holding && (type === 32 || type === 49))
+                        held.push(message);
+                    else ws.send(message);
+                });
+                release = () => {
+                    holding = false;
+                    held.splice(0).forEach((message) => ws.send(message));
+                };
+            },
+        );
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('cube.fits');
+        await carta.loadImage('single.fits', true);
+        await carta.selectMenuItem('Widgets', 'Channel Map Control');
+        await toggle(page, 'Enable channel map mode');
+        const image = widget(page).getByTestId('image-dropdown');
+        await expect(image.locator('option')).toHaveCount(2);
+        // Show cube.fits, but keep its channel tiles in flight until the
+        // displayed image has changed to single.fits.
+        holding = true;
+        await image.selectOption({ label: '0: cube.fits' });
+        await expect(labels(page)).toHaveCount(4);
+        await expect.poll(() => held.length).toBeGreaterThan(0);
+        await image.selectOption({ label: '1: single.fits' });
+        await expect(labels(page)).toHaveCount(0);
+        release();
+        // The released streams of cube.fits end while single.fits is shown.
+        await expect
+            .poll(async () =>
+                (await channelTiles(page, [1, 2, 3])).every(
+                    (c) => c.streamed || c.cached,
+                ),
+            )
+            .toBe(true);
+        await image.selectOption({ label: '0: cube.fits' });
+        await expect(labels(page)).toHaveCount(4);
+        await waitForChannelTiles(page, [0, 1, 2, 3]);
         await carta.closeWidget('channel-map-control');
         await page.locator('.root-menu').hover();
         await expect(page.locator('#raster-canvas').first()).toHaveScreenshot(

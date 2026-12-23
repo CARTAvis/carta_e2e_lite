@@ -1444,6 +1444,11 @@ preferencesTest.describe('Preferences', () => {
                 'compatibilityAipsBeamSupport',
                 true,
             );
+            // The store changes before the PUT reaches the database: wait for
+            // the save, or the reload can cancel it.
+            await expect
+                .poll(() => saved.compatibilityAipsBeamSupport)
+                .toBe(true);
             await page.reload();
             await new PlaywrightDevPage(page).loadImage('cube.fits');
             await page.getByTestId('preference-dialog-button').click();
@@ -1596,6 +1601,21 @@ preferencesTest.describe('Preferences', () => {
                 false,
             );
             const group = field(page, 'PV preview cube size limit');
+            // CARTA defect: a unit switch changes the input's min and max
+            // (PreferenceDialogComponent.tsx:885-886) while SafeNumericInput
+            // still passes its old text (SafeNumericInput.tsx:96, refreshed
+            // only after the render at :46-47). Blueprint clamps that old
+            // number to the new bounds (numericInput.js:86) and reports it
+            // (numericInput.js:149-154), which handlePvPreviewCubeSizeChange
+            // saves (PreferenceDialogComponent.tsx:90-92). GB to MB saves the
+            // 100 MB minimum (0.5 read as MB), MB to GB the 2 GB maximum (750
+            // read as GB). GB to MB passed only when the check ran before the
+            // clamped save, so the marker covers both switches.
+            // Remove test.fail when a unit switch keeps the saved limit.
+            preferencesTest.fail(
+                true,
+                'Switching the unit reads the old number in the new unit and saves it clamped: 100 MB after GB to MB, 2 GB after MB to GB',
+            );
             await group.locator('select').selectOption('MB');
             await expect(group.locator('input')).toHaveValue('500');
             await stored(page, 'pvPreviewCubeSizeLimit', 0.5);
@@ -1605,10 +1625,6 @@ preferencesTest.describe('Preferences', () => {
             await viewer(page, 'pv-units');
             await page.getByTestId('preference-dialog-button').click();
             await group.locator('select').selectOption('GB');
-            preferencesTest.fail(
-                true,
-                'Switching from MB to GB commits the old MB number as GB and clamps the saved limit to 2 GB',
-            );
             await expect(group.locator('input')).toHaveValue('0.75');
             await stored(page, 'pvPreviewCubeSizeLimit', 0.75);
         },

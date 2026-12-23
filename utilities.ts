@@ -145,15 +145,21 @@ export async function load(
             'File',
             append ? 'Append Image' : 'Open Image',
         );
-    await dialog.locator('.edit-path-button').click();
     const directory = dialog.getByPlaceholder(
         'Input directory path with respect to the top level folder',
     );
+    // The edit button toggles the path field, and the field stays open when
+    // the dialog closes, so open it only when it is closed.
+    await expect(dialog).toBeVisible();
+    if (!(await directory.isVisible()))
+        await dialog.locator('.edit-path-button').click();
     await directory.fill(
         (folder === fixtureFolder && process.env.MOMENT_FIXTURE_DIRECTORY) ||
             `/${path.relative(cartaTopLevelFolder, folder).split(path.sep).join('/')}`,
     );
     await directory.press('Enter');
+    // Enter submits the path and closes the field.
+    await expect(directory).toBeHidden();
     await carta.loadImage(name, append);
     await expect
         .poll(() =>
@@ -178,7 +184,7 @@ export async function open(
     await carta.setTestPreferences();
     await load(page, name, false, folder);
     await carta.fillSnippetInput(
-        'app.widgetsStore.setImageMultiPanelEnabled(false);',
+        'app.imageViewConfigStore.setMultiPanelEnabled(false);',
     );
     await carta.applyLayout(LayoutName.Default);
     await page.locator('#SpectralProfilerButton').click();
@@ -251,6 +257,30 @@ export async function range(
     await number(control(page, `${kind}-range-to-input`), to);
 }
 
+// Generate is disabled while the spectral profiler streams data, which can
+// start between Playwright's enabled check and the click. A disabled
+// AnchorButton drops the click, so click again until one reaches the button
+// while it is enabled.
+export async function clickGenerate(page: Page) {
+    const button = control(page, 'generate-button');
+    await expect(async () => {
+        await button.evaluate((b) => {
+            (window as any).__generateClicked = undefined;
+            b.addEventListener(
+                'click',
+                () =>
+                    ((window as any).__generateClicked =
+                        b.getAttribute('aria-disabled') !== 'true'),
+                { capture: true, once: true },
+            );
+        });
+        await button.click();
+        expect(
+            await page.evaluate(() => (window as any).__generateClicked),
+        ).toBe(true);
+    }).toPass({ timeout: 10000 });
+}
+
 export async function generate(
     page: Page,
     selected: string[],
@@ -260,7 +290,7 @@ export async function generate(
     const before = await getFrames(page);
     const old = before.map((f) => f.id);
     await selectMoments(page, selected);
-    await control(page, 'generate-button').click();
+    await clickGenerate(page);
     await expect
         .poll(
             async () =>
@@ -346,9 +376,13 @@ export async function pixel(page: Page, x: number, y: number, direct = false) {
         .poll(() =>
             page.evaluate(
                 ({ x, y }) => {
-                    const c = (window as any).app.activeFrame.cursorValue;
+                    const frame = (window as any).app.activeFrame;
+                    const c = frame.cursorValue;
+                    // A value of the previous channel can stay at the same
+                    // position until the backend sends the new one.
                     return (
                         c &&
+                        c.channel === frame.channel &&
                         Math.round(c.position.x) === x &&
                         Math.round(c.position.y) === y
                     );
@@ -616,7 +650,15 @@ export class PlaywrightDevPage {
         this.imagePath = process.env.IMAGE_PATH || fixtureFolder;
     }
 
-    async goto(layout: LayoutName = LayoutName.Default) {
+    /**
+     * Opens CARTA with the preferences of a new user, and `preferences` on top of them.
+     *
+     * @param preferences - more stored preferences, such as those of the user who opens a workspace.
+     */
+    async goto(
+        layout: LayoutName = LayoutName.Default,
+        preferences: Record<string, unknown> = {},
+    ) {
         const layoutName = [
             'Default',
             'Cube View',
@@ -665,6 +707,7 @@ export class PlaywrightDevPage {
                             telemetryMode: 'none',
                             telemetryConsentShown: true,
                             imageMultiPanelEnabled: false,
+                            ...preferences,
                         },
                     },
                 });
@@ -1010,7 +1053,7 @@ export class PlaywrightDevPage {
 
     async setMultiPanelLayout(rows: number = 2, columns: number = 2) {
         await this.fillSnippetInput(
-            `app.widgetsStore.setImageMultiPanelEnabled(true); app.preferenceStore.setPreference("imagePanelMode", "dynamic"); app.preferenceStore.setPreference("imagePanelColumns", ${columns}); app.preferenceStore.setPreference("imagePanelRows", ${rows});`,
+            `app.imageViewConfigStore.setMultiPanelEnabled(true); app.imageViewConfigStore.setMultiPanelMode("dynamic"); app.imageViewConfigStore.setPanelColumns(${columns}); app.imageViewConfigStore.setPanelRows(${rows});`,
         );
     }
 
@@ -1050,10 +1093,17 @@ export class PlaywrightDevPage {
             Array.from(
                 (window as any).app.preferenceStore.preferences.keys(),
             ).filter(
+                // Keep the telemetry consent keys. Clearing them opens the
+                // telemetry dialog until setTestTelemetryPreferences sets them
+                // again. When that dialog closes, Blueprint returns focus to the
+                // dialog that was active before it, such as the file browser,
+                // and a key press there misses its input.
                 (key) =>
                     key !== '$schema' &&
                     key !== 'version' &&
-                    key !== 'telemetryUuid',
+                    key !== 'telemetryUuid' &&
+                    key !== 'telemetryConsentShown' &&
+                    key !== 'telemetryMode',
             ),
         );
         if (keys.length) {
@@ -1096,8 +1146,168 @@ export class PlaywrightDevPage {
                     throw new Error(`Failed to set test preference: ${key}`);
                 }
             }
-            app.widgetsStore.setImageMultiPanelEnabled(true);
+            app.imageViewConfigStore.setMultiPanelEnabled(true);
             app.overlaySettings.global.setLabelType('Exterior');
         });
     }
+}
+
+// ---------------------------------------------------------------------------
+// Waits for the frontend to settle. Wait on the state a check depends on, not
+// on UI that updates early: a label or progress value can change before the
+// data behind it arrives. See AGENTS.md.
+// ---------------------------------------------------------------------------
+
+/** Waits two animation frames, so canvases have drawn the current state. */
+export async function waitForPaint(page: Page) {
+    await page.evaluate(
+        () =>
+            new Promise((resolve) =>
+                requestAnimationFrame(() => requestAnimationFrame(resolve)),
+            ),
+    );
+}
+
+/** Waits until no image tiles are pending, then for a paint. */
+export async function waitForTiles(page: Page) {
+    await expect
+        .poll(() =>
+            page.evaluate(() => (window as any).app.tileService.remainingTiles),
+        )
+        .toBe(0);
+    await waitForPaint(page);
+}
+
+/**
+ * Waits until the active frame shows the channel histogram of a Stokes plane.
+ * Changing Stokes switches the histogram mode at once, but the render config
+ * moves to the new plane only when its histogram arrives.
+ */
+export async function waitForChannelHistogram(page: Page, stokesIndex: number) {
+    await expect
+        .poll(() =>
+            page.evaluate((stokesIndex) => {
+                const c = (window as any).app.activeFrame.renderConfig;
+                return (
+                    c.stokesIndex === stokesIndex &&
+                    (c.channelHistogram?.bins?.length ?? 0) > 0
+                );
+            }, stokesIndex),
+        )
+        .toBe(true);
+}
+
+/**
+ * Waits until a frame's contours are complete, with the given vertex count if
+ * one is given. Progress stays 1 while the previous channel's contours are
+ * still shown, so pass the count expected for the current channel.
+ */
+export async function waitForContours(
+    page: Page,
+    filename: string,
+    vertices?: number,
+) {
+    await expect
+        .poll(() =>
+            page.evaluate(
+                ({ filename, vertices }) => {
+                    const frame = (window as any).app.frames.find(
+                        (f: any) => f.filename === filename,
+                    );
+                    if (!frame || frame.contourProgress !== 1) return false;
+                    if (vertices === undefined) return true;
+                    let count = 0;
+                    frame.contourStores.forEach(
+                        (s: any) => (count += s.vertexCount),
+                    );
+                    return count === vertices;
+                },
+                { filename, vertices },
+            ),
+        )
+        .toBe(true);
+}
+
+/**
+ * Waits until a region of the active frame has spatial profile values for a
+ * coordinate, then for a paint. Without a region id, any region but the
+ * cursor will do; pass the id after switching a profiler to another region.
+ * Pass a file id when the profiler shows another image than the active one.
+ */
+export async function waitForSpatialProfile(
+    page: Page,
+    coordinate = 'x',
+    regionId?: number,
+    fileId?: number,
+) {
+    await expect
+        .poll(() =>
+            page.evaluate(
+                ({ coordinate, regionId, fileId }) => {
+                    const app = (window as any).app;
+                    const file = fileId ?? app.activeFrame.frameInfo.fileId;
+                    for (const store of app.spatialProfiles.values()) {
+                        if (store.fileId !== file) continue;
+                        if (
+                            regionId === undefined
+                                ? store.regionId <= 0
+                                : store.regionId !== regionId
+                        )
+                            continue;
+                        const values = store.profiles.get(coordinate)?.values;
+                        if ((values?.length ?? 0) > 0) return true;
+                    }
+                    return false;
+                },
+                { coordinate, regionId, fileId },
+            ),
+        )
+        .toBe(true);
+    await waitForPaint(page);
+}
+
+/**
+ * Waits until every spectral profile received so far is complete, then for a
+ * paint. Spectral profiles stream in: values can be present while progress
+ * is still below 1.
+ */
+export async function waitForSpectralProfiles(page: Page) {
+    await expect
+        .poll(() =>
+            page.evaluate(() => {
+                let count = 0;
+                let complete = true;
+                (window as any).app.spectralProfiles.forEach((regions: any) =>
+                    regions.forEach((store: any) =>
+                        store.profiles.forEach((stats: any) =>
+                            stats.forEach((profile: any) => {
+                                count++;
+                                if (profile.progress < 1) complete = false;
+                            }),
+                        ),
+                    ),
+                );
+                return count > 0 && complete;
+            }),
+        )
+        .toBe(true);
+    await waitForPaint(page);
+}
+
+/**
+ * Waits until a Blueprint overlay (dialog, drawer, popover) has finished
+ * opening. A key pressed while it still animates in can be lost.
+ */
+export async function waitForOverlayOpen(overlay: Locator) {
+    await expect(overlay).toHaveClass(/bp6-overlay-(appear|enter)-done/);
+}
+
+/** Takes a screenshot once tiles are loaded and the page has painted. */
+export async function expectSettledScreenshot(
+    page: Page,
+    locator: Locator,
+    name: string,
+) {
+    await waitForTiles(page);
+    await expect(locator).toHaveScreenshot(name);
 }

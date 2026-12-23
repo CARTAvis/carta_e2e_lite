@@ -18,12 +18,12 @@ A test is only as good as its expected value. Work the expected value out **inde
 
 ### 2. Compute the expected result outside CARTA
 
-| What is checked | Independent source |
-|---|---|
-| Pixel values, profiles, statistics | The fixture formula, evaluated in the test |
-| World coordinates and region files | An independent projection, such as the inverse SIN in `create-regions.mjs` |
-| Sky-system conversions | Reference values computed once with an external tool and written into the test |
-| Rendered colors | Arithmetic on the inputs, for example red + green = (255, 255, 0) |
+| What is checked                    | Independent source                                                             |
+| ---------------------------------- | ------------------------------------------------------------------------------ |
+| Pixel values, profiles, statistics | The fixture formula, evaluated in the test                                     |
+| World coordinates and region files | An independent projection, such as the inverse SIN in `create-regions.mjs`     |
+| Sky-system conversions             | Reference values computed once with an external tool and written into the test |
+| Rendered colors                    | Arithmetic on the inputs, for example red + green = (255, 255, 0)              |
 
 Choose each tolerance for a stated reason and write that reason in a comment. For example, FK5 and ICRS differ by the frame bias, about 0.004 px, so the region tests use 0.02 px.
 
@@ -98,7 +98,7 @@ npm test -- --project=test-group3 tests/RegionFiles.spec.ts
 npm test
 ```
 
-- Check flakiness with `--repeat-each=5 --retries=0` on the new spec.
+- Check flakiness with `npm run check-flaky`. It runs every spec changed on the branch three times with no retries (`-- --repeat 5` for more).
 - Review every new or changed PNG baseline by eye. Baselines are per platform (`*-darwin.png`).
 
 ## Checklist for a new feature
@@ -124,14 +124,14 @@ npm test
 
 ## Pitfalls seen so far
 
-| Symptom | Cause | Fix |
-|---|---|---|
-| WCS ignored, coordinates nonsense | FITS numbers written as strings | Write numeric cards as numbers |
-| Fit "did not converge" | Noise-free fixture | Add small deterministic noise |
-| Values off by 2× | Semi-axes compared with FWHM | Convert units before comparing |
-| Row not found in file list | Virtualized list scrolled | Use a short temporary folder |
-| Screenshot differs randomly | Image-ratio popup still visible | Wait for it to fade |
-| Wrong Image List row toggled | Row found by position | Find rows by name |
-| Computed Stokes plane not shown | Index passed instead of enum | Use `frame.polarizations[index]` (13–17) |
-| Keyboard fine move does nothing | Wrong modifier | Use `app.modifierString` |
-| Other specs break after yours | Preference left changed | Restore preferences in `finally` |
+| Symptom                           | Cause                           | Fix                                      |
+| --------------------------------- | ------------------------------- | ---------------------------------------- |
+| WCS ignored, coordinates nonsense | FITS numbers written as strings | Write numeric cards as numbers           |
+| Fit "did not converge"            | Noise-free fixture              | Add small deterministic noise            |
+| Values off by 2×                  | Semi-axes compared with FWHM    | Convert units before comparing           |
+| Row not found in file list        | Virtualized list scrolled       | Use a short temporary folder             |
+| Screenshot differs randomly       | Image-ratio popup still visible | Wait for it to fade                      |
+| Wrong Image List row toggled      | Row found by position           | Find rows by name                        |
+| Computed Stokes plane not shown   | Index passed instead of enum    | Use `frame.polarizations[index]` (13–17) |
+| Keyboard fine move does nothing   | Wrong modifier                  | Use `app.modifierString`                 |
+| Other specs break after yours     | Preference left changed         | Restore preferences in `finally`         |

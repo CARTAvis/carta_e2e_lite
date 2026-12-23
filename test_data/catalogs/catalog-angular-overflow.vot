@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VOTABLE version="1.4" xmlns="http://www.ivoa.net/xml/VOTable/v1.3">
+ <RESOURCE type="results"><COOSYS ID="coords" system="eq_FK5"/>
+  <TABLE name="e2e">
+   <FIELD name="Name" datatype="char" arraysize="*" ref="coords"/>
+   <FIELD name="RAJ2000" datatype="double" unit="deg" ref="coords"/>
+   <FIELD name="DEJ2000" datatype="double" unit="deg" ref="coords"/>
+   <FIELD name="MajorAxis" datatype="double" unit="deg" ref="coords"/>
+   <FIELD name="MinorAxis" datatype="double" unit="deg" ref="coords"/>
+   <FIELD name="PositionAngle" datatype="double" unit="deg" ref="coords"/>
+   <FIELD name="Flux" datatype="double" unit="Jy" ref="coords"/>
+   <DATA><TABLEDATA>
+    <TR><TD>Valid</TD><TD>180.00166667</TD><TD>-30.00166667</TD><TD>0.001</TD><TD>0.0005</TD><TD>0</TD><TD>10</TD></TR>
+    <TR><TD>Overflow</TD><TD>179.99777778</TD><TD>-30.00166667</TD><TD>1e+38</TD><TD>0.0005</TD><TD>0</TD><TD>20</TD></TR>
+   </TABLEDATA></DATA>
+  </TABLE>
+ </RESOURCE>
+</VOTABLE>
