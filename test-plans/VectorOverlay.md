@@ -1,6 +1,6 @@
 # VectorOverlay test plan
 
-**Source:** [`tests/VectorOverlay.spec.ts`](../tests/VectorOverlay.spec.ts) · **Cases:** 2
+**Source:** [`tests/VectorOverlay.spec.ts`](../tests/VectorOverlay.spec.ts) · **Cases:** 3
 
 Vector configuration, rendering, invalid sources and clearing.
 
@@ -19,6 +19,7 @@ Vector configuration, rendering, invalid sources and clearing.
 | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [configures every dialog control and renders the output canvas](../tests/VectorOverlay.spec.ts)     | On iquv.fits, edit vector sources, averaging, threshold, debiasing, length, rotation, and color controls; apply, switch source combinations, then clear.                                     | Applied settings match the store; each source combination produces vertices and visible canvas pixels; both sources None disables Apply; Clear removes tiles and canvas pixels.                                                                                                                                  |
 | [threshold rejects vectors and recovers with white rendered pixels](../tests/VectorOverlay.spec.ts) | Apply a white constant-color overlay, raise Stokes I threshold above all fixture values, restore it, change thickness, rotation, and colormap, then hide/show the overlay in the Image List. | White RGB pixels and PNG match the baseline; excessive threshold leaves no vertices/pixels and matches the empty PNG; recovery restores the baseline; styling changes the rendered canvas and mapped colors match their PNG; hiding clears canvas pixels without destroying vertices, and showing restores them. |
+| [data source dropdown lists images as index: filename and switches active image](../tests/VectorOverlay.spec.ts) | Load `iquv.fits` and append `cube.fits`, open the Vector Overlay dialog, inspect the Data source combobox options, and select `0: iquv.fits`. | The control is an `HTMLSelect` combobox (`vector-field-data-source-dropdown`) listing `0: iquv.fits` and `1: cube.fits`, and selecting `0: iquv.fits` switches the active image to `iquv.fits`. |
 
 ## Run
 

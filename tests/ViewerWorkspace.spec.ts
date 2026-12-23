@@ -638,15 +638,16 @@ test.describe('Popout Viewer', () => {
         await popup.mouse.down();
         await popup.mouse.move(to.x, to.y, { steps: 5 });
         await popup.mouse.up();
+        // Wait until the backend gives the new region its ID.
         await expect
             .poll(() =>
-                page.evaluate(
-                    () =>
-                        (window as any).app.activeFrame.regionSet.regions
-                            .length,
-                ),
+                page.evaluate(() => {
+                    const regions = (window as any).app.activeFrame.regionSet
+                        .regions;
+                    return regions.length === 2 && regions[1].regionId > 0;
+                }),
             )
-            .toBe(2);
+            .toBe(true);
         const region = await page.evaluate(() => {
             const r = (window as any).app.activeFrame.regionSet.regions[1];
             return {
@@ -784,20 +785,19 @@ test.describe('Popout Viewer', () => {
         try {
             const dialog = workspaceDialog(page, 'Save');
             await dialog.getByPlaceholder('Enter workspace name').fill(name);
-            await dialog
-                .getByRole('button', { name: 'Save', exact: true })
-                .click();
-            const alert = page.getByRole('alertdialog');
-            await expect(alert).toContainText(
+            // The dialog says why, and the Save button and Enter do not save.
+            await expect(
+                dialog.getByTestId('workspace-save-blocker'),
+            ).toHaveText(
                 'Cannot save workspace while an image view is popped out. Please dock it first.',
             );
-            await alert
-                .getByRole('button', { name: 'OK', exact: true })
-                .click();
-            await expect(alert).toBeHidden();
             await expect(
-                page.getByText('Error saving workspace', { exact: true }),
-            ).toBeVisible();
+                dialog.getByRole('button', { name: 'Save', exact: true }),
+            ).toHaveAttribute('aria-disabled', 'true');
+            await dialog
+                .getByPlaceholder('Enter workspace name')
+                .press('Enter');
+            await expect(dialog).toBeVisible();
             expect(await workspaceNames(page)).not.toContain(name);
             await dialog.getByRole('button', { name: 'Close' }).first().click();
             await expect(dialog).toBeHidden();
@@ -1399,6 +1399,14 @@ test.describe('Workspaces', () => {
                 )
                 .toEqual([3, 0, 1]);
             await page.getByTestId('animator-next-button').click();
+            // Wait for the new channel before reading a pixel.
+            await expect
+                .poll(() =>
+                    workspaceState(page).then((s) =>
+                        s.frames.map((f: any) => f.channel),
+                    ),
+                )
+                .toEqual([4, 0, 2]);
             expect(await pixel(page, 8, 8)).toBeCloseTo(cubeValue(8, 8, 4), 5);
             await settleViewer(page);
             await expect(page.getByTestId('viewer-div')).toHaveScreenshot(
@@ -1510,13 +1518,13 @@ test.describe('Workspaces', () => {
             await expect(remove).toHaveClass(/bp6-disabled/);
             await dialog.getByPlaceholder('Enter workspace name').fill(name);
             await dialog
-                .locator('.workspace-table .cell-text')
+                .locator('.filename-cell')
                 .getByText(name, { exact: true })
                 .click();
             await remove.click();
             const confirm = page.getByRole('alertdialog');
             await expect(confirm).toContainText(
-                'Are you sure you want to delete this workspace?',
+                `Delete the workspace "${name}"? This cannot be undone.`,
             );
             await confirm
                 .getByRole('button', { name: 'Cancel', exact: true })

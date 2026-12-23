@@ -1,6 +1,6 @@
 # Contours test plan
 
-**Source:** [`tests/Contours.spec.ts`](../tests/Contours.spec.ts) · **Cases:** 11
+**Source:** [`tests/Contours.spec.ts`](../tests/Contours.spec.ts) · **Cases:** 12
 
 The first four cases load `HD163296_13CO_2-1_subimage.fits` on channel 24. The matching and control cases use the lightweight `cube.fits` and shifted `matching-cube.fits` fixtures. Each runs in a fresh page, drives controls through the UI, inspects read-only frame state, and compares reviewed PNGs of the histogram or unobstructed image viewer.
 
@@ -15,5 +15,6 @@ The first four cases load `HD163296_13CO_2-1_subimage.fits` on channel 24. The m
 | Combined matching                     | Apply white contours to the shifted cube, enable spatial and spectral matching together, move the reference to channel 4, then disable spectral and spatial matching in turn.                                | Both matching references stay enabled and the target follows to channel 2 while its contours project onto the reference viewer with white RGB pixels and a reviewed PNG. Disabling spectral matching preserves the spatial overlay; disabling spatial matching removes it while target contours remain. |
 | Histogram and smoothing               | Cancel and confirm Per-cube histogram calculation, restore Per-channel, remove a level tag, then apply Block and Gaussian smoothing with factor 3.                                                           | Cancel leaves the channel histogram selected; the cube histogram completes and matches its PNG; removal changes the applied levels; both smoothing modes reach the frame and produce distinct reviewed viewer PNGs.                                                                                     |
 | Closed loops (three rounding factors) | Apply a solid contour at level 1 to the two-pixel peak in `contour-loop.fits`, with rounding factors 4, 3, and 6.                                                                                            | All seven vertices arrive. The start and end of the rendered strip have the same position and join normal. The contour canvas has white pixels, and the rendered PNGs for factors 3 and 6 match their baselines.                                                                                        |
+| Data source dropdown                  | Open `cube.fits` and append `matching-cube.fits`; open the Contour dialog, check the Data source combobox options, switch source while locked, then unlock and switch source again.                          | The control is an `HTMLSelect` combobox (`contour-data-source-dropdown`) listing `0: cube.fits` and `1: matching-cube.fits`; switching updates the active image when locked and only the contour data source when unlocked.                                                                             |
 
 Run with `npm test -- --project=test-group1 tests/Contours.spec.ts`.

@@ -317,7 +317,7 @@ test.describe('Sky Coordinate Conversions', () => {
             await setSkySystem(page, 'AUTO');
             await carta.closeWidget('cursor-info');
             await page.evaluate(() =>
-                (window as any).app.widgetsStore.setImageMultiPanelEnabled(
+                (window as any).app.imageViewConfigStore.setMultiPanelEnabled(
                     false,
                 ),
             );
@@ -863,7 +863,9 @@ test.describe('Spectral Axis Conversions', () => {
         await carta.loadImage('conv-z2-co54.fits', true);
         await carta.applyLayout(LayoutName.CubeAnalysis);
         await page.evaluate(() =>
-            (window as any).app.widgetsStore.setImageMultiPanelEnabled(false),
+            (window as any).app.imageViewConfigStore.setMultiPanelEnabled(
+                false,
+            ),
         );
         await carta.selectMenuItem('Widgets', [
             'Info Panels',
@@ -1015,7 +1017,9 @@ test.describe('Per-Plane Beams', () => {
         await dialog.getByRole('button', { name: 'Load', exact: true }).click();
         await expect(dialog).toBeHidden();
         await page.evaluate(() =>
-            (window as any).app.widgetsStore.setImageMultiPanelEnabled(false),
+            (window as any).app.imageViewConfigStore.setMultiPanelEnabled(
+                false,
+            ),
         );
         const beamTable = await page.evaluate(() =>
             (window as any).app.activeFrame.frameInfo.beamTable.map(
@@ -1203,7 +1207,9 @@ test.describe('Per-Plane Beams', () => {
         );
         await carta.closeWidget('spectral-profiler-0-floating-settings');
         await page.evaluate(() =>
-            (window as any).app.widgetsStore.setImageMultiPanelEnabled(false),
+            (window as any).app.imageViewConfigStore.setMultiPanelEnabled(
+                false,
+            ),
         );
         const value = await pixel(page, 16, 16);
         expect(Math.abs(value / expected - 1)).toBeLessThan(2e-3);
@@ -1278,7 +1284,9 @@ test.describe('Time Conversions', () => {
             .click();
         await expect(browser).toBeHidden();
         await page.evaluate(() =>
-            (window as any).app.widgetsStore.setImageMultiPanelEnabled(false),
+            (window as any).app.imageViewConfigStore.setMultiPanelEnabled(
+                false,
+            ),
         );
         // The TT and GPS headers are converted to UTC before sorting.
         await expect

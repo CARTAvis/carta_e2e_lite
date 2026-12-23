@@ -1568,7 +1568,7 @@ test.describe('Spectral Profilers', () => {
           - tabpanel "Fitting":
             - text: Data source
             - combobox:
-              - option "HD163296_13CO_2-1_subimage.fits" [selected]
+              - 'option "0: HD163296_13CO_2-1_subimage.fits" [selected]'
             - img "Open dropdown"
             - text: Profile function
             - combobox:
@@ -2138,7 +2138,7 @@ test.describe('Profiler Matching', () => {
             const app = (window as any).app;
             await app.appendFile(folder, 'profile-large.fits');
             await app.appendFile(folder, 'profile-large.fits');
-            app.widgetsStore.setImageMultiPanelEnabled(false);
+            app.imageViewConfigStore.setMultiPanelEnabled(false);
             await app.setSpatialReference(app.frames[0]);
             for (const frame of app.frames.slice(1)) {
                 if (!frame.spatialReference)
