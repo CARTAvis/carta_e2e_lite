@@ -357,6 +357,96 @@ test.describe('Layout', () => {
         }
     });
 
+    test('Settings button brings the open settings panel to the front', async ({
+        page,
+    }, testInfo) => {
+        const carta = await boot(page);
+        await carta.loadImage('cube.fits');
+        const floating = (titleTestId: string) =>
+            page.locator('.floating-widget').filter({
+                has: page.getByTestId(titleTestId),
+            });
+        const moveTo = async (widget: Locator, x: number, y: number) => {
+            const box = await widget.boundingBox();
+            if (!box) throw new Error('Floating widget is not visible');
+            await page.mouse.move(box.x + 40, box.y + 12);
+            await page.mouse.down();
+            await page.mouse.move(x + 40, y + 12, { steps: 10 });
+            await page.mouse.up();
+        };
+        // A point that the settings panel and the Statistics widget dragged
+        // 30 px below and right of it share.
+        const coverWithStats = async (settings: Locator) => {
+            const box = await settings.boundingBox();
+            if (!box) throw new Error('Settings panel is not visible');
+            await moveTo(stats, box.x + 30, box.y + 30);
+            return { x: box.x + 60, y: box.y + 60 };
+        };
+        const isTopAt = (window: Locator, point: { x: number; y: number }) =>
+            window.evaluate(
+                (element, p) =>
+                    element.contains(document.elementFromPoint(p.x, p.y)),
+                point,
+            );
+
+        await carta.selectMenuItem('Widgets', 'Statistics Widget');
+        const stats = floating('stats-0-header-title');
+        await expect(stats).toBeVisible();
+
+        // The cog of the docked image view.
+        const imageViewCog = page.getByTestId(
+            'image-view-header-settings-button',
+        );
+        await imageViewCog.click();
+        const imageViewSettings = floating(
+            'image-view-floating-settings-0-header-title',
+        );
+        await expect(imageViewSettings).toBeVisible();
+        await moveTo(imageViewSettings, 500, 300);
+        let point = await coverWithStats(imageViewSettings);
+        await expect.poll(() => isTopAt(stats, point)).toBe(true);
+        await imageViewCog.click();
+        await expect.poll(() => isTopAt(imageViewSettings, point)).toBe(true);
+        await expect(
+            page
+                .locator('.floating-widget')
+                .filter({ hasText: 'Image View Settings' }),
+        ).toHaveCount(1);
+        await page
+            .getByTestId('image-view-floating-settings-0-header-close-button')
+            .click();
+        await expect(imageViewSettings).toHaveCount(0);
+
+        // The cog of a floating widget.
+        await carta.selectMenuItem('Widgets', 'Histogram Widget');
+        const histogram = floating('histogram-0-header-title');
+        await expect(histogram).toBeVisible();
+        await moveTo(histogram, 60, 420);
+        const histogramCog = histogram.getByTestId(
+            'histogram-0-header-settings-button',
+        );
+        await histogramCog.click();
+        const histogramSettings = floating(
+            'histogram-0-floating-settings-0-header-title',
+        );
+        await expect(histogramSettings).toBeVisible();
+        await moveTo(histogramSettings, 900, 300);
+        point = await coverWithStats(histogramSettings);
+        await expect.poll(() => isTopAt(stats, point)).toBe(true);
+        await histogramCog.click();
+        await expect.poll(() => isTopAt(histogramSettings, point)).toBe(true);
+        await expect(
+            page
+                .locator('.floating-widget')
+                .filter({ hasText: 'Histogram Settings' }),
+        ).toHaveCount(1);
+        await testInfo.attach('settings-panel-in-front.png', {
+            body: await page.screenshot(),
+            contentType: 'image/png',
+        });
+        expect(await pixel(page, 8, 8)).toBeCloseTo(1.5);
+    });
+
     test('Saved layout validates names and can be applied, renamed, and deleted', async ({
         page,
     }) => {
