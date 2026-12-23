@@ -17,6 +17,7 @@ Moment generator data, controls, lifecycle and failure recovery.
 - The all-moments batch checks every moment type, while other cases cover single-moment requests. The channel-range cases focus on partial, reversed, and endpoint ranges.
 - `checkMap` waits for the selected map to render a non-transparent RGB pixel, then validates its numerical oracle and rendered pixel. The close-and-regenerate case also writes a PNG artifact (`moment-map-generated.png`) to the Playwright test output for visual inspection.
 - Injected failure cases route the WebSocket for the configured Moment Map server before opening the page.
+- Every Generate click goes through `clickGenerate()`, which clicks again if a click lands while the button is briefly disabled.
 - The table below describes intended outcomes and does not claim that a complete backend run has passed.
 
 ## Cases

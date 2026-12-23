@@ -12,6 +12,7 @@ PV generator validation, output, preview and cancellation.
 - For rejected input or a failed operation, verify no unwanted image is created and the user can recover. Exercise every button relevant to the scenario.
 - Referenced FITS fixtures: `Gaussian_array_wide.fits`, `HD163296_13CO_2-1_subimage.fits`, `M17_SWex.fits`.
 - The line geometry, generated PV image, rest-frame viewer, and interactive previews compare PNG pixels against named baselines. The table below describes intended outcomes and does not claim any test has passed.
+- `Cancel and retry PV generation` holds the first PV request in a WebSocket route until the frontend sends the stop, so a fast backend cannot finish the PV before Cancel is clickable. The independent-zoom preview cases set `overflow: clip` on the floating widget and image panel: their content is a few pixels larger than the frame, and Playwright's scroll into view otherwise moves it in some runs and not in others.
 
 ## Cases
 

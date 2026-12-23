@@ -645,8 +645,37 @@ test.describe('PV Image Generation', () => {
         expect(pv?.isPVImage).toBe(true);
     });
 
-    test('Cancel and retry PV generation', async ({ page }) => {
+    test('Cancel and retry PV generation', async ({ page, baseURL }) => {
         const carta = new PlaywrightDevPage(page);
+        // A fast backend can finish the PV before Cancel is clickable. Hold
+        // the first PV_REQUEST (75) until the frontend sends STOP_PV_CALC
+        // (78), then pass both on in that order.
+        const backendHost = new URL(baseURL!).host;
+        let heldRequest: string | Buffer | undefined;
+        let pvRequests = 0;
+        await page.routeWebSocket(
+            (url) => url.host === backendHost,
+            (ws) => {
+                const server = ws.connectToServer();
+                ws.onMessage((message) => {
+                    const bytes = Buffer.isBuffer(message)
+                        ? message
+                        : Buffer.from(message);
+                    const type = bytes.length >= 8 ? bytes.readUInt16LE(0) : -1;
+                    if (type === 75 && pvRequests++ === 0) {
+                        heldRequest = message;
+                        return;
+                    }
+                    if (type === 78 && heldRequest !== undefined) {
+                        server.send(heldRequest);
+                        heldRequest = undefined;
+                    }
+                    server.send(message);
+                });
+            },
+        );
+        // beforeEach connected before the route: connect again through it.
+        await carta.goto();
 
         // Load large cube Gaussian_array_wide.fits
         await carta.loadImage('Gaussian_array_wide.fits');
@@ -884,6 +913,13 @@ test.describe('PV Preview', () => {
         test(`Independent axis zoom survives preview updates (transposed=${transposed})`, async ({
             page,
         }) => {
+            // The widget's content is a few pixels larger than its frame, so
+            // Playwright's scroll into view sometimes scrolls it and sometimes
+            // not. Without scrolling, the screenshot is always the same.
+            await page.addStyleTag({
+                content:
+                    '.floating-widget, .image-panel-div { overflow: clip !important; }',
+            });
             if (transposed)
                 await axesOrderSelect(page).selectOption(
                     'X-axis: Spectral, Y-axis: Spatial',

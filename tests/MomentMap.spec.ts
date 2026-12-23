@@ -672,7 +672,7 @@ test.describe('Injected Failures', () => {
     test('Clears rejected request and retries', async ({ page, baseURL }) => {
         const injected = await fault(page, 'reject', baseURL!);
         await open(page);
-        await control(page, 'generate-button').click();
+        await clickGenerate(page);
         await expect.poll(injected.requests).toBe(1);
         await expect
             .poll(async () => (await getFrames(page))[0].requesting)
@@ -759,7 +759,7 @@ test.describe('Injected Failures', () => {
     test('Clears cancelled request and retries', async ({ page, baseURL }) => {
         const injected = await fault(page, 'cancel', baseURL!);
         await open(page);
-        await control(page, 'generate-button').click();
+        await clickGenerate(page);
         const progress = page.getByRole('dialog', {
             name: /Generating moments/,
         });
@@ -775,7 +775,7 @@ test.describe('Injected Failures', () => {
     test('Recovers after disconnect', async ({ page, baseURL }) => {
         const injected = await fault(page, 'disconnect', baseURL!);
         await open(page);
-        await control(page, 'generate-button').click();
+        await clickGenerate(page);
         await expect.poll(injected.requests).toBe(1);
         await page.reload();
         await open(page);
@@ -792,7 +792,7 @@ test.describe('Backend Cancellation and Load Failure', () => {
             page,
             moments.filter((m) => m[0] !== '4').map((m) => m[0]),
         );
-        await control(page, 'generate-button').click();
+        await clickGenerate(page);
         const progress = page.getByRole('dialog', {
             name: /Generating moments/,
         });
@@ -819,7 +819,7 @@ test.describe('Backend Cancellation and Load Failure', () => {
         );
         await fault(page, 'load', baseURL!);
         await open(page);
-        await control(page, 'generate-button').click();
+        await clickGenerate(page);
         await expect(
             page.getByText('Load file failed.', { exact: true }),
         ).toBeVisible();

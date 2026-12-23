@@ -689,6 +689,16 @@ export class PlaywrightDevPage {
             this.page.on('pageerror', (err) =>
                 log('pageerror', err.stack ?? err.message),
             );
+            // A tooltip opens 100 ms after the mouse stops on a button and can
+            // cover the next button, which then never receives the click.
+            await this.page.addInitScript(() => {
+                const style = document.createElement('style');
+                style.textContent =
+                    '.bp6-popover-transition-container:has(.bp6-tooltip), .bp6-tooltip { pointer-events: none !important; }';
+                document.addEventListener('DOMContentLoaded', () =>
+                    document.head.append(style),
+                );
+            });
             loggedPages.add(this.page);
         }
         // Isolate startup from other tests' saved settings; reloads still test persistence.
