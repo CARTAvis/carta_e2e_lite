@@ -189,6 +189,56 @@ test.describe('Widgets in their own window', () => {
         ).toHaveCount(0);
     });
 
+    test('The other widgets keep their sizes while the image viewer is popped out', async ({
+        page,
+    }) => {
+        await start(page);
+        /** The boxes of the docked widgets around the image viewer, by tab ID. */
+        const boxes = () =>
+            page.evaluate(() => {
+                const boxes: Record<string, number[]> = {};
+                (window as any).app.layoutStore.layoutModel.visitNodes(
+                    (node: any) => {
+                        if (
+                            node.getType() !== 'tab' ||
+                            node.isPoppedOut() ||
+                            !node.isVisible() ||
+                            node.getId() === 'image-view'
+                        )
+                            return;
+                        const box = document
+                            .querySelector(
+                                `[data-testid="${node.getId()}-content"]`,
+                            )
+                            ?.getBoundingClientRect();
+                        if (box)
+                            boxes[node.getId()] = [
+                                box.x,
+                                box.y,
+                                box.width,
+                                box.height,
+                            ].map(Math.round);
+                    },
+                );
+                return boxes;
+            });
+        const before = await boxes();
+        expect(Object.keys(before).length).toBeGreaterThan(1);
+        const viewer = await page.getByTestId('viewer-div').boundingBox();
+
+        const { id, popup } = await popOutDocked(page, 'image-view');
+        await expect(popup.getByTestId('viewer-div')).toBeVisible();
+        expect(await boxes()).toEqual(before);
+        await expect(page.getByTestId('image-view-placeholder')).toBeVisible();
+
+        await closeWindow(popup, id);
+        await expect(page.getByTestId('image-view-placeholder')).toHaveCount(0);
+        await expect
+            .poll(() => page.getByTestId('viewer-div').boundingBox())
+            .toEqual(viewer);
+        expect(await boxes()).toEqual(before);
+    });
+
     test('A dropdown closes after a choice, on an outside click and on Escape', async ({
         page,
     }) => {
