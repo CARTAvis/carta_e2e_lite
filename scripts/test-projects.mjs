@@ -74,6 +74,7 @@ const testGroups = [
             '**/Profilers.spec.ts',
             '**/ViewerWorkspace.spec.ts',
             '**/Preferences.spec.ts',
+            '**/ReleaseNotice.spec.ts',
         ],
     },
 ];

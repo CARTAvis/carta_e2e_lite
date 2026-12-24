@@ -1,0 +1,12 @@
+# Release notice test plan
+
+**Source:** [`tests/ReleaseNotice.spec.ts`](../tests/ReleaseNotice.spec.ts) · **Cases:** 2 · **Project:** `test-group5`
+
+The page's request to the GitHub releases API gets a fixed list of releases, with versions far above the running one. The real backend saves the preferences, so each reload checks what a dismissal saved. No image is loaded, so there are no PNGs. The first case needs a frontend build with a pre-release version, such as `6.1.0-dev`.
+
+| Test                                                                                                                      | Actions                                                                                                                                                   | Expected result                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Shows a stable release and a newer beta to a beta version, and announces the next stable release after both are dismissed | Serve a beta and an older stable release, open the notice, click OK and reload. Then serve a newer stable release, still lower than the beta, and reload. | The notice lists both releases ([carta-frontend#2718](https://github.com/CARTAvis/carta-frontend/issues/2718)). It stays away after the dismissal, and comes back with only the newer stable release. |
+| Shows only stable releases to a stable version                                                                            | Replace the version in the served scripts with a stable one. Reload with only a new beta, then with a beta and a stable release.                          | No notice for the beta alone. The notice for the stable release does not mention the beta.                                                                                                            |
+
+Unit tests in carta-frontend cover the version comparison.
