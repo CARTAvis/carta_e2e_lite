@@ -2,7 +2,7 @@
 
 **Source:** [`tests/Popout.spec.ts`](../tests/Popout.spec.ts) · **Cases:** 16
 
-Widgets and dialogs shown in their own browser window. Dialogs pop out only by a scripting command. The popped-out image viewer itself is covered in [ViewerWorkspace](./ViewerWorkspace.md) and [ImageViewer](./ImageViewer.md).
+Widgets and dialogs shown in their own browser window. Only the image viewer has a button for it. Other widgets and dialogs pop out by a scripting command. The popped-out image viewer itself is covered in [ViewerWorkspace](./ViewerWorkspace.md) and [ImageViewer](./ImageViewer.md).
 
 ## Cases
 

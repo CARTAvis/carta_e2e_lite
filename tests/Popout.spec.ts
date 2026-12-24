@@ -35,9 +35,22 @@ const floatingIds = (page: Page, type: string) =>
 const hasPopout = (page: Page) =>
     page.evaluate(() => (window as any).app.layoutStore.hasPopoutWidget);
 
-async function openPopout(page: Page, buttonId: string) {
+/** Pops out a widget: the image viewer by its button, and any other one, which has no button, by the command. */
+async function openPopout(page: Page, id: string) {
     const opened = page.waitForEvent('popup');
-    await page.getByTestId(buttonId).click();
+    const button = page.getByTestId(`${id}-header-popout-button`);
+    if (id === 'image-view') {
+        await button.click();
+    } else {
+        await expect(button).toHaveCount(0);
+        expect(
+            await page.evaluate(
+                (id) => (window as any).app.widgetsStore.popOutWidget(id),
+                id,
+            ),
+            id,
+        ).toBe(true);
+    }
     const popup = await opened;
     await popup.setViewportSize({ width: 900, height: 700 });
     await expect(
@@ -56,7 +69,7 @@ async function popOutWidget(
     await carta.selectMenuItem('Widgets', item);
     await expect.poll(() => floatingIds(page, type)).toHaveLength(1);
     const [id] = await floatingIds(page, type);
-    const popup = await openPopout(page, `${id}-header-popout-button`);
+    const popup = await openPopout(page, id);
     await expect.poll(() => floatingIds(page, type)).toEqual([]);
     return { id, popup };
 }
@@ -159,7 +172,7 @@ async function popOutDocked(page: Page, type: string) {
         });
         return id;
     }, type);
-    const popup = await openPopout(page, `${id}-header-popout-button`);
+    const popup = await openPopout(page, id);
     return { id, popup };
 }
 
@@ -178,7 +191,7 @@ async function checkPopout(
 ) {
     await expect.poll(() => floatingIds(page, type)).toHaveLength(1);
     const [id] = await floatingIds(page, type);
-    const popup = await openPopout(page, `${id}-header-popout-button`);
+    const popup = await openPopout(page, id);
     await check(popup);
     await popup.close({ runBeforeUnload: true });
     await expect.poll(() => floatingIds(page, type)).toEqual([id]);
