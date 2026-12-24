@@ -87,6 +87,24 @@ async function closeWindow(popup: Page, id: string) {
     await closed;
 }
 
+/** Shows the settings of a widget in their own window. The user interface has no button for it. */
+async function popOutSettings(page: Page, idOrType: string) {
+    const opened = page.waitForEvent('popup');
+    expect(
+        await page.evaluate(
+            (idOrType) =>
+                (window as any).app.widgetsStore.popOutSettings(idOrType),
+            idOrType,
+        ),
+        idOrType,
+    ).toBe(true);
+    const popup = await opened;
+    await popup.setViewportSize({ width: 500, height: 600 });
+    const [id] = await floatingIds(page, 'floating-settings');
+    await expect(popup.getByTestId(`${id}-content`)).toBeVisible();
+    return { id, popup };
+}
+
 const DIALOGS = [
     'about-dialog',
     'online-data-query-dialog',
@@ -323,6 +341,97 @@ test.describe('Widgets in their own window', () => {
             .poll(() => page.getByTestId('viewer-div').boundingBox())
             .toEqual(viewer);
         expect(await boxes()).toEqual(before);
+    });
+
+    test('The settings of every widget pop out, go back to the main window, and close with their widget', async ({
+        page,
+    }) => {
+        test.slow();
+        const carta = await start(page);
+        const errors: string[] = [];
+        page.on('pageerror', (error) => errors.push(error.message));
+        const types = [
+            'image-view',
+            'stokes',
+            'histogram',
+            'animator',
+            'render-config',
+            'catalog-overlay',
+            'layer-list',
+            'spatial-profiler',
+            'spectral-profiler',
+        ];
+        for (const type of types) {
+            await test.step(type, async () => {
+                const item = WIDGETS.find((widget) => widget[1] === type)?.[0];
+                if (item) await carta.selectMenuItem('Widgets', item);
+                // The new floating widget, and not a docked one of the same type
+                const [widgetId = type] = await floatingIds(page, type);
+
+                const { id, popup } = await popOutSettings(page, widgetId);
+                await expect(
+                    popup.getByTestId(`${id}-content`).locator('*').first(),
+                ).toBeAttached();
+                await expect(page.getByTestId(`${id}-content`)).toHaveCount(0);
+                await closeWindow(popup, id);
+                await expect(page.getByTestId(`${id}-content`)).toBeVisible();
+
+                const again = await popOutSettings(page, widgetId);
+                const closed = again.popup.waitForEvent('close');
+                if (item) await carta.closeWidget(widgetId);
+                else
+                    await page.evaluate(
+                        (id) =>
+                            (
+                                window as any
+                            ).app.widgetsStore.removeFloatingWidget(id),
+                        id,
+                    );
+                await closed;
+                expect(await floatingIds(page, 'floating-settings')).toEqual(
+                    [],
+                );
+            });
+        }
+        expect(errors).toEqual([]);
+    });
+
+    test('Popped-out settings change a popped-out image viewer', async ({
+        page,
+    }) => {
+        await start(page);
+        const viewer = await popOutDocked(page, 'image-view');
+        const { id, popup } = await popOutSettings(page, 'image-view');
+        await popup.getByRole('tab', { name: 'Grid' }).click();
+        const grid = popup
+            .getByRole('tabpanel', { name: 'Grids', exact: true })
+            .locator('.bp6-form-group')
+            .filter({
+                has: popup.locator('.bp6-label', { hasText: /^WCS grid\s*$/ }),
+            })
+            .getByRole('checkbox');
+        const before = await viewer.popup
+            .getByTestId('viewer-div')
+            .screenshot();
+        await grid.click({ force: true });
+        await expect(grid).toBeChecked();
+        await expect
+            .poll(async () =>
+                before.equals(
+                    await viewer.popup.getByTestId('viewer-div').screenshot(),
+                ),
+            )
+            .toBe(false);
+
+        await closeWindow(popup, id);
+        await expect(page.getByTestId(`${id}-content`)).toBeVisible();
+        await page.getByRole('tab', { name: 'Grid' }).click();
+        await expect(
+            page
+                .getByRole('tabpanel', { name: 'Grids', exact: true })
+                .getByRole('checkbox')
+                .first(),
+        ).toBeChecked();
     });
 
     test('Every dialog pops out, goes back to the main window, and closes with its window', async ({
