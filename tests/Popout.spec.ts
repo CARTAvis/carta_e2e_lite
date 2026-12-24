@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '../fixtures';
+import { expect, test, type Locator, type Page } from '../fixtures';
 import {
     fixtureBrowserPath,
     PlaywrightDevPage,
@@ -72,6 +72,79 @@ async function closeWindow(popup: Page, id: string) {
             if (!popup.isClosed()) throw error;
         });
     await closed;
+}
+
+const DIALOGS = [
+    'about-dialog',
+    'online-data-query-dialog',
+    'snippet-dialog',
+    'contour-dialog',
+    'external-page-dialog',
+    'file-browser-dialog',
+    'file-info-dialog',
+    'fitting-dialog',
+    'layout-dialog',
+    'preference-dialog',
+    'region-dialog',
+    'stokes-dialog',
+    'vector-dialog',
+    'workspace-dialog',
+];
+
+const showDialog = (page: Page, id: string) =>
+    page.evaluate((id) => {
+        const { dialogStore, fileBrowserStore } = (window as any).app;
+        if (id === 'file-browser-dialog') fileBrowserStore.showFileBrowser(0);
+        else dialogStore.showDialog(id, { mode: 2 });
+    }, id);
+
+const isDialogOpen = (page: Page, id: string) =>
+    page.evaluate((id) => {
+        const { dialogStore } = (window as any).app;
+        return id === 'workspace-dialog'
+            ? dialogStore.workspaceDialogMode !== 0
+            : dialogStore.dialogVisible.get(id);
+    }, id);
+
+/** Clicks a button that closes its window, which can be gone before the click reports back. */
+const clickAndClose = (popup: Page, button: Locator) =>
+    button.click().catch((error) => {
+        if (!popup.isClosed()) throw error;
+    });
+
+async function popOutDialog(page: Page, id: string) {
+    const opened = page.waitForEvent('popup');
+    // The user interface has no button for it.
+    await expect(page.getByTestId(`${id}-header-popout-button`)).toHaveCount(0);
+    expect(
+        await page.evaluate(
+            (id) => (window as any).app.dialogStore.popOutDialog(id),
+            id,
+        ),
+        id,
+    ).toBe(true);
+    const popup = await opened;
+    await popup.setViewportSize({ width: 900, height: 700 });
+    await expect(popup.getByTestId(id), id).toBeVisible();
+    return popup;
+}
+
+/** Checks that a plot fills its container when its window grows and shrinks. */
+async function expectPlotToFollow(popup: Page, container: Locator) {
+    for (const width of [700, 1100, 800]) {
+        await popup.setViewportSize({ width, height: 700 });
+        await expect
+            .poll(() =>
+                container.evaluate((element) => {
+                    const canvas = element.querySelector('canvas')!;
+                    return Math.abs(canvas.offsetWidth - element.offsetWidth);
+                }),
+            )
+            .toBeLessThan(5);
+        expect(
+            await container.evaluate((element) => element.offsetWidth),
+        ).toBeGreaterThan(width * 0.4);
+    }
 }
 
 /** Pops out the docked widget of a type, after showing its tab. */
@@ -237,6 +310,125 @@ test.describe('Widgets in their own window', () => {
             .poll(() => page.getByTestId('viewer-div').boundingBox())
             .toEqual(viewer);
         expect(await boxes()).toEqual(before);
+    });
+
+    test('Every dialog pops out, goes back to the main window, and closes with its window', async ({
+        page,
+    }) => {
+        const errors: string[] = [];
+        page.on('pageerror', (error) => errors.push(String(error)));
+        await start(page);
+        for (const id of DIALOGS) {
+            await showDialog(page, id);
+            const popup = await popOutDialog(page, id);
+            await expect(page.getByTestId(id)).toHaveCount(0);
+
+            let closed = popup.waitForEvent('close');
+            await clickAndClose(
+                popup,
+                popup.getByTestId(`${id}-header-close-popout-button`),
+            );
+            await closed;
+            await expect(page.getByTestId(id), id).toBeVisible();
+
+            const again = await popOutDialog(page, id);
+            closed = again.waitForEvent('close');
+            if (id === 'contour-dialog') {
+                await again.close({ runBeforeUnload: true });
+            } else {
+                await clickAndClose(
+                    again,
+                    again.getByTestId(`${id}-header-close-button`),
+                );
+            }
+            await closed;
+            await expect(page.getByTestId(id), id).toHaveCount(0);
+            expect(await isDialogOpen(page, id), id).toBe(false);
+        }
+        expect(errors).toEqual([]);
+    });
+
+    test('A popped-out file browser opens an image', async ({ page }) => {
+        await start(page);
+        await showDialog(page, 'file-browser-dialog');
+        const popup = await popOutDialog(page, 'file-browser-dialog');
+        await popup
+            .getByPlaceholder('Filter by filename with fuzzy search')
+            .fill('matching-cube');
+        await popup
+            .getByTestId('file-browser-dialog')
+            .getByText('matching-cube.fits', { exact: true })
+            .first()
+            .click();
+        const closed = popup.waitForEvent('close');
+        await clickAndClose(
+            popup,
+            popup.getByRole('button', { name: 'Load', exact: true }),
+        );
+        await closed;
+        await expect
+            .poll(() =>
+                page.evaluate(() => (window as any).app.activeFrame?.filename),
+            )
+            .toBe('matching-cube.fits');
+    });
+
+    test('A popped-out contour dialog keeps its settings, draws contours and closes on Escape', async ({
+        page,
+    }) => {
+        await start(page);
+        await showDialog(page, 'contour-dialog');
+        await page.getByRole('button', { name: 'Generate' }).click();
+        const levels = (dialog: Locator) =>
+            dialog.locator('.bp6-tag-input .bp6-tag').allTextContents();
+        const generated = await levels(page.getByTestId('contour-dialog'));
+        expect(generated).toHaveLength(5);
+
+        const popup = await popOutDialog(page, 'contour-dialog');
+        const dialog = popup.getByTestId('contour-dialog');
+        expect(await levels(dialog)).toEqual(generated);
+        await expectPlotToFollow(popup, dialog.locator('.histogram-plot'));
+        await dialog.getByRole('button', { name: 'Apply' }).click();
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () =>
+                        (window as any).app.activeFrame.contourConfig.isEnabled,
+                ),
+            )
+            .toBe(true);
+        // A click in the main window leaves the dialog open.
+        await page.getByTestId('viewer-div').click();
+        await expect(dialog).toBeVisible();
+        await dialog.getByRole('tab', { name: 'Styling' }).click();
+        const closed = popup.waitForEvent('close');
+        await popup.keyboard.press('Escape').catch((error) => {
+            if (!popup.isClosed()) throw error;
+        });
+        await closed;
+        expect(await isDialogOpen(page, 'contour-dialog')).toBe(false);
+    });
+
+    test('The windows of dialogs close with the main window', async ({
+        page,
+    }) => {
+        await start(page);
+        await showDialog(page, 'preference-dialog');
+        const popup = await popOutDialog(page, 'preference-dialog');
+        const closed = popup.waitForEvent('close');
+        await page.reload();
+        await closed;
+    });
+
+    test('The plot of a popped-out widget follows the size of its window', async ({
+        page,
+    }) => {
+        await start(page);
+        const { popup } = await popOutDocked(page, 'render-config');
+        await expectPlotToFollow(
+            popup,
+            popup.locator('.line-plot-component').first(),
+        );
     });
 
     test('A dropdown closes after a choice, on an outside click and on Escape', async ({
