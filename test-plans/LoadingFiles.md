@@ -1,6 +1,6 @@
 # LoadingFiles test plan
 
-**Source:** [`tests/LoadingFiles.spec.ts`](../tests/LoadingFiles.spec.ts) · **Cases:** 15
+**Source:** [`tests/LoadingFiles.spec.ts`](../tests/LoadingFiles.spec.ts) · **Cases:** 16
 
 Fixture size, open/append, invalid-file recovery, and FITS/HDF5/CASA file metadata and rendering, including FITS images with minimal headers.
 
@@ -26,6 +26,11 @@ Fixture size, open/append, invalid-file recovery, and FITS/HDF5/CASA file metada
 | [CASA file information, header, image, and profile](../tests/LoadingFiles.spec.ts#L159)         | Inspect File Information and Header tabs, then load the matching CASA `.image` directory.             | Same dimensions, unit and rendered colors; header identifies an `IMAGE` extension.                                  |
 | [minimal_header1.fits loads with minimal headers](../tests/LoadingFiles.spec.ts#L337)           | Inspect the 8-bit 1024×1024 image's sparse header, then load and inspect the viewer and X profile.    | Pixel-coordinate fallback works without WCS or unit cards; viewer/profile PNGs and raster RGB samples match.        |
 | [minimal_header2.fits loads with minimal headers](../tests/LoadingFiles.spec.ts#L337)           | Inspect the 32-bit 10×10×10 cube's sparse header, then load and inspect the viewer and X profile.     | Ten channels load without spectral metadata; pixel-coordinate profile, PNGs, and raster RGB samples match.          |
+
+## Late viewer size (frontend issue #3182)
+
+- A browser reports no element sizes in a background tab, so images of `?files=` can load before the viewer has a size. The test holds back `ResizeObserver` until both images are open and the viewer has drawn again, and then reports the sizes.
+- The zoom of both images, also of the one that is not shown, and the viewer with a rectangle region must be the same as when the size is known from the start.
 
 ## Blank FITS keyword regression (frontend PR #3027)
 
