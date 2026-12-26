@@ -655,6 +655,97 @@ test.describe('Spectral Axis Conversions', () => {
         });
     }
 
+    test('An incomplete wavelength unit offers no Jy conversion', async ({
+        page,
+    }) => {
+        const { conversion } = await openProfile(
+            page,
+            'conv-flux-incomplete.fits',
+        );
+        const units = conversion.getByTestId(
+            'spectral-profiler-settings-intensity-unit-dropdown',
+        );
+        await expect(units.locator('option')).toHaveText([
+            'erg/s/cm2/Angstrom/',
+        ]);
+    });
+
+    for (const { file, unit, scale, wavelength } of [
+        {
+            file: 'conv-flux-manga.fits',
+            unit: '1E-17 erg/s/cm^2/Angstrom/spaxel',
+            scale: 1e-17,
+            // WAVE-LOG, in Angstrom
+            wavelength: (i: number) => 5000 * Math.exp((1000 * i) / 5000),
+        },
+        {
+            file: 'conv-flux-muse.fits',
+            // The backend writes 10**(-20)*erg/s/cm**2/Angstrom this way
+            unit: '10(-20).erg/s/cm2/Angstrom',
+            scale: 1e-20,
+            wavelength: (i: number) => {
+                const air = 5000 + 1000 * i;
+                return air * refraction(air * 1e-10);
+            },
+        },
+    ])
+        test(`Converts ${unit} to Jy with the wavelength of each channel`, async ({
+            page,
+        }) => {
+            const { conversion } = await openProfile(page, file);
+            const units = conversion.getByTestId(
+                'spectral-profiler-settings-intensity-unit-dropdown',
+            );
+            // Pixel (8, 8) is spectrum[z] * 1.5.
+            const native = [1.5, 3, 6, 12, 24];
+            const expectValues = (expected: number[], message: string) =>
+                expect
+                    .poll(
+                        async () => {
+                            const y = (await profile(page)).y?.[0] ?? [];
+                            return Math.max(
+                                ...expected.map((v, i) =>
+                                    Math.abs(y[i] / v - 1),
+                                ),
+                            );
+                        },
+                        { message },
+                    )
+                    .toBeLessThan(1e-6);
+            await expect(units).toHaveValue(unit);
+            await expectValues(native, 'unit of the header');
+            await expect(units.locator('option')).toHaveText([
+                unit,
+                'MJy/pixel',
+                'Jy/pixel',
+                'mJy/pixel',
+                'uJy/pixel',
+                'MJy/sr',
+                'Jy/arcsec^2',
+                'mJy/arcsec^2',
+                'uJy/arcsec^2',
+            ]);
+
+            // F_nu = F_lambda * lambda^2 / c, with c in Angstrom/s and 1E23 Jy
+            // in 1 erg/s/cm^2/Hz. A pixel is 3.6 x 3.6 arcsec.
+            const jansky = native.map(
+                (v, i) => (v * scale * 1e23 * wavelength(i) ** 2) / (C * 1e10),
+            );
+            await units.selectOption('uJy/pixel');
+            await expectValues(
+                jansky.map((v) => v * 1e6),
+                'uJy/pixel',
+            );
+            expect((await profile(page)).yLabel).toContain('uJy/pixel');
+            await units.selectOption('Jy/arcsec^2');
+            await expectValues(
+                jansky.map((v) => v / 3.6 ** 2),
+                'Jy/arcsec^2',
+            );
+            await units.selectOption(unit);
+            await expectValues(native, 'back to the unit of the header');
+        });
+
     test('CTYPE VELO-LSR is read as a native-only velocity axis without rest-frame correction', async ({
         page,
     }) => {
