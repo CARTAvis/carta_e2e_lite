@@ -10,6 +10,7 @@ import {
     open as openMomentGenerator,
     PlaywrightDevPage,
     pixel,
+    renderedPixelRgb,
     renderedRgb,
 } from '../utilities';
 
@@ -270,6 +271,30 @@ test.describe('Compressed FITS', () => {
             expect(headers.filter((h) => /^Z[A-Z]/.test(h.name))).toEqual([]);
         });
     }
+
+    test('Infinite pixels look like pixels without a value', async ({
+        page,
+    }) => {
+        // Only in carta-backend: they are sent as they are. The compression of
+        // the tiles then makes a finite number of them, which gets a color.
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('fmt-infinite.fits');
+        for (const [x, y] of [
+            [4, 12],
+            [12, 12],
+            [4, 4],
+        ])
+            expect(await pixel(page, x, y)).toBeNaN();
+        expect(await pixel(page, 12, 4)).toBeCloseTo(rampValue(12, 4, 0), 5);
+        await expect
+            .poll(async () => (await renderedPixelRgb(page, 12, 4))[3])
+            .toBe(255);
+        const missing = await renderedPixelRgb(page, 4, 4);
+        expect(await renderedPixelRgb(page, 12, 4)).not.toEqual(missing);
+        expect(await renderedPixelRgb(page, 4, 12)).toEqual(missing);
+        expect(await renderedPixelRgb(page, 12, 12)).toEqual(missing);
+    });
 
     test('Gzip FITS file info names the file', async ({ page }) => {
         // Only in carta-backend: FileExtInfoLoader::AddInitialComputedEntries

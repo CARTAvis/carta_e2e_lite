@@ -100,6 +100,18 @@ const ramp = Buffer.concat([
     rampData(),
 ]);
 writeFileSync(here('fmt-ramp.fits'), ramp);
+// The same, but (4, 12, 0) is infinite, (12, 12, 0) is -infinite and (4, 4, 0) is NaN
+const infinite = Buffer.from(ramp);
+for (const [x, y, value] of [
+    [4, 12, Infinity],
+    [12, 12, -Infinity],
+    [4, 4, NaN],
+])
+    infinite.writeFloatBE(
+        value,
+        ramp.length - rampData().length + 4 * (x + 16 * y),
+    );
+writeFileSync(here('fmt-infinite.fits'), infinite);
 writeFileSync(here('fmt-ramp.fits.gz'), gzipSync(ramp, { level: 9 }));
 
 // fpack only reads and writes files, so run it in a scratch directory.
