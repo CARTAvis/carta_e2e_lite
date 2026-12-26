@@ -88,6 +88,67 @@ async function useSinglePanel(page: Page) {
     });
 }
 
+/** The fixed-size fields of a protobuf message, up to its first field with a length. */
+function messageFields(bytes: Buffer) {
+    const fields: Record<number, number> = {};
+    let position = 8; // after the event type, the ICD version and the request ID
+    while (position < bytes.length) {
+        const tag = bytes[position++];
+        if ((tag & 7) === 5) {
+            fields[tag >> 3] = bytes.readInt32LE(position);
+            position += 4;
+        } else if ((tag & 7) === 0) fields[tag >> 3] = bytes[position++];
+        else break;
+    }
+    return fields;
+}
+
+/**
+ * Holds back the last tile of each of the next two groups until `release()`,
+ * which sends the one of the first group first. A backend may send tiles in this
+ * order, because each tile names its group.
+ */
+async function overlapTileGroups(page: Page, port: string) {
+    const [rasterTileData, rasterTileSync] = [32, 49];
+    const groups = new Map<number, { left: number }>();
+    const held = new Map<number, string | Buffer>();
+    let release = () => {};
+    let isActive = false;
+    await page.routeWebSocket(new RegExp(`localhost:${port}/`), (ws) => {
+        const server = ws.connectToServer();
+        ws.onMessage((message) => server.send(message));
+        server.onMessage((message) => {
+            const type =
+                isActive && typeof message !== 'string'
+                    ? message.readUInt16LE(0)
+                    : undefined;
+            if (type !== rasterTileData && type !== rasterTileSync) {
+                ws.send(message);
+                return;
+            }
+            const fields = messageFields(message as Buffer);
+            if (type === rasterTileSync) {
+                if (!fields[7]) groups.set(fields[4], { left: fields[6] });
+                ws.send(message);
+                return;
+            }
+            const group = groups.get(fields[6]);
+            if (group) group.left--;
+            if (group?.left === 0) held.set(fields[6], message);
+            else ws.send(message);
+            release = () => {
+                isActive = false;
+                for (const sync of groups.keys()) ws.send(held.get(sync)!);
+            };
+        });
+    });
+    return {
+        start: () => (isActive = true),
+        heldTiles: () => held.size,
+        release: () => release(),
+    };
+}
+
 test.describe('Image Viewer Controls', () => {
     test.use({ colorScheme: 'dark' });
     test.beforeEach(async ({ page }) => page.setDefaultTimeout(10_000));
@@ -333,6 +394,48 @@ test.describe('Image Viewer Controls', () => {
                 () => (window as any).app.tileService.remainingTiles,
             ),
         ).toBe(0);
+    });
+
+    test('Zooming in while the first tiles of an image still arrive ends with the sharp image', async ({
+        page,
+        carta,
+        cartaBackend,
+    }) => {
+        const fileName = 'M17_SWex-channel0-addOneGaussian.fits';
+        const tiles = await overlapTileGroups(page, String(cartaBackend.port));
+        const picture = () =>
+            page
+                .locator('#raster-canvas')
+                .first()
+                .evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+        const zoomIn = () =>
+            page.evaluate(() => (window as any).app.activeFrame.setZoom(1));
+
+        // In a small window, the image first needs only tiles of a low resolution.
+        await page.setViewportSize({ width: 1000, height: 650 });
+        await carta.goto();
+        await carta.loadImage(fileName);
+        await zoomIn();
+        let sharp = '';
+        await expect(async () => {
+            const previous = sharp;
+            sharp = await picture();
+            expect(sharp === previous).toBe(true);
+        }).toPass({ intervals: [1000] });
+
+        // Start again, so that no tile of the sharp image is in a cache.
+        await carta.goto();
+        tiles.start();
+        await carta.loadImage(fileName);
+        await expect.poll(tiles.heldTiles).toBe(1);
+        await zoomIn();
+        await expect.poll(tiles.heldTiles).toBe(2);
+        // The page decompresses the other tiles in workers. Let it finish them first.
+        await page.waitForTimeout(1000);
+        tiles.release();
+
+        // Do not print the pictures if they differ.
+        await expect.poll(async () => (await picture()) === sharp).toBe(true);
     });
 
     test('Ruler creation renders a measured region', async ({
