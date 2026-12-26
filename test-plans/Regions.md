@@ -34,7 +34,7 @@ Region and annotation creation, editing and styling, matched frames, the Region 
 | Case                   | Interaction                                                                               | Expected result                                               |
 | ---------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
 | Text annotation corner | Zoom in, then enter a world coordinate one pixel further left for the bottom-left corner. | Only the left edge moves.                                     |
-| Compass length         | Enter -50, 0 and nothing, then 80.                                                        | The first three keep the length of 100. The last one sets 80. |
+| Compass length         | Enter -50, 0 and nothing, then 80, 0.0001 and 0.0002. | Invalid edits keep 100. The field accepts 80 and shows the stored minimum of 0.001 for both smaller edits. |
 
 ## Run
 

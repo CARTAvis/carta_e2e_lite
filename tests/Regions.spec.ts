@@ -1653,5 +1653,11 @@ test.describe('Annotation forms', () => {
         await input.fill('80');
         await input.press('Enter');
         await expect.poll(length).toEqual([80, 80]);
+        for (const value of ['0.0001', '0.0002']) {
+            await input.fill(value);
+            await input.press('Enter');
+            await expect.poll(length).toEqual([0.001, 0.001]);
+            await expect(input).toHaveValue('0.001');
+        }
     });
 });
