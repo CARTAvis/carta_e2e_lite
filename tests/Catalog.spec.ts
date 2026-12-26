@@ -483,8 +483,6 @@ test.describe('Catalog Widget', () => {
         const highlightedNames = catalog.locator(
             '.bp6-table-cell.bp6-intent-danger [data-testid^="filterable-table-"][data-testid$="-0"]',
         );
-        await expect(alpha).toBeInViewport();
-        await expect(beta).toBeInViewport();
 
         // Unset column widths force Blueprint to redraw the grid on every update,
         // masking stale highlights. Reproduce a table with all columns sized.
@@ -496,6 +494,19 @@ test.describe('Catalog Widget', () => {
             await handle.dblclick({ timeout: 3000 });
         }
 
+        await expect
+            .poll(() =>
+                page.evaluate(() => {
+                    const store = (window as any).app.catalogStore;
+                    const id = store.activeCatalogFiles.at(-1);
+                    return store.catalogProfileStores.get(id).tableColumnWidths;
+                }),
+            )
+            .toEqual(Array(5).fill(expect.any(Number)));
+
+        // Playwright can scroll a partially visible target into view on click.
+        await expect(alpha).toBeInViewport({ ratio: 1 });
+        await expect(beta).toBeInViewport({ ratio: 1 });
         await alpha.click();
         await expect.poll(() => selectedSourceIndices(page)).toEqual([0]);
         await expect(highlightedNames).toHaveText(['Alpha']);
