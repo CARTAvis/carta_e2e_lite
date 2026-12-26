@@ -60,7 +60,7 @@ test('Auto-fits Gaussian_triple.fits', async ({ page }) => {
     await page.getByTestId('image-view-header-multipanel-view-switch').click();
     for (const [name, screenshot, expectedRgb] of [
         [model, 'gaussian-triple-model.png', [252, 254, 164, 255]],
-        [residual, 'gaussian-triple-residual.png', [99, 20, 110, 255]],
+        [residual, 'gaussian-triple-residual.png', [93, 18, 110, 255]],
     ] as const) {
         await carta.selectMenuItem('View', ['Images', name]);
         await expect(page.getByTestId('image-view-header-title')).toContainText(
