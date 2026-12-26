@@ -2,14 +2,17 @@ import { expect, test, type Page, type WebSocketRoute } from '../fixtures';
 import {
     activate,
     checkMap,
+    clickGenerate,
     control,
     generate,
     getFrames,
     LayoutName,
+    load,
     open,
     pixel,
     PlaywrightDevPage,
     renderedPixelRgb,
+    selectMoments,
 } from '../utilities';
 
 // Fault only this page's transport; never stop the shared backend.
@@ -245,6 +248,65 @@ test.describe('Backend Connection', () => {
         await expect(
             page.locator('.spatial-profiler-widget .profile-plot').first(),
         ).toHaveScreenshot('retried-moment-profile.png');
+    });
+
+    // CARTAvis/carta-frontend#3172: resuming opens the images again in the order of the image list. When
+    // the last one does not have the highest file ID, a backend that uses the ID after the last opened
+    // image gives the ID of an open image to the next moment image, which then replaces that image.
+    test('A moment image made after resuming reordered images does not replace one of them', async ({
+        page,
+    }) => {
+        const fault = await connectionFault(page);
+        await open(page);
+        await load(page, 'blend-red.fits', true);
+        const images = async () =>
+            (await getFrames(page)).map(({ id, filename }) => ({
+                id,
+                filename,
+            }));
+        const rows = page
+            .getByTestId('layer-list-0-content')
+            .locator('.bp6-table-row-name');
+        const firstRow = rows.filter({ hasText: /^0$/ }).last();
+        const secondRow = rows.filter({ hasText: /^1$/ }).last();
+        await secondRow.click();
+        await secondRow.dragTo(firstRow, { targetPosition: { x: 10, y: 1 } });
+        const reordered = [
+            { id: 1, filename: 'blend-red.fits' },
+            { id: 0, filename: 'cube.fits' },
+        ];
+        await expect.poll(images).toEqual(reordered);
+
+        fault.disconnect();
+        await retry(page);
+        await expect.poll(fault.resumes).toBe(1);
+        await resumed(page);
+        expect(await images()).toEqual(reordered);
+
+        // The backdrop of the alert takes the clicks until it has faded out.
+        await expect(page.locator('.bp6-overlay-backdrop')).toHaveCount(0);
+        await activate(page, 'cube.fits');
+        await selectMoments(page, ['0']);
+        await clickGenerate(page);
+        const isMap = (frame: { filename: string }) =>
+            /\.moment\./.test(frame.filename);
+        await expect
+            .poll(async () => (await images()).some(isMap), { timeout: 30_000 })
+            .toBe(true);
+        const frames = await getFrames(page);
+        expect(await images()).toEqual([
+            ...reordered,
+            {
+                id: expect.any(Number),
+                filename: expect.stringMatching(/\.moment\./),
+            },
+        ]);
+        expect(new Set(frames.map((frame) => frame.id)).size).toBe(3);
+        await checkMap(page, frames.find(isMap)!, '0');
+        // The backend also still has the other image, which is 1 where x < 8 and 0 elsewhere.
+        await activate(page, 'blend-red.fits');
+        expect(await pixel(page, 4, 8, true)).toBe(1);
+        expect(await pixel(page, 12, 8, true)).toBe(0);
     });
 
     test('An unavailable server keeps Retry usable and recovers when the connection returns', async ({
