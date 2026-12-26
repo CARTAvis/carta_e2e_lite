@@ -837,3 +837,40 @@ test('Every widget menu item opens its widget', async ({ page }) => {
         await expect.poll(() => shown(type), { message: type }).toBe(before);
     }
 });
+
+test('Failed layout removal keeps the original dynamic mapping', async ({
+    page,
+}) => {
+    await boot(page);
+    const table = await openLayout(page);
+    const name = table.getByPlaceholder('New layout name');
+    await name.fill('Original');
+    await table.getByRole('button', { name: 'Save' }).click();
+    await expect(name).toHaveValue('');
+    await page.evaluate(() =>
+        (window as any).app.preferenceStore.setPreference('dynamicLayout', {
+            XY: 'Original',
+        }),
+    );
+    await page.route('**/database/layout', (route) =>
+        route.request().method() === 'DELETE'
+            ? route.fulfill({ json: { success: false } })
+            : route.continue(),
+    );
+    const row = table.getByRole('row').filter({ hasText: 'Original' });
+    await row.getByRole('button').nth(1).click();
+    await table.getByPlaceholder('Original').fill('Replacement');
+    await table.getByRole('button', { name: 'Rename' }).click();
+    await expect(
+        page.getByText('Renaming user-defined layout failed!'),
+    ).toBeVisible();
+    await expect(table.getByPlaceholder('Original')).toBeVisible();
+    await expect(
+        table.getByRole('row').filter({ hasText: 'Replacement' }),
+    ).toBeVisible();
+    expect(
+        await page.evaluate(
+            () => (window as any).app.preferenceStore.existLayoutMapping.XY,
+        ),
+    ).toBe('Original');
+});

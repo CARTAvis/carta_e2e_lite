@@ -463,3 +463,24 @@ test.describe('Channel Map Widget', () => {
         );
     });
 });
+
+test('Returning to the first page cancels a pending channel change', async ({
+    page,
+}) => {
+    await openMap(page);
+    await toggle(page, 'Show channel string');
+    await expectChannels(page, [0, 1, 2, 3]);
+    await page.evaluate(async () => {
+        const map = (window as any).app.channelMapStore;
+        map.setNextPage();
+        map.setPrevPage();
+        // Cross the 200 ms debounce before checking for a stale request.
+        await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(
+        await page.evaluate(
+            () => (window as any).app.activeFrame.requiredChannel,
+        ),
+    ).toBe(0);
+    await expectChannels(page, [0, 1, 2, 3]);
+});
