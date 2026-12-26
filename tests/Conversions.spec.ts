@@ -335,6 +335,26 @@ test.describe('Sky Coordinate Conversions', () => {
         });
     }
 
+    test('An image with CROTA2 and without RADESYS and EQUINOX is read as ICRS', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('conv-crota-no-radesys.fits');
+        expect(
+            await page.evaluate(
+                () => (window as any).app.activeFrame.defaultWcsSystem,
+            ),
+        ).toBe('ICRS');
+        // The reference pixel is at CRVAL in the native system. Read as FK4,
+        // the ICRS position would differ by about 0.6 degrees.
+        await setSkySystem(page, 'ICRS');
+        await moveCursorToPixel(page, 7, 7);
+        await expect(
+            page.getByTestId('viewer-div').locator('.cursor-overlay-div'),
+        ).toContainText('WCS: (10:00:00.0000, 20:00:00.000)');
+    });
+
     for (const file of [
         'conv-galactic.fits',
         'conv-fk4.fits',
@@ -765,14 +785,6 @@ test.describe('Spectral Axis Conversions', () => {
     test('Topocentric frequencies use the observation date', async ({
         page,
     }) => {
-        // CARTA defect: FrameStore.initFrame (carta-frontend
-        // FrameStore.ts:2280-2292, and the same block at 2132, 2204 and 2349)
-        // drops DATE-OBS from the AST header unless RADESYS is FK4, so the
-        // SpecFrame epoch defaults to J2000.0. TOPOCENT is offered because
-        // DATE-OBS and OBSGEO are present, but Earth's velocity is taken for
-        // 2000-01-01: CARTA's recession here is 5.8 km/s instead of ~29.8.
-        // Remove test.fail when the spectral frame uses the observation date.
-        test.fail();
         const { coordinate, system } = await openProfile(
             page,
             'conv-frame.fits',
