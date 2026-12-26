@@ -471,6 +471,45 @@ test.describe('Catalog Widget', () => {
         );
     });
 
+    test('Updates the catalog row highlight without scrolling', async ({
+        page,
+    }, testInfo) => {
+        await openImage(page);
+        const catalog = await openCatalog(page, 'catalog-sky.vot');
+        await plotOverlay(page, catalog, 4);
+
+        const alpha = catalog.getByTestId('filterable-table-0-0');
+        const beta = catalog.getByTestId('filterable-table-1-0');
+        const highlightedNames = catalog.locator(
+            '.bp6-table-cell.bp6-intent-danger [data-testid^="filterable-table-"][data-testid$="-0"]',
+        );
+        await expect(alpha).toBeInViewport();
+        await expect(beta).toBeInViewport();
+
+        // Unset column widths force Blueprint to redraw the grid on every update,
+        // masking stale highlights. Reproduce a table with all columns sized.
+        const handles = catalog.locator(
+            '.column-filter-table .bp6-table-quadrant-top .bp6-table-column-headers .bp6-table-resize-handle-target',
+        );
+        await expect(handles).toHaveCount(5);
+        for (const handle of await handles.all()) {
+            await handle.dblclick({ timeout: 3000 });
+        }
+
+        await alpha.click();
+        await expect.poll(() => selectedSourceIndices(page)).toEqual([0]);
+        await expect(highlightedNames).toHaveText(['Alpha']);
+
+        await beta.click();
+        await expect.poll(() => selectedSourceIndices(page)).toEqual([1]);
+        await expect(highlightedNames).toHaveText(['Beta']);
+
+        await beta.click();
+        await expect.poll(() => selectedSourceIndices(page)).toEqual([]);
+        await expect(highlightedNames).toHaveCount(0);
+        await checkViewerAndProfiler(page, testInfo, 'catalog-row-highlight');
+    });
+
     test('Loads sky sources, filters and sorts the table, and edits overlay styling', async ({
         page,
     }, testInfo) => {
