@@ -2055,6 +2055,12 @@ test.describe('Spectral Profilers', () => {
                 1 + (peak - 1) * Math.exp(-0.5 * ((index - 3) / sigma) ** 2);
             expect(Math.abs(value - expected)).toBeLessThan(0.01);
         });
+
+        // At this sigma the window would wrap to nine channels in a 32-bit integer.
+        await page
+            .getByTestId('smoothing-settings-sigma-input')
+            .fill('536870913');
+        await expect.poll(smoothed).toEqual(Array(31).fill(NaN));
     });
 
     test('Spectral profile connection', async ({ page }) => {
