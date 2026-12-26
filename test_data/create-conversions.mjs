@@ -171,6 +171,25 @@ cube('conv-wave-log.fits', {
     RESTFRQ: HALPHA,
     SPECSYS: 'BARYCENT',
 });
+// Flux density per unit wavelength: the unit and the axis of an SDSS MaNGA
+// cube, and of a MUSE cube. Neither has a rest frequency or a SPECSYS.
+for (const [name, type, unit] of [
+    ['manga', 'WAVE-LOG', '1E-17 erg/s/cm^2/Angstrom/spaxel'],
+    ['muse', 'AWAV', '10**(-20)*erg/s/cm**2/Angstrom'],
+])
+    image(`conv-flux-${name}.fits`, {
+        nz: 5,
+        header: {
+            ...spatial,
+            CTYPE3: type,
+            CUNIT3: 'Angstrom',
+            CRPIX3: 1,
+            CRVAL3: 5000,
+            CDELT3: 1000,
+            BUNIT: unit,
+        },
+        value: cubeValue,
+    });
 cube('conv-freq-lsr.fits', {
     CTYPE3: 'FREQ-LSR',
     CUNIT3: 'Hz',
