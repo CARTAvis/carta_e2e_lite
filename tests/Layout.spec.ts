@@ -665,6 +665,75 @@ test.describe('Layout', () => {
                 'XY,XY,Z': '3D Cube',
             });
     });
+
+    test('Dynamic Layout dropdown follows a saved, renamed or canceled layout', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.resetAllPreferences();
+        await page.evaluate(() =>
+            (window as any).app.preferenceStore.setPreference(
+                'dynamicLayoutEnable',
+                true,
+            ),
+        );
+        await carta.loadImage('cube.fits');
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () => (window as any).app.activeFrame.dynamicLayout.ctype,
+                ),
+            )
+            .toBe('XY,XY,Z');
+
+        const name = 'Dropdown E2E';
+        const renamed = 'Dropdown E2E renamed';
+        const table = await openLayout(page);
+        const dialog = page.getByRole('dialog', { name: 'Layout' });
+        const layoutTab = dialog.getByRole('tab', {
+            name: 'Layout',
+            exact: true,
+        });
+        const dynamicTab = dialog.getByRole('tab', { name: 'Dynamic Layout' });
+        const dropdown = page
+            .getByTestId('dynamic-layout-table')
+            .getByRole('combobox');
+
+        // Blueprint keeps the panel of a hidden tab, so the dropdown exists
+        // before the layout is saved.
+        await dynamicTab.click();
+        await expect(dropdown).toHaveValue('Initial Layout');
+
+        await layoutTab.click();
+        const saveRow = table.getByRole('row').first();
+        await saveRow.getByPlaceholder('New layout name').fill(name);
+        await saveRow.locator('.bp6-control-indicator').click();
+        await saveRow.getByRole('button', { name: 'Save' }).click();
+        const row = table.getByRole('row').filter({ hasText: name });
+        await expect(row).toBeVisible();
+        await dynamicTab.click();
+        await expect(dropdown).toHaveValue(name);
+
+        await layoutTab.click();
+        await row.getByRole('button').nth(1).click();
+        await table.getByPlaceholder(name).fill(renamed);
+        await table.getByRole('button', { name: 'Rename' }).click();
+        // Both names are in the table until the server has removed the old one.
+        await expect(table.getByPlaceholder(name)).toHaveCount(0);
+        await dynamicTab.click();
+        await expect(dropdown).toHaveValue(renamed);
+
+        const confirmation = page.getByRole('alertdialog');
+        await dropdown.selectOption('Initial Layout');
+        await confirmation.getByRole('button', { name: 'Cancel' }).click();
+        await expect(confirmation).toBeHidden();
+        await expect(dropdown).toHaveValue(renamed);
+
+        await dropdown.selectOption('Initial Layout');
+        await confirmation.getByRole('button', { name: 'OK' }).click();
+        await expect(dropdown).toHaveValue('Initial Layout');
+    });
 });
 
 test('Menu bar reflects whether an image is loaded', async ({ page }) => {
