@@ -2004,6 +2004,65 @@ test.describe('Spectral Profilers', () => {
         );
     });
 
+    test('Gaussian smoothing widens a mock emission line by the entered sigma', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        const filename = 'gaussian-emission-line.fits';
+        await carta.goto();
+        await carta.loadImage(filename);
+        await page.evaluate(async () => {
+            const frame = (window as any).app.activeFrame;
+            await frame.regionSet.addRegionAsync(0, [{ x: 8, y: 8 }]);
+        });
+        await page.locator('#SpectralProfilerButton').click();
+        const profiler = page.getByTestId('spectral-profiler-0-content');
+        await profiler.getByTestId('spectral-profiler-region-dropdown').click();
+        await page
+            .getByTestId('spectral-profiler-region-dropdown-region-1')
+            .click();
+        await waitForSpectralProfile(page, filename);
+
+        await page
+            .getByTestId('spectral-profiler-0-header-settings-button')
+            .click();
+        await page.getByRole('tab', { name: 'Smoothing' }).click();
+        await page
+            .getByTestId('smoothing-settings-method-dropdown')
+            .selectOption('Gaussian');
+        await page.getByTestId('smoothing-settings-sigma-input').fill('3');
+
+        const smoothed = () =>
+            page.evaluate(() =>
+                Array.from(
+                    (window as any).app.widgetsStore.spectralProfileWidgets.get(
+                        'spectral-profiler-0',
+                    ).fittingStore.fittingData.y as number[],
+                ),
+            );
+        // The line has a sigma of 3 channels, a peak of 6 K and a continuum of 1 K.
+        // Smoothing it with a sigma of 3 channels gives a sigma of sqrt(3² + 3²) channels and keeps its area.
+        const sigma = Math.sqrt(18);
+        const peak = 1 + (6 * 3) / sigma;
+        await expect
+            .poll(async () => Math.abs(Math.max(...(await smoothed())) - peak))
+            .toBeLessThan(0.01);
+        // The window covers 4 sigma on each side, so only the 7 channels in the middle of the 31 have a value.
+        const values = await smoothed();
+        expect(values).toHaveLength(7);
+        values.forEach((value, index) => {
+            const expected =
+                1 + (peak - 1) * Math.exp(-0.5 * ((index - 3) / sigma) ** 2);
+            expect(Math.abs(value - expected)).toBeLessThan(0.01);
+        });
+
+        // At this sigma the window would wrap to nine channels in a 32-bit integer.
+        await page
+            .getByTestId('smoothing-settings-sigma-input')
+            .fill('536870913');
+        await expect.poll(smoothed).toEqual(Array(31).fill(NaN));
+    });
+
     test('Spectral profile connection', async ({ page }) => {
         const carta = new PlaywrightDevPage(page);
 
