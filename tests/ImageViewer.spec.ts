@@ -1,6 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { test as base, expect, type Locator, type Page } from '../fixtures';
-import { PlaywrightDevPage, pixel, waitForOverlayOpen } from '../utilities';
+import {
+    activate,
+    PlaywrightDevPage,
+    pixel,
+    waitForOverlayOpen,
+} from '../utilities';
 
 const test = base.extend<{
     carta: PlaywrightDevPage;
@@ -3608,3 +3613,116 @@ for (const kind of ['pv', 'swapped'] as const) {
         await snapshotViewer(viewerCanvas, `wcs-${kind}-unequal-zoom.png`);
     });
 }
+
+test('An image without WCS leaves the coordinate system of the other images', async ({
+    page,
+    carta,
+}) => {
+    await carta.loadImage('conv-icrs.fits');
+    await carta.setSystem('GALACTIC');
+    await carta.loadImage('minimal_header1.fits', true);
+    const overlay = () =>
+        page.evaluate(() => {
+            const { global, numbers } = (window as any).app.overlaySettings;
+            return [global.explicitSystem, numbers.formatStringX];
+        });
+    await expect.poll(overlay).toEqual(['GALACTIC', 'd.*']);
+
+    await page.getByTestId('image-view-header-settings-button').click();
+    await page.getByRole('tab', { name: 'Global', exact: true }).click();
+    const system = settingsField(
+        page.getByRole('tabpanel', { name: 'Global', exact: true }),
+        /^Coordinate system$/,
+    );
+    // The setting has no effect on the active image, which has no WCS.
+    await expect(system.getByRole('combobox')).toBeDisabled();
+    await expect(system).toContainText('This image has no valid WCS data.');
+
+    await activate(page, 'conv-icrs.fits');
+    await expect(system.getByRole('combobox')).toBeEnabled();
+    await expect(system.getByRole('combobox')).toHaveValue('GALACTIC');
+    await system.getByRole('combobox').selectOption('AUTO');
+    await expect.poll(overlay).toEqual(['ICRS', 'hms.*']);
+
+    // Closing the image without WCS changes nothing either.
+    await page.evaluate(() => {
+        const app = (window as any).app;
+        app.closeFile(
+            app.frames.find((f: any) => f.filename === 'minimal_header1.fits'),
+            false,
+        );
+    });
+    await expect
+        .poll(() => page.evaluate(() => (window as any).app.frames.length))
+        .toBe(1);
+    expect(await overlay()).toEqual(['ICRS', 'hms.*']);
+});
+
+test('Opening an image keeps the overlay color and the hidden colorbar', async ({
+    page,
+    carta,
+    viewerCanvas,
+}) => {
+    await carta.loadImage('conv-icrs.fits');
+    await page.evaluate(() => {
+        const { global, colorbar } = (window as any).app.overlaySettings;
+        global.setColor('auto-red');
+        colorbar.setVisible(false);
+    });
+    await expect(viewerCanvas.locator('.colorbar-stage')).toHaveCount(0);
+
+    await carta.loadImage('conv-fk5.fits', true);
+
+    expect(
+        await page.evaluate(() => {
+            const { global, colorbar } = (window as any).app.overlaySettings;
+            return [global.color, colorbar.isVisible];
+        }),
+    ).toEqual(['auto-red', false]);
+    await expect(viewerCanvas.locator('.colorbar-stage')).toHaveCount(0);
+
+    // A preference that changes still applies to the next image.
+    await page.evaluate(() =>
+        (window as any).app.preferenceStore.preferences.set(
+            'astColor',
+            'auto-green',
+        ),
+    );
+    await carta.loadImage('conv-fk4.fits', true);
+    expect(
+        await page.evaluate(() => {
+            const { global, colorbar } = (window as any).app.overlaySettings;
+            return [global.color, colorbar.isVisible];
+        }),
+    ).toEqual(['auto-green', false]);
+});
+
+test('AUTO follows load order after reordering images and closing the newest image', async ({
+    page,
+    carta,
+}) => {
+    await carta.loadImage('conv-icrs.fits');
+    await carta.loadImage('conv-galactic.fits', true);
+    await carta.loadImage('conv-fk4.fits', true);
+    const system = () =>
+        page.evaluate(() => {
+            const { global, numbers } = (window as any).app.overlaySettings;
+            return [global.explicitSystem, numbers.formatStringX];
+        });
+    await expect.poll(system).toEqual(['FK4', 'hms.*']);
+    const remaining = await page.evaluate(async () => {
+        const app = (window as any).app;
+        app.reorderFrame(1, 0, 1);
+        await app.closeFile(app.frames[2], false);
+        return app.frames.map((frame: any) => frame.filename);
+    });
+    expect(remaining).toEqual(['conv-galactic.fits', 'conv-icrs.fits']);
+    await expect.poll(system).toEqual(['GALACTIC', 'd.*']);
+    await page.getByTestId('image-view-header-settings-button').click();
+    await page.getByRole('tab', { name: 'Global', exact: true }).click();
+    const systemField = settingsField(
+        page.getByRole('tabpanel', { name: 'Global', exact: true }),
+        /^Coordinate system$/,
+    );
+    await expect(systemField.getByRole('combobox')).toHaveValue('AUTO');
+});

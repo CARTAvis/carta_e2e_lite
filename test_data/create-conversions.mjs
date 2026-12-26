@@ -82,6 +82,12 @@ image('conv-icrs.fits', {
     header: sky('RA---SIN', 'DEC--SIN', 150, 20, { RADESYS: 'ICRS' }),
     value: ramp,
 });
+// An older header style (CROTA2) without RADESYS and EQUINOX, which the FITS
+// standard reads as ICRS.
+image('conv-crota-no-radesys.fits', {
+    header: sky('RA---SIN', 'DEC--SIN', 150, 20, { CROTA2: 0 }),
+    value: ramp,
+});
 // FK4 B1950 with the observation epoch fixed at B1950.0 (MJD 33281.92345905),
 // so the FK4 -> FK5 epoch (fictitious proper motion) is unambiguous.
 image('conv-fk4.fits', {
