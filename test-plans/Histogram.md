@@ -33,7 +33,7 @@ Channel-dependent histogram and pixel-bound validation.
 
 | Case              | Interaction                         | Expected result                    |
 | ----------------- | ----------------------------------- | ---------------------------------- |
-| Log scale below 1 | Zoom the count axis in to 0.05–0.9. | The axis has ticks at 0.1 and 0.2. |
+| Log scale below 1 | Zoom the count axis to 0.05–0.9 and then 0.51–0.59. | The first range shows 0.1 and 0.2. The narrower range shows both bounds. |
 
 ## Run
 
