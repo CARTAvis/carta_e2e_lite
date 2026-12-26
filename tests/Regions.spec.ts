@@ -1,7 +1,12 @@
 import { expect, test, type Page } from '../fixtures';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { fixtureBrowserPath, PlaywrightDevPage } from '../utilities';
+import {
+    expectSettledScreenshot,
+    fixtureBrowserPath,
+    PlaywrightDevPage,
+    waitForTiles,
+} from '../utilities';
 
 async function regionRgbCount(page: Page, rgb: [number, number, number]) {
     return page.evaluate((rgb) => {
@@ -1491,6 +1496,96 @@ test.describe('Regions', () => {
         ).toHaveScreenshot('multi-region-profile.png', {
             maxDiffPixelRatio: 0.02,
         });
+    });
+
+    test('PV rectangle stays aligned when the viewer changes aspect ratio', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1400, height: 1080 });
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('pv-freq.fits');
+        await waitForTiles(page);
+        const stage = page.locator('.region-stage .konvajs-content');
+        // At fit zoom the 16 x 24 PV image fills the stage. This off-center
+        // rectangle spans columns 2 through 9, crossing the middle row.
+        const center = { x: 5.5, y: 11.5 };
+        await page.evaluate(async (center) => {
+            await (window as any).app.activeFrame.regionSet.addRegionAsync(3, [
+                center,
+                { x: 8, y: 6 },
+            ]);
+        }, center);
+
+        // Fit zoom starts at the canvas height divided by 24 and stays
+        // fixed. Changing the height crops or reveals more of the image.
+        const fitHeight = await stage.evaluate(
+            (element) => element.querySelector('canvas')!.height,
+        );
+        const edgeError = () =>
+            stage.evaluate((element, fitHeight) => {
+                const edges: number[] = [];
+                for (const canvas of element.querySelectorAll('canvas')) {
+                    const { width, height } = canvas;
+                    const row = canvas
+                        .getContext('2d')!
+                        .getImageData(0, Math.floor(height / 2), width, 1).data;
+                    // The turquoise sides are 6 image pixels left and 2 right of center.
+                    const pixelWidth = (width / 16) * (fitHeight / height);
+                    for (let i = 0; i < row.length; i += 4) {
+                        if (
+                            row[i] === 46 &&
+                            row[i + 1] === 230 &&
+                            row[i + 2] === 214 &&
+                            row[i + 3] > 0
+                        ) {
+                            edges.push(i / 4 + 0.5 - width / 2);
+                        }
+                    }
+                    if (edges.length) {
+                        return Math.max(
+                            Math.abs(Math.min(...edges) + 6 * pixelWidth),
+                            Math.abs(Math.max(...edges) - 2 * pixelWidth),
+                        );
+                    }
+                }
+                return Infinity;
+            }, fitHeight);
+        // Allow the stroke half-width and subpixel antialiasing at each edge.
+        await expect.poll(edgeError).toBeLessThanOrEqual(2);
+        for (const [width, height] of [
+            [1410, 1080],
+            [1400, 1080],
+            [1400, 900],
+            [1920, 900],
+        ]) {
+            const previous = await stage.boundingBox();
+            await page.setViewportSize({ width, height });
+            await expect
+                .poll(async () => {
+                    const next = await stage.boundingBox();
+                    return (
+                        next!.width !== previous!.width ||
+                        next!.height !== previous!.height
+                    );
+                })
+                .toBe(true);
+            await waitForTiles(page);
+            await expect.poll(edgeError).toBeLessThanOrEqual(2);
+        }
+        expect(
+            await page.evaluate(
+                () =>
+                    (window as any).app.activeFrame.regionSet.regions.find(
+                        (r: any) => r.regionId === 1,
+                    ).center,
+            ),
+        ).toEqual(center);
+        await expectSettledScreenshot(
+            page,
+            page.getByTestId('viewer-div'),
+            'pv-region-resized.png',
+        );
     });
 });
 
