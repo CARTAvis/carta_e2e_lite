@@ -402,7 +402,10 @@ test('Histogram exports zero-centered and single selected bins', async ({
     const rows = await exportRows();
     expect(rows).toHaveLength(16);
     expect(rows[0][0]).toBe(0);
-    expect(rows[0][1]).toBeGreaterThan(0);
+    // Channel 0 of cube.fits has no value from -1 to 1, and 239 values from 1 to 3. The plot has a
+    // log scale, but the export gives the counts.
+    expect(rows[0][1]).toBe(0);
+    expect(rows[1]).toEqual([2, 239]);
     expect(new Set(rows.map((row) => row[0])).size).toBe(16);
     await page.mouse.move(0, 0);
     await expect(plot).toHaveScreenshot('histogram-zero-first-bin.png');
