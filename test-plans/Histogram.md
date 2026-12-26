@@ -1,6 +1,6 @@
 # Histogram test plan
 
-**Source:** [`tests/Histogram.spec.ts`](../tests/Histogram.spec.ts) · **Cases:** 3
+**Source:** [`tests/Histogram.spec.ts`](../tests/Histogram.spec.ts) · **Cases:** 4
 
 Channel-dependent histogram and pixel-bound validation.
 
@@ -28,6 +28,12 @@ Channel-dependent histogram and pixel-bound validation.
 - Restore the range, move to channel 4 and wait for its updated histogram mean; markers must reappear with the new data. Reopen settings, confirm the toggle persists, then disable it and require zero green marker pixels.
 - Configure 16 bins over pixel bounds −1 to 31 so the first bin is centered at zero. Export TSV and require 16 unique centers and a nonempty first bin. Select exactly the zero-centered bin with plot bounds `(0,0)` and require the TSV to retain that one point.
 - Reuse `cube.fits`; retain viewer and exported PNG artifacts and compare three histogram PNG baselines; record the single-bin selection as a diagnostic PNG artifact. Detailed bin arithmetic and invalid metadata remain covered by frontend unit tests.
+
+## Log scale
+
+| Case              | Interaction                         | Expected result                    |
+| ----------------- | ----------------------------------- | ---------------------------------- |
+| Log scale below 1 | Zoom the count axis to 0.05–0.9 and then 0.51–0.59. | The first range shows 0.1 and 0.2. The narrower range shows both bounds. |
 
 ## Run
 

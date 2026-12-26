@@ -1,6 +1,6 @@
 # ImageViewer test plan
 
-**Source:** [`tests/ImageViewer.spec.ts`](../tests/ImageViewer.spec.ts) · **Cases:** 34
+**Source:** [`tests/ImageViewer.spec.ts`](../tests/ImageViewer.spec.ts) · **Cases:** 35
 
 Viewer controls, settings, layouts and raster appearance.
 
@@ -44,6 +44,12 @@ Viewer controls, settings, layouts and raster appearance.
 | Image viewer settings: colorbar                                         | Edit position, ticks, label, numbers and formatting.                                                                                                | Colorbar controls and viewer rendering follow each option; compare PNGs.                                                                                                                                                                                                  |
 | Image viewer settings: beam                                             | Set a solid dark beam with width 5 and offsets (10,30), then hide it.                                                                               | Store values match edits; visible beam contains RGB (37,42,49), hiding removes the beam canvas, and both viewer PNGs match the current settings dialog.                                                                                                                   |
 | Raster configuration                                                    | Change channel, scaling, percentile, alpha/gamma, colormap/inversion, bias/contrast and reset controls.                                             | Selected colormap and sampled raster pixels must change before capture; bias/contrast resets restore 0/1. Raster, histogram, bias/contrast board and colorbar PNGs match each rendering mode.                                                                             |
+
+## Colorbar unit
+
+| Case                 | Interaction                                        | Expected result                          |
+| -------------------- | -------------------------------------------------- | ---------------------------------------- |
+| Image without a unit | Hover over the colorbar of `minimal_header1.fits`. | The text shows the value without a unit. |
 
 ## Run
 

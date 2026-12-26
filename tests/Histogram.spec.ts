@@ -420,3 +420,38 @@ test('Histogram exports zero-centered and single selected bins', async ({
         path: testInfo.outputPath('histogram-zero-bin-viewer.png'),
     });
 });
+
+test('Histogram with a log scale has ticks when it is zoomed in below 1', async ({
+    page,
+}) => {
+    const { plot } = await openRegressionHistogram(page);
+    await page.evaluate(() => {
+        const widget = (window as any).app.widgetsStore.histogramWidgets.get(
+            'histogram-0',
+        );
+        widget.setLogScale(true);
+        widget.setYBounds(0.05, 0.9);
+    });
+    await page.mouse.move(0, 0);
+    await expect(plot).toHaveScreenshot('histogram-log-ticks-below-one.png');
+
+    // Capture the labels Chart.js draws when the range contains no round tick.
+    const labels = await plot
+        .locator('canvas[role="img"]')
+        .evaluateHandle((element) => {
+            const context = (element as HTMLCanvasElement).getContext('2d')!;
+            const drawn: string[] = [];
+            const draw = context.fillText.bind(context);
+            context.fillText = (text, ...args) => {
+                drawn.push(text);
+                draw(text, ...args);
+            };
+            (window as any).app.widgetsStore.histogramWidgets
+                .get('histogram-0')
+                .setYBounds(0.51, 0.59);
+            return drawn;
+        });
+    await expect
+        .poll(() => labels.jsonValue())
+        .toEqual(expect.arrayContaining(['5.10e-1', '5.90e-1']));
+});

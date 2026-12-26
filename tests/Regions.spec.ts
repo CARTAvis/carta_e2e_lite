@@ -1554,3 +1554,110 @@ async function createAnnotations(page: Page) {
             .toEqual(annotationTypes.slice(0, index + 1).map((a) => a.type));
     }
 }
+
+test.describe('Annotation forms', () => {
+    const openForm = async (page: Page, add: string) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.setTestPreferences();
+        await carta.loadImage('conv-icrs.fits');
+        await page.evaluate(add);
+        await page.getByTestId('region-list-0-header-title').click();
+        await page
+            .getByTestId('region-list-table')
+            .getByTestId('region-list-table-row-2')
+            .dblclick();
+        const dialog = page.locator('.region-dialog');
+        await expect(dialog).toBeVisible();
+        return {
+            dialog,
+            field: (label: string) =>
+                dialog
+                    .locator('.bp6-form-group')
+                    .filter({
+                        has: page.locator('.bp6-label', { hasText: label }),
+                    })
+                    .locator('input'),
+        };
+    };
+
+    test('A world coordinate moves one corner of a text annotation', async ({
+        page,
+    }) => {
+        const { dialog, field } = await openForm(
+            page,
+            `(async () => {
+                const frame = app.activeFrame;
+                frame.setZoom(20, true);
+                await frame.regionSet.addAnnTextRegion({ x: 7, y: 7 }, 60, 40);
+            })()`,
+        );
+        // The size of a text is in screen pixels.
+        const box = () =>
+            page.evaluate(() => {
+                const app = (window as any).app;
+                const { x, y } = app.activeFrame.effectiveZoomLevel;
+                const { center, size } = app.activeFrame.regionSet.regions[1];
+                const halfWidth = (size.x * app.imageRatio) / x / 2;
+                const halfHeight = (size.y * app.imageRatio) / y / 2;
+                return {
+                    left: center.x - halfWidth,
+                    right: center.x + halfWidth,
+                    bottom: center.y - halfHeight,
+                    top: center.y + halfHeight,
+                };
+            });
+        const before = await box();
+        const target = await page.evaluate(
+            ([x, y]) =>
+                (window as any).app.activeFrame.getCursorInfo({ x, y }).infoWCS,
+            [before.left - 1, before.bottom],
+        );
+        await dialog
+            .getByRole('radiogroup')
+            .getByText('World', { exact: true })
+            .click();
+        const left = field('Bottom-left').first();
+        await left.fill(target.x);
+        await left.press('Enter');
+
+        await expect
+            .poll(() => box().then((b) => b.left))
+            .not.toBe(before.left);
+        const after = await box();
+        // The shown right ascension is rounded to a fraction of a pixel.
+        expect(Math.abs(after.left - (before.left - 1))).toBeLessThan(0.3);
+        expect(after.right).toBeCloseTo(before.right, 5);
+        expect(after.bottom).toBeCloseTo(before.bottom, 5);
+        expect(after.top).toBeCloseTo(before.top, 5);
+    });
+
+    test('A compass only accepts a positive length', async ({ page }) => {
+        const { field } = await openForm(
+            page,
+            'app.activeFrame.regionSet.addAnnCompassRegion({ x: 7, y: 7 }, 100)',
+        );
+        const input = field('(canvas px)').first();
+        const length = () =>
+            page.evaluate(() => {
+                const region = (window as any).app.activeFrame.regionSet
+                    .regions[1];
+                return [region.length, region.controlPoints[1].x];
+            });
+        for (const value of ['-50', '0', '']) {
+            await input.fill(value);
+            await input.press('Enter');
+            await expect(input).toHaveValue('100');
+            expect(await length()).toEqual([100, 100]);
+        }
+        await input.fill('80');
+        await input.press('Enter');
+        await expect.poll(length).toEqual([80, 80]);
+        for (const value of ['0.0001', '0.0002']) {
+            await input.fill(value);
+            await input.press('Enter');
+            await expect.poll(length).toEqual([0.001, 0.001]);
+            await expect(input).toHaveValue('0.001');
+        }
+    });
+});

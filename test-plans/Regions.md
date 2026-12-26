@@ -1,6 +1,6 @@
 # Regions test plan
 
-**Source:** [`tests/Regions.spec.ts`](../tests/Regions.spec.ts) · **Cases:** 10
+**Source:** [`tests/Regions.spec.ts`](../tests/Regions.spec.ts) · **Cases:** 12
 
 Region and annotation creation, editing and styling, matched frames, the Region List widget, CRTF/DS9 import and export, and connected profiler output.
 
@@ -28,6 +28,13 @@ Region and annotation creation, editing and styling, matched frames, the Region 
 | [Saves and reloads all annotation types through CRTF and DS9 dialogs](../tests/Regions.spec.ts#L1153)                                         | Create ten annotations plus a regular point; export only annotations in each format, check empty selection, delete all, and import each saved file.                                                                  | Export is disabled for an empty selection; the selection summary reports ten of eleven elements and excludes the regular point region; both files reload all ten annotation types with gold overlay RGB and matching viewer PNGs; generated files are removed.                                                                                                                |
 | [Excludes text annotations from spectral profiler region choices](../tests/Regions.spec.ts#L1113)                                             | Create and render a text annotation, then open the spectral profiler region menu.                                                                                                                                    | Text annotations should not appear as data regions; this regression is marked as an expected failure until the frontend filtering issue is fixed.                                                                                                                                                                                                                             |
 | [Applies shared style and color only to selected regions](../tests/Regions.spec.ts#L1283)                                                     | Ctrl/Cmd-select two regions, change their color/width/dashes, Shift-select a range and restyle it, then include a point annotation and recolor the mixed selection.                                                  | Only selected rows and viewer overlays change; unselected geometry and styling stay intact; mixed selections expose only shared controls; RGB and viewer/list PNGs match; Region 1 retains five finite spectral samples and a matching profile PNG.                                                                                                                           |
+
+## Annotation forms
+
+| Case                   | Interaction                                                                               | Expected result                                               |
+| ---------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Text annotation corner | Zoom in, then enter a world coordinate one pixel further left for the bottom-left corner. | Only the left edge moves.                                     |
+| Compass length         | Enter -50, 0 and nothing, then 80, 0.0001 and 0.0002. | Invalid edits keep 100. The field accepts 80 and shows the stored minimum of 0.001 for both smaller edits. |
 
 ## Run
 
