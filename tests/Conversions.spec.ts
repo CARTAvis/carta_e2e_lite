@@ -655,6 +655,21 @@ test.describe('Spectral Axis Conversions', () => {
         });
     }
 
+    test('An incomplete wavelength unit offers no Jy conversion', async ({
+        page,
+    }) => {
+        const { conversion } = await openProfile(
+            page,
+            'conv-flux-incomplete.fits',
+        );
+        const units = conversion.getByTestId(
+            'spectral-profiler-settings-intensity-unit-dropdown',
+        );
+        await expect(units.locator('option')).toHaveText([
+            'erg/s/cm2/Angstrom/',
+        ]);
+    });
+
     for (const { file, unit, scale, wavelength } of [
         {
             file: 'conv-flux-manga.fits',

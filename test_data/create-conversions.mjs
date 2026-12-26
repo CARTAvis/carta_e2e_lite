@@ -174,6 +174,7 @@ cube('conv-wave-log.fits', {
 // Flux density per unit wavelength: the unit and the axis of an SDSS MaNGA
 // cube, and of a MUSE cube. Neither has a rest frequency or a SPECSYS.
 for (const [name, type, unit] of [
+    ['incomplete', 'WAVE', 'erg/s/cm2/Angstrom/'],
     ['manga', 'WAVE-LOG', '1E-17 erg/s/cm^2/Angstrom/spaxel'],
     ['muse', 'AWAV', '10**(-20)*erg/s/cm**2/Angstrom'],
 ])
