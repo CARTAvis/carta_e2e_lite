@@ -420,3 +420,18 @@ test('Histogram exports zero-centered and single selected bins', async ({
         path: testInfo.outputPath('histogram-zero-bin-viewer.png'),
     });
 });
+
+test('Histogram with a log scale has ticks when it is zoomed in below 1', async ({
+    page,
+}) => {
+    const { plot } = await openRegressionHistogram(page);
+    await page.evaluate(() => {
+        const widget = (window as any).app.widgetsStore.histogramWidgets.get(
+            'histogram-0',
+        );
+        widget.setLogScale(true);
+        widget.setYBounds(0.05, 0.9);
+    });
+    await page.mouse.move(0, 0);
+    await expect(plot).toHaveScreenshot('histogram-log-ticks-below-one.png');
+});
