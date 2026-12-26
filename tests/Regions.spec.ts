@@ -1,7 +1,12 @@
 import { expect, test, type Page } from '../fixtures';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { fixtureBrowserPath, PlaywrightDevPage } from '../utilities';
+import {
+    expectSettledScreenshot,
+    fixtureBrowserPath,
+    PlaywrightDevPage,
+    waitForTiles,
+} from '../utilities';
 
 async function regionRgbCount(page: Page, rgb: [number, number, number]) {
     return page.evaluate((rgb) => {
@@ -30,6 +35,70 @@ async function regionRgbCount(page: Page, rgb: [number, number, number]) {
 }
 
 test.describe('Regions', () => {
+    test('Resizing a CAR image keeps the rectangle aligned with non-square pixels', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1400, height: 1080 });
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('view-car.fits');
+        await waitForTiles(page);
+        const stage = page.locator('.region-stage .konvajs-content');
+        const initialWidth = (await stage.boundingBox())!.width;
+        const center = { x: 7.5, y: 7.5 }; // Center of the 16 by 16 image.
+        await page.evaluate(async (center) => {
+            const frame = (window as any).app.activeFrame;
+            await frame.regionSet.addRegionAsync(3, [center, { x: 8, y: 6 }]);
+        }, center);
+
+        // Locate the two turquoise sides on the horizontal midline.
+        // A pixel index refers to its left edge, so add half a pixel.
+        const offset = () =>
+            stage.evaluate((element) => {
+                const sides: number[] = [];
+                for (const canvas of element.querySelectorAll('canvas')) {
+                    const { width, height } = canvas;
+                    const row = canvas
+                        .getContext('2d')!
+                        .getImageData(0, Math.floor(height / 2), width, 1).data;
+                    for (let i = 0; i < row.length; i += 4) {
+                        if (
+                            row[i] === 46 &&
+                            row[i + 1] === 230 &&
+                            row[i + 2] === 214 &&
+                            row[i + 3] > 0
+                        )
+                            sides.push(i / 4 + 0.5 - width / 2);
+                    }
+                }
+                return Math.abs((Math.min(...sides) + Math.max(...sides)) / 2);
+            });
+        // Allow one pixel for antialiasing of the two strokes.
+        await expect.poll(offset).toBeLessThanOrEqual(1);
+        await page.setViewportSize({ width: 1920, height: 1080 });
+        await expect
+            .poll(async () => (await stage.boundingBox())!.width)
+            .toBeGreaterThan(initialWidth + 100);
+        await waitForTiles(page);
+        const state = await page.evaluate(() => {
+            const frame = (window as any).app.activeFrame;
+            return {
+                ratio: frame.aspectRatio,
+                center: frame.regionSet.regions.find(
+                    (r: any) => r.regionId === 1,
+                ).center,
+            };
+        });
+        expect(state.ratio).toBeCloseTo(1.25, 3);
+        expect(state.center).toEqual(center);
+        await expect.poll(offset).toBeLessThanOrEqual(1);
+        await expectSettledScreenshot(
+            page,
+            page.getByTestId('viewer-div'),
+            'region-car-resized.png',
+        );
+    });
+
     test('Rectangle name and style edits update the viewer and profiler; invalid edits and locked deletion are rejected', async ({
         page,
     }) => {
