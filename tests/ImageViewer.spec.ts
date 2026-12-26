@@ -3696,3 +3696,33 @@ test('Opening an image keeps the overlay color and the hidden colorbar', async (
         }),
     ).toEqual(['auto-green', false]);
 });
+
+test('AUTO follows load order after reordering images and closing the newest image', async ({
+    page,
+    carta,
+}) => {
+    await carta.loadImage('conv-icrs.fits');
+    await carta.loadImage('conv-galactic.fits', true);
+    await carta.loadImage('conv-fk4.fits', true);
+    const system = () =>
+        page.evaluate(() => {
+            const { global, numbers } = (window as any).app.overlaySettings;
+            return [global.explicitSystem, numbers.formatStringX];
+        });
+    await expect.poll(system).toEqual(['FK4', 'hms.*']);
+    const remaining = await page.evaluate(async () => {
+        const app = (window as any).app;
+        app.reorderFrame(1, 0, 1);
+        await app.closeFile(app.frames[2], false);
+        return app.frames.map((frame: any) => frame.filename);
+    });
+    expect(remaining).toEqual(['conv-galactic.fits', 'conv-icrs.fits']);
+    await expect.poll(system).toEqual(['GALACTIC', 'd.*']);
+    await page.getByTestId('image-view-header-settings-button').click();
+    await page.getByRole('tab', { name: 'Global', exact: true }).click();
+    const systemField = settingsField(
+        page.getByRole('tabpanel', { name: 'Global', exact: true }),
+        /^Coordinate system$/,
+    );
+    await expect(systemField.getByRole('combobox')).toHaveValue('AUTO');
+});
