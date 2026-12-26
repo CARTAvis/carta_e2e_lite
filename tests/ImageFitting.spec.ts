@@ -35,11 +35,12 @@ test('Auto-fits Gaussian_triple.fits', async ({ page }) => {
     );
     expect(amplitudes).toHaveLength(3);
     expect(fluxes).toHaveLength(3);
-    [0.0081, 0.0094, 0.0075].forEach((expected, index) =>
-        expect(amplitudes[index]).toBeCloseTo(expected, 3),
+    // The best of 12 fits with SciPy, each from another start. That of carta-backend has larger residuals.
+    [0.00712, 0.00984, 0.00891].forEach((expected, index) =>
+        expect(amplitudes[index]).toBeCloseTo(expected, 4),
     );
-    [1.16, 1.84, 1.49].forEach((expected, index) =>
-        expect(fluxes[index]).toBeCloseTo(expected, 1),
+    [0.797, 3.124, 0.614].forEach((expected, index) =>
+        expect(fluxes[index]).toBeCloseTo(expected, 2),
     );
     await expect(result).toContainText(
         'Background      = 0.000000 (Jy/pixel) (fixed)',
@@ -553,11 +554,10 @@ test.describe('Image fitting controls', () => {
     });
 
     test('An unlocked background offset is fitted', async ({ page }) => {
-        // Known backend defect: ImageFitter::FuncF stores the residual in a
+        // Only in carta-backend: ImageFitter::FuncF stores the residual in a
         // float (data_i = data - offset), so the finite-difference step on the
         // offset is lost and the offset never leaves its initial value (error
-        // reported as 0). Remove test.fail when the offset is fitted.
-        test.fail();
+        // reported as 0).
         page.setDefaultTimeout(10_000);
         const carta = new PlaywrightDevPage(page);
         await openFitting(page, carta);

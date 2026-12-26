@@ -271,14 +271,10 @@ test.describe('Compressed FITS', () => {
         });
     }
 
-    test('Gzip FITS file info names the file (expected failure)', async ({
-        page,
-    }) => {
-        // CARTA defect: FileExtInfoLoader::AddInitialComputedEntries
+    test('Gzip FITS file info names the file', async ({ page }) => {
+        // Only in carta-backend: FileExtInfoLoader::AddInitialComputedEntries
         // (carta-backend src/FileList/FileExtInfoLoader.cc:579) adds the entry
-        // as "Has Name" instead of "Name" for .gz files. Remove test.fail when
-        // the gzip File Information starts with "Name = fmt-ramp.fits.gz".
-        test.fail();
+        // as "Has Name" instead of "Name" for .gz files.
         await startBrowser(page);
         await selectFile(page, 'fmt-ramp.fits.gz');
         expect(await computedEntries(page)).toHaveProperty(
@@ -287,17 +283,15 @@ test.describe('Compressed FITS', () => {
         );
     });
 
-    test('Gzip FITS file info reports the header frequency range (expected failure)', async ({
+    test('Gzip FITS file info reports the header frequency range', async ({
         page,
     }) => {
-        // CARTA defect: for .gz files the spectral coordinate is built in
+        // Only in carta-backend: for .gz files the spectral coordinate is built in
         // FileExtInfoLoader::AddComputedEntriesFromHeaders with the 1-based
         // CRPIX3 passed as casacore's 0-based reference pixel (carta-backend
         // src/FileList/FileExtInfoLoader.cc:1125), so the range starts one
         // channel early: [0.9990, 1.0010] GHz instead of [1.0000, 1.0020] GHz.
         // The direction coordinate subtracts 1 (line 1083) and .fz is right.
-        // Remove test.fail when the gzip range starts at CRVAL3.
-        test.fail();
         await startBrowser(page);
         await selectFile(page, 'fmt-ramp.fits.gz');
         expectRampSpectralRange(await computedEntries(page));
@@ -422,15 +416,14 @@ test.describe('FITS Header Parsing', () => {
         expect(await pixel(page, 5, 9)).toBe(rampValue(5, 9, 0));
     });
 
-    test('Undefined-value header card shows an empty value (expected failure)', async ({
+    test('Undefined-value header card shows an empty value', async ({
         page,
     }) => {
-        // CARTA defect: FileExtInfoLoader::AddEntriesFromHeaderStrings
+        // Only in carta-backend: FileExtInfoLoader::AddEntriesFromHeaderStrings
         // (carta-backend src/FileList/FileExtInfoLoader.cc:295) takes
         // substr(0, slash_pos - 1); for `OBSERVER= / undefined value` the
         // slash is at 0, the length wraps to npos and the comment becomes the
-        // value ("/ undefined value"). Remove test.fail when the value is empty.
-        test.fail();
+        // value ("/ undefined value").
         await startBrowser(page);
         await selectFile(page, 'fmt-sci-notation.fits');
         const observer = (await headerEntries(page)).find(
@@ -442,16 +435,12 @@ test.describe('FITS Header Parsing', () => {
         });
     });
 
-    test('FORTRAN D exponents in header cards are parsed (expected failure)', async ({
-        page,
-    }) => {
-        // CARTA defect: FileExtInfoLoader::AddNumericHeaderEntry
+    test('FORTRAN D exponents in header cards are parsed', async ({ page }) => {
+        // Only in carta-backend: FileExtInfoLoader::AddNumericHeaderEntry
         // (carta-backend src/FileList/FileExtInfoLoader.cc:393) converts with
         // std::stod, which stops at the D exponent that the FITS standard
         // allows: 4.45D+01 becomes 4.45, -5.0D-05 becomes -5, 1.5D+09 becomes
-        // 1.5, and file info shows -18000" pixels. Remove test.fail when the D
-        // values parse like their E counterparts in fmt-sci-notation.fits.
-        test.fail();
+        // 1.5, and file info shows -18000" pixels.
         await startBrowser(page);
         await selectFile(page, 'fmt-sci-d-exponent.fits');
         const headers = await headerEntries(page);

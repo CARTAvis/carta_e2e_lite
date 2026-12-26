@@ -895,6 +895,7 @@ test.describe('Spectral Profilers', () => {
         // Open a floating spectral profiler widget
         await page.locator('#SpectralProfilerButton').click();
 
+        // The ellipse has a radius of 0.49 pixels, and no center of a pixel is in it.
         await expect(page.getByTestId('spectral-profiler-0-content'))
             .toMatchAriaSnapshot(`
               - checkbox "Image"
@@ -919,7 +920,7 @@ test.describe('Spectral Profilers', () => {
               - button
               - button
               - separator "horizontal divider 1"
-              - text: "/Data: \\\\(\\\\d+\\\\.\\\\d+ GHz, 4\\\\.34e-3\\\\)/"
+              - text: "/Data: \\\\(\\\\d+\\\\.\\\\d+ GHz, NaN\\\\)/"
             `);
 
         await page

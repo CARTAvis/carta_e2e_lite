@@ -443,6 +443,17 @@ export async function renderedPixelRgb(page: Page, x: number, y: number) {
         );
 }
 
+// Where half of the sum is reached, inside of its channel. carta-backend gives the middle of the channel.
+function medianCoordinate(samples: number[], channels: number[], sum: number) {
+    let before = 0;
+    for (const [i, value] of samples.entries()) {
+        if (before + value >= sum / 2)
+            return channels[i] - 0.5 + (sum / 2 - before) / value;
+        before += value;
+    }
+    return NaN;
+}
+
 export function oracle(
     tag: string,
     samples = [1, 2, 4, 8, 16],
@@ -468,13 +479,7 @@ export function oracle(
             n % 2
                 ? median[(n - 1) / 2]
                 : (median[n / 2 - 1] + median[n / 2]) / 2,
-        '4': channels[
-            samples.findIndex(
-                (_, i) =>
-                    samples.slice(0, i + 1).reduce((a, b) => a + b, 0) >=
-                    sum / 2,
-            )
-        ],
+        '4': medianCoordinate(samples, channels, sum),
         '5':
             n > 1
                 ? Math.sqrt(

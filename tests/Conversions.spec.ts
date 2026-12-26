@@ -709,14 +709,12 @@ test.describe('Spectral Axis Conversions', () => {
     test('CTYPE FREQ-LSR is read as a frequency axis in the LSRK frame', async ({
         page,
     }) => {
-        // CARTA defect: the AIPS frame suffix is only stripped for VELO-
+        // Only in carta-backend: the AIPS frame suffix is only stripped for VELO-
         // (carta-backend FileExtInfoLoader.cc:317); FREQ-LSR reaches the
         // frontend unchanged and GetSpectralTypeCode
         // (carta-frontend SpectralDefinition.ts:33-37) only strips FITS
         // algorithm codes such as -LOG, so the axis is "unknown" and offers
         // only "FREQ-LSR (Hz)" and Channel although the backend reports FREQ.
-        // Remove test.fail when FREQ-LSR converts like FREQ.
-        test.fail();
         const { coordinate } = await openProfile(page, 'conv-freq-lsr.fits');
         await expect(
             coordinate.locator('option', { hasText: 'Radio velocity (km/s)' }),

@@ -186,12 +186,14 @@ test.describe('Statistics Widget', () => {
 // x = 2 and [1,2,4,8,16] elsewhere, with a NaN at (1, 1).
 function computedSamples(component: string, channel: number) {
     const values: number[] = [];
+    let [sumQ, sumU] = [0, 0];
     for (let y = 0; y < 16; y++)
         for (let x = 0; x < 16; x++) {
             if (x === 1 && y === 1) continue;
             const spectrum = x === 2 ? [-2, -1, 0, 1, 2] : [1, 2, 4, 8, 16];
             const v = spectrum[channel] * (1 + y / 16);
             const [i, q, u, w] = [v, 2 * v, 3 * v, 4 * v];
+            [sumQ, sumU] = [sumQ + q, sumU + u];
             const total = Math.sqrt(q * q + u * u + w * w);
             const linear = Math.sqrt(q * q + u * u);
             const value = {
@@ -207,7 +209,11 @@ function computedSamples(component: string, channel: number) {
     return {
         values,
         Sum: sum,
-        Mean: sum / values.length,
+        // The mean of -89 and 89 degrees is 90, so carta-engine takes the angle of the mean Q and U.
+        Mean:
+            component === 'Pangle'
+                ? (0.5 * Math.atan2(sumU, sumQ) * 180) / Math.PI
+                : sum / values.length,
         Min: Math.min(...values),
         Max: Math.max(...values),
     };

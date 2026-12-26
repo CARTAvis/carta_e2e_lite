@@ -48,23 +48,6 @@ const files = [
     'ds9-image.reg',
 ];
 
-// Known backend import defects, keyed by file and 0-based region index.
-// Each is checked by its own expected-failure test below.
-const knownDefects: Record<string, { index: number; reason: string }> = {
-    // CrtfImporter::GetRectBoxPoints takes trcx - blcx (an RA difference) as the
-    // on-sky width, so world-corner boxes are 1/cos(Dec) too wide (3.464 px).
-    'casaviewer-world.crtf': {
-        index: 1,
-        reason: 'CRTF corner box width ignores cos(Dec)',
-    },
-    // Ds9Importer::ImportRectangleRegion flags parameter 5 (rotation) instead
-    // of 2 (Dec) as an angle, so a sexagesimal box Dec is read as a time.
-    'ds9-fk5.reg': {
-        index: 1,
-        reason: 'ds9 box with sexagesimal Dec is misplaced',
-    },
-};
-
 // Within 0.02 px: FK5 files differ from the ICRS image by the frame bias.
 function expectRegion(
     got: any,
@@ -161,10 +144,8 @@ test.describe('Region files from other tools', () => {
                 .poll(() => importedRegions(page).then((r) => r.length))
                 .toBe(expected.length);
             const regions = await importedRegions(page);
-            const defect = knownDefects[file];
             for (const [index, want] of expected.entries())
-                if (index !== defect?.index)
-                    expectRegion(regions[index], want, `region ${index + 1}`);
+                expectRegion(regions[index], want, `region ${index + 1}`);
 
             // The Region List shows every imported shape by type.
             await page.getByTestId('region-list-0-header-title').click();
@@ -181,8 +162,6 @@ test.describe('Region files from other tools', () => {
                 ).toContainText(type);
 
             // With colors normalized, every dialect renders the same overlay.
-            // Files with a known defect would differ, so they skip this check.
-            if (defect) return;
             await page.evaluate(() => {
                 const frame = (window as any).app.activeFrame;
                 frame.regionSet.regions
@@ -200,28 +179,6 @@ test.describe('Region files from other tools', () => {
             await expect(page.getByTestId('viewer-div')).toHaveScreenshot(
                 'imported-regions.png',
                 { maxDiffPixelRatio: 0.01 },
-            );
-        });
-    }
-
-    for (const [file, defect] of Object.entries(knownDefects)) {
-        test(`Imports the ${file} region with the known defect: ${defect.reason}`, async ({
-            page,
-        }) => {
-            test.fail();
-            page.setDefaultTimeout(10_000);
-            const carta = new PlaywrightDevPage(page);
-            await carta.goto();
-            await carta.loadImage('cube.fits');
-            await importRegions(page, carta, file);
-            await expect
-                .poll(() => importedRegions(page).then((r) => r.length))
-                .toBe(expected.length);
-            const regions = await importedRegions(page);
-            expectRegion(
-                regions[defect.index],
-                expected[defect.index],
-                `region ${defect.index + 1}`,
             );
         });
     }

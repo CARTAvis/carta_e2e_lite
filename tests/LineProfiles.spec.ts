@@ -162,12 +162,11 @@ test.describe('Line and polyline spatial profiles', () => {
     });
 
     test('Line width averages pixels across the line', async ({ page }) => {
-        // Known backend defect: LineBoxRegions::GetFixedPixelRegions builds each
+        // Only in carta-backend: LineBoxRegions::GetFixedPixelRegions builds each
         // sample box as (line_width, height) rotated by the line angle, so the
         // width lies along the line. Width 3 then blurs the -3 at x = 2 into
         // its neighbours along row 8 ([1.5, 1.5, 1.5, 0, 0, 0, 1.5]) instead of
-        // averaging rows 7-9, which keeps -3. Remove test.fail when fixed.
-        test.fail();
+        // averaging rows 7-9, which keeps -3.
         page.setDefaultTimeout(10_000);
         await setup(page);
         await selectRegion(page, 'Region 1');
