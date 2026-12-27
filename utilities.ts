@@ -174,6 +174,26 @@ export async function load(
         .toBe(true);
 }
 
+/** The offer to restore the session that this tab showed before the page loaded again. */
+export const sessionRestoreOffer = (page: Page) =>
+    page.getByRole('alertdialog').filter({ hasText: 'previous session' });
+
+/**
+ * Starts a new session after a page load. CARTA offers the old one when the tab
+ * had images open. Without images it opens the file browser right away.
+ */
+export async function declineSessionRestore(page: Page) {
+    const offer = sessionRestoreOffer(page);
+    await expect(
+        offer.or(page.getByTestId('file-browser-dialog')).first(),
+    ).toBeVisible();
+    if (await offer.isVisible()) {
+        await offer
+            .getByRole('button', { name: 'Cancel', exact: true })
+            .click();
+    }
+}
+
 export async function open(
     page: Page,
     name = 'cube.fits',
@@ -732,6 +752,7 @@ export class PlaywrightDevPage {
                 { timeout: 3000 },
             )
             .toBe(layoutName);
+        await declineSessionRestore(this.page);
         await expect(this.page.getByTestId('file-browser-dialog')).toBeVisible({
             timeout: 3000,
         });

@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
     activate,
     control as momentControl,
+    declineSessionRestore,
     generate,
     getFrames,
     LayoutName,
@@ -5219,6 +5220,7 @@ blend.addSelectedFrame(app.frames[1]);
                 { times: 1 },
             );
             await page.reload();
+            await declineSessionRestore(page);
             await page.waitForFunction(
                 () => (window as any).app?.preferenceStore?.isPreferenceReady,
             );

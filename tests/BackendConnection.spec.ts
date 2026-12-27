@@ -10,6 +10,7 @@ import {
     pixel,
     PlaywrightDevPage,
     renderedPixelRgb,
+    sessionRestoreOffer,
 } from '../utilities';
 
 // Fault only this page's transport; never stop the shared backend.
@@ -275,5 +276,137 @@ test.describe('Backend Connection', () => {
         await expect.poll(() => pixel(page, 8, 8, true)).toBeCloseTo(12, 5);
         await page.getByTestId('animator-previous-button').click();
         await checkImageAndProfile(page, 'failed-retry-recovered');
+    });
+});
+
+test.describe('Session restore after a page reload', () => {
+    test.setTimeout(90_000);
+    test.beforeEach(async ({ page }) => page.setDefaultTimeout(10_000));
+
+    const session = (page: Page) =>
+        page.evaluate(() => {
+            const app = (window as any).app;
+            return {
+                files: app.frames.map((f: any) => f.frameInfo.fileInfo.name),
+                channel: app.activeFrame?.requiredChannel,
+                colorMap: app.activeFrame?.renderConfig.colorMap,
+                floatingWidgets: app.widgetsStore.floatingWidgets.map(
+                    (widget: any) => widget.type,
+                ),
+                regions: (app.activeFrame?.regionSet.regions ?? [])
+                    .filter((region: any) => region.regionId > 0)
+                    .map((region: any) => ({
+                        points: region.controlPoints.map((p: any) => [
+                            p.x,
+                            p.y,
+                        ]),
+                        type: region.regionType,
+                    })),
+            };
+        });
+
+    async function prepareSession(page: Page) {
+        const carta = await prepareImage(page);
+        await page.getByTestId('rectangle-region-shortcut-button').click();
+        const canvas = page
+            .locator('.region-stage > .konvajs-content > canvas')
+            .first();
+        const box = (await canvas.boundingBox())!;
+        await canvas.dragTo(canvas, {
+            sourcePosition: { x: box.width * 0.35, y: box.height * 0.35 },
+            targetPosition: { x: box.width * 0.65, y: box.height * 0.65 },
+        });
+        await expect
+            .poll(async () => (await session(page)).regions)
+            .toHaveLength(1);
+        // A widget that the default layout does not float.
+        await page.locator('#SpectralProfilerButton').click();
+        return carta;
+    }
+
+    test('Restores the image, channel, region, widgets and rendering when the user accepts', async ({
+        page,
+    }) => {
+        await prepareSession(page);
+        const before = await session(page);
+        expect(before).toMatchObject({
+            files: ['cube.fits'],
+            channel: 2,
+            colorMap: 'gray',
+            floatingWidgets: ['spectral-profiler'],
+        });
+
+        await page.reload();
+        await expect(sessionRestoreOffer(page)).toBeVisible();
+        // Nothing opens before the user answers.
+        expect((await session(page)).files).toEqual([]);
+        await sessionRestoreOffer(page)
+            .getByRole('button', { name: 'OK', exact: true })
+            .click();
+
+        await expect.poll(() => session(page)).toEqual(before);
+        await expect
+            .poll(() =>
+                page.evaluate(() => (window as any).app.isLoadingWorkspace),
+            )
+            .toBe(false);
+        await expect(page.getByTestId('file-browser-dialog')).toBeHidden();
+        await expect.poll(() => pixel(page, 8, 8, true)).toBeCloseTo(6, 5);
+        await expect
+            .poll(() => renderedPixelRgb(page, 8, 8))
+            .toEqual([255, 255, 255, 255]);
+        await expect
+            .poll(() => renderedPixelRgb(page, 2, 8))
+            .toEqual([0, 0, 0, 255]);
+
+        // The backend has the image and the region too: new channel data arrives.
+        await page.getByTestId('animator-next-button').click();
+        await expect.poll(() => pixel(page, 8, 8, true)).toBeCloseTo(12, 5);
+
+        // The restored session is saved again, with the change made after the restore.
+        await page.reload();
+        await sessionRestoreOffer(page)
+            .getByRole('button', { name: 'OK', exact: true })
+            .click();
+        await expect
+            .poll(() => session(page))
+            .toEqual({ ...before, channel: 3 });
+    });
+
+    test('Starts a new session when the user cancels, and offers nothing after the images are closed', async ({
+        page,
+    }) => {
+        const carta = await prepareSession(page);
+        await page.reload();
+        await sessionRestoreOffer(page)
+            .getByRole('button', { name: 'Cancel', exact: true })
+            .click();
+        await expect(page.getByTestId('file-browser-dialog')).toBeVisible();
+        expect((await session(page)).files).toEqual([]);
+
+        await carta.loadImage('cube.fits');
+        await expect
+            .poll(() => session(page))
+            .toMatchObject({ files: ['cube.fits'], channel: 0, regions: [] });
+        // Hide the tab, as when the user works in another one, so that the session is saved.
+        const hide = () =>
+            page.evaluate(() => {
+                Object.defineProperty(document, 'visibilityState', {
+                    configurable: true,
+                    value: 'hidden',
+                });
+                document.dispatchEvent(new Event('visibilitychange'));
+            });
+        const isSaved = () =>
+            page.evaluate(() => !!sessionStorage.getItem('autosavedSession'));
+        await hide();
+        expect(await isSaved()).toBe(true);
+        await page.evaluate(() => (window as any).app.removeAllFrames());
+        await hide();
+        expect(await isSaved()).toBe(false);
+
+        await page.reload();
+        await expect(page.getByTestId('file-browser-dialog')).toBeVisible();
+        await expect(sessionRestoreOffer(page)).toBeHidden();
     });
 });
