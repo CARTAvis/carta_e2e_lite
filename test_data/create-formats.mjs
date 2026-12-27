@@ -112,6 +112,24 @@ for (const [x, y, value] of [
         ramp.length - rampData().length + 4 * (x + 16 * y),
     );
 writeFileSync(here('fmt-infinite.fits'), infinite);
+// The same in the projection TAN, with zeros for the reference point (PV1_1, PV1_2), which TAN cannot show
+const tanText = ramp
+    .toString('latin1', 0, ramp.length - rampData().length)
+    .replace("'RA---SIN'", "'RA---TAN'")
+    .replace("'DEC--SIN'", "'DEC--TAN'");
+writeFileSync(
+    here('fmt-tan-reference.fits'),
+    Buffer.concat([
+        block([
+            ...tanText
+                .slice(0, tanText.indexOf('END'.padEnd(80)))
+                .match(/.{80}/g),
+            card('PV1_1', 0),
+            card('PV1_2', 0),
+        ]),
+        rampData(),
+    ]),
+);
 writeFileSync(here('fmt-ramp.fits.gz'), gzipSync(ramp, { level: 9 }));
 
 // fpack only reads and writes files, so run it in a scratch directory.

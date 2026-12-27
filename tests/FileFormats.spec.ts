@@ -296,6 +296,32 @@ test.describe('Compressed FITS', () => {
         expect(await renderedPixelRgb(page, 12, 12)).toEqual(missing);
     });
 
+    test('A reference point that TAN cannot show is not used', async ({
+        page,
+    }) => {
+        // PV1_1 = PV1_2 = 0 would put all positions 90 degrees away. The
+        // frontend does not use these cards, so the backend must not either.
+        const carta = await startBrowser(page);
+        await selectFile(page, 'fmt-tan-reference.fits');
+        const entries = await computedEntries(page);
+        expect(entries['DEC range']).toMatch(/^\[-30\.00\..*, -29\.59\./);
+        await carta.goto();
+        await carta.loadImage('fmt-tan-reference.fits');
+        await expect
+            .poll(() =>
+                page.evaluate(() =>
+                    (window as any).app.logStore.logEntries.map(
+                        (entry: any) => entry.message,
+                    ),
+                ),
+            )
+            .toContainEqual(
+                expect.stringContaining(
+                    'The reference point in the header (PV1_1, PV1_2) is not possible in the projection TAN.',
+                ),
+            );
+    });
+
     test('Gzip FITS file info names the file', async ({ page }) => {
         // Only in carta-backend: FileExtInfoLoader::AddInitialComputedEntries
         // (carta-backend src/FileList/FileExtInfoLoader.cc:579) adds the entry
