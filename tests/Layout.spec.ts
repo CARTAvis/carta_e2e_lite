@@ -666,6 +666,58 @@ test.describe('Layout', () => {
             });
     });
 
+    test('A pending layout cannot be selected as a dynamic layout', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.resetAllPreferences();
+        await page.evaluate(() =>
+            (window as any).app.preferenceStore.setPreference(
+                'dynamicLayoutEnable',
+                true,
+            ),
+        );
+        await carta.loadImage('cube.fits');
+        const table = await openLayout(page);
+        const layoutName = 'Pending E2E';
+        let release!: () => void;
+        const pending = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        await page.route(/\/database\/layout$/, async (route) => {
+            if (route.request().method() !== 'PUT') return route.fallback();
+            await pending;
+            await route.fulfill({ status: 500, json: { success: false } });
+        });
+        const submitted = page.waitForRequest(
+            (request) =>
+                request.method() === 'PUT' &&
+                request.url().endsWith('/database/layout'),
+        );
+        await table.getByPlaceholder('New layout name').fill(layoutName);
+        await table.getByRole('button', { name: 'Save', exact: true }).click();
+        await submitted;
+        try {
+            await expect(
+                table.getByPlaceholder('New layout name'),
+            ).toBeDisabled();
+            await page.getByRole('tab', { name: 'Dynamic Layout' }).click();
+            const dropdown = page
+                .getByTestId('dynamic-layout-table')
+                .getByRole('combobox');
+            await expect(dropdown).toBeVisible();
+            expect(
+                await dropdown.locator('option').allTextContents(),
+            ).not.toContain(layoutName);
+        } finally {
+            release();
+        }
+        await expect(page.getByRole('alertdialog')).toContainText(
+            'Saving user-defined layout failed!',
+        );
+    });
+
     test('Dynamic Layout dropdown follows a saved, renamed or canceled layout', async ({
         page,
     }) => {
