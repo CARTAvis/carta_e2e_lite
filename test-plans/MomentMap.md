@@ -1,6 +1,6 @@
 # MomentMap test plan
 
-**Source:** [`tests/MomentMap.spec.ts`](../tests/MomentMap.spec.ts) · **Scenarios:** 41 Playwright tests
+**Source:** [`tests/MomentMap.spec.ts`](../tests/MomentMap.spec.ts) · **Scenarios:** 42 Playwright tests
 
 Moment generator data, controls, lifecycle and failure recovery.
 
@@ -40,6 +40,7 @@ Moment generator data, controls, lifecycle and failure recovery.
 | [Include mask from -100 to 100](../tests/MomentMap.spec.ts)                                           | Set Include -100 to 100 mask and generate moment 0.                                       | Map values follow mask semantics, including reversed bounds, exact bound and empty/full mask cases.             |
 | [Include mask from 100 to 200](../tests/MomentMap.spec.ts)                                            | Set Include 100 to 200 mask and generate moment 0.                                        | Map values follow mask semantics, including reversed bounds, exact bound and empty/full mask cases.             |
 | [Include mask from 6 to 6](../tests/MomentMap.spec.ts)                                                | Set Include 6 to 6 mask and generate moment 0.                                            | Map values follow mask semantics, including reversed bounds, exact bound and empty/full mask cases.             |
+| [centers each settings section between its dividers](../tests/MomentMap.spec.ts)                      | Open the Moments tab and measure the form groups between each pair of dividers.           | The gap above the first group equals the gap below the last one, within 1 px.                                   |
 | [rejects invalid bounds and clamps channels](../tests/MomentMap.spec.ts)                              | Enter nonfinite spectral/mask bounds and out-of-range channels.                           | Invalid text recovers without a malformed request; channel bounds clamp safely.                                 |
 | [keeps pinned source while Active follows image](../tests/MomentMap.spec.ts)                          | Pin a source, switch active image, then choose Active source.                             | Pinned choice stays fixed while Active follows selection; metadata and output source agree.                     |
 | [retains and replaces maps per source](../tests/MomentMap.spec.ts)                                    | Generate batches with Keep off/on and across two sources.                                 | Replacement/retention affects only the correct source and preserves unrelated images.                           |

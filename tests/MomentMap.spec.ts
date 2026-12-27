@@ -80,6 +80,44 @@ test.describe('Generation', () => {
 });
 
 test.describe('Controls and Lifecycle', () => {
+    test('Centers each settings section between its dividers', async ({
+        page,
+    }) => {
+        await open(page);
+        const sections = await panel(page).evaluate((element) => {
+            const rects = (selector: string) =>
+                [...element.querySelectorAll(selector)].map((child) =>
+                    child.getBoundingClientRect(),
+                );
+            const dividers = rects('.bp6-divider');
+            // Measure the form groups: a row that wraps several of them also
+            // contains their bottom margin.
+            const groups = rects('.bp6-form-group');
+            return dividers.slice(0, -1).map((divider, index) => {
+                const next = dividers[index + 1];
+                const section = groups.filter(
+                    (rect) =>
+                        rect.top >= divider.bottom && rect.bottom <= next.top,
+                );
+                return {
+                    above:
+                        Math.min(...section.map((rect) => rect.top)) -
+                        divider.bottom,
+                    below:
+                        next.top -
+                        Math.max(...section.map((rect) => rect.bottom)),
+                };
+            });
+        });
+        // Spectral, mask and moments sections lie between two dividers each.
+        expect(sections).toHaveLength(3);
+        for (const { above, below } of sections) {
+            expect(above).toBeGreaterThan(0);
+            // Subpixel layout can round the two gaps differently.
+            expect(Math.abs(above - below)).toBeLessThan(1);
+        }
+    });
+
     test('Disables generation without an image', async ({ page }) => {
         await new PlaywrightDevPage(page).goto();
         await page

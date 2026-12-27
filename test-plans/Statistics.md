@@ -1,6 +1,6 @@
 # Statistics test plan
 
-**Source:** [`tests/Statistics.spec.ts`](../tests/Statistics.spec.ts) · **Cases:** 9
+**Source:** [`tests/Statistics.spec.ts`](../tests/Statistics.spec.ts) · **Cases:** 11
 
 Statistics for regions across images and Stokes planes, computed polarization components, recomputation after animating other planes, and the optional extra quantities.
 
@@ -25,6 +25,12 @@ Statistics for regions across images and Stokes planes, computed polarization co
 ```sh
 npm test -- --project=test-group3 tests/Statistics.spec.ts
 ```
+
+## Table borders
+
+| Test                                                        | Action                                                                                 | Expected result                                                                                                                                 |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Column dividers are visible in the light theme / dark theme | Open the Statistics widget on a full-image region of cube.fits with each color scheme. | In the header and the rows, the divider between the columns differs from the background color, and the right edge has the color of the divider. |
 
 ## Computed polarization components
 
