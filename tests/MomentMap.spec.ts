@@ -80,6 +80,20 @@ test.describe('Generation', () => {
 });
 
 test.describe('Controls and Lifecycle', () => {
+    test('Generate is visible when the Moments tab opens on a laptop display', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1280, height: 800 });
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('cube.fits');
+        await page.locator('#SpectralProfilerButton').click();
+        await page.getByTestId('moment-generator-button').click();
+        await expect(control(page, 'generate-button')).toBeInViewport({
+            ratio: 1,
+        });
+    });
+
     test('Centers each settings section between its dividers', async ({
         page,
     }) => {
