@@ -1,8 +1,8 @@
 import { expect, test, type Locator, type Page } from '../fixtures';
 import {
-    declineSessionRestore,
     fixtureBrowserPath,
     load,
+    loadNewSession,
     pixel,
     PlaywrightDevPage,
     renderedPixelRgb,
@@ -991,8 +991,7 @@ preferencesTest.describe('Preferences', () => {
             );
             await toggle(page, 'Dynamic layout', 'dynamicLayoutEnable', false);
             await expect.poll(() => saved.layout).toBe('Cube View');
-            await page.reload();
-            await declineSessionRestore(page);
+            await loadNewSession(page);
             await expect
                 .poll(() =>
                     page.evaluate(
@@ -1451,8 +1450,7 @@ preferencesTest.describe('Preferences', () => {
             await expect
                 .poll(() => saved.compatibilityAipsBeamSupport)
                 .toBe(true);
-            await page.reload();
-            await declineSessionRestore(page);
+            await loadNewSession(page);
             await new PlaywrightDevPage(page).loadImage('cube.fits');
             await page.getByTestId('preference-dialog-button').click();
             await tab(page, 'Compatibility');
@@ -1564,8 +1562,7 @@ preferencesTest.describe('Preferences', () => {
                 'dark',
             );
             await expect.poll(() => saved.theme).toBe('dark');
-            await page.reload();
-            await declineSessionRestore(page);
+            await loadNewSession(page);
             await expect(page.locator('.root-menu')).toBeVisible();
             await expect
                 .poll(() =>
@@ -1751,8 +1748,7 @@ preferencesTest.describe('Preferences', () => {
             await field(page, 'Theme').locator('select').selectOption('light');
             await failure;
             expect(saved.theme).toBe('dark');
-            await page.reload();
-            await declineSessionRestore(page);
+            await loadNewSession(page);
             await new PlaywrightDevPage(page).loadImage('cube.fits');
             await page.getByTestId('preference-dialog-button').click();
             await tab(page, 'Global');

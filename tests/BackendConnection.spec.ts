@@ -3,6 +3,7 @@ import {
     activate,
     checkMap,
     control,
+    fixtureBrowserPath,
     generate,
     getFrames,
     LayoutName,
@@ -10,7 +11,6 @@ import {
     pixel,
     PlaywrightDevPage,
     renderedPixelRgb,
-    sessionRestoreOffer,
 } from '../utilities';
 
 // Fault only this page's transport; never stop the shared backend.
@@ -279,7 +279,7 @@ test.describe('Backend Connection', () => {
     });
 });
 
-test.describe('Session restore after a page reload', () => {
+test.describe('Session restore', () => {
     test.setTimeout(90_000);
     test.beforeEach(async ({ page }) => page.setDefaultTimeout(10_000));
 
@@ -324,7 +324,7 @@ test.describe('Session restore after a page reload', () => {
         return carta;
     }
 
-    test('Restores the image, channel, region, widgets and rendering when the user accepts', async ({
+    test('Restores the image, channel, region, widgets and rendering after a reload', async ({
         page,
     }) => {
         await prepareSession(page);
@@ -337,13 +337,6 @@ test.describe('Session restore after a page reload', () => {
         });
 
         await page.reload();
-        await expect(sessionRestoreOffer(page)).toBeVisible();
-        // Nothing opens before the user answers.
-        expect((await session(page)).files).toEqual([]);
-        await sessionRestoreOffer(page)
-            .getByRole('button', { name: 'OK', exact: true })
-            .click();
-
         await expect.poll(() => session(page)).toEqual(before);
         await expect
             .poll(() =>
@@ -365,48 +358,96 @@ test.describe('Session restore after a page reload', () => {
 
         // The restored session is saved again, with the change made after the restore.
         await page.reload();
-        await sessionRestoreOffer(page)
-            .getByRole('button', { name: 'OK', exact: true })
-            .click();
         await expect
             .poll(() => session(page))
             .toEqual({ ...before, channel: 3 });
     });
 
-    test('Starts a new session when the user cancels, and offers nothing after the images are closed', async ({
+    test('Opens the last session in a new tab, but not while another tab shows it', async ({
         page,
+        context,
     }) => {
-        const carta = await prepareSession(page);
+        await prepareSession(page);
+        const before = await session(page);
+        // Hide the tab, as when the user opens another one, so that the session is saved.
+        await page.evaluate(() => {
+            Object.defineProperty(document, 'visibilityState', {
+                configurable: true,
+                value: 'hidden',
+            });
+            document.dispatchEvent(new Event('visibilitychange'));
+        });
+
+        const second = await context.newPage();
+        await second.goto('/');
+        await expect(second.getByTestId('file-browser-dialog')).toBeVisible();
+        expect((await session(second)).files).toEqual([]);
+        await second.close();
+        await page.close();
+
+        // A file in the address opens instead of the last session.
+        const named = await context.newPage();
+        await named.goto(
+            `/?file=${encodeURIComponent(`${fixtureBrowserPath}/cube.fits`)}`,
+        );
+        await expect
+            .poll(() => session(named))
+            .toMatchObject({ files: ['cube.fits'], channel: 0, regions: [] });
+        // It is closed before it was saved, so the last session is still the first one.
+        await named.evaluate(() => (window as any).app.sessionAutosave?.stop());
+        await named.close();
+
+        const third = await context.newPage();
+        await third.goto('/');
+        await expect.poll(() => session(third)).toEqual(before);
+        await expect
+            .poll(() => renderedPixelRgb(third, 8, 8))
+            .toEqual([255, 255, 255, 255]);
+    });
+
+    test('Starts empty after the user closed the images', async ({
+        page,
+        context,
+    }) => {
+        await prepareSession(page);
         await page.reload();
-        await sessionRestoreOffer(page)
-            .getByRole('button', { name: 'Cancel', exact: true })
-            .click();
+        await expect
+            .poll(async () => (await session(page)).files)
+            .toEqual(['cube.fits']);
+        await expect
+            .poll(() =>
+                page.evaluate(() => (window as any).app.isLoadingWorkspace),
+            )
+            .toBe(false);
+        await page.evaluate(() => (window as any).app.removeAllFrames());
+
+        await page.reload();
         await expect(page.getByTestId('file-browser-dialog')).toBeVisible();
         expect((await session(page)).files).toEqual([]);
+        await page.close();
+        const second = await context.newPage();
+        await second.goto('/');
+        await expect(second.getByTestId('file-browser-dialog')).toBeVisible();
+        expect((await session(second)).files).toEqual([]);
+    });
 
-        await carta.loadImage('cube.fits');
-        await expect
-            .poll(() => session(page))
-            .toMatchObject({ files: ['cube.fits'], channel: 0, regions: [] });
-        // Hide the tab, as when the user works in another one, so that the session is saved.
-        const hide = () =>
-            page.evaluate(() => {
-                Object.defineProperty(document, 'visibilityState', {
-                    configurable: true,
-                    value: 'hidden',
-                });
-                document.dispatchEvent(new Event('visibilitychange'));
-            });
-        const isSaved = () =>
-            page.evaluate(() => !!sessionStorage.getItem('autosavedSession'));
-        await hide();
-        expect(await isSaved()).toBe(true);
-        await page.evaluate(() => (window as any).app.removeAllFrames());
-        await hide();
-        expect(await isSaved()).toBe(false);
-
+    test('Asks before it tries a restore again that did not finish', async ({
+        page,
+    }) => {
+        await prepareSession(page);
+        const before = await session(page);
+        // Leave the page while it restores the session, as a crash does.
         await page.reload();
-        await expect(page.getByTestId('file-browser-dialog')).toBeVisible();
-        await expect(sessionRestoreOffer(page)).toBeHidden();
+        await page.waitForFunction(
+            () => (window as any).app?.isLoadingWorkspace,
+        );
+        await page.reload();
+        const question = page
+            .getByRole('alertdialog')
+            .filter({ hasText: 'was not restored completely' });
+        await expect(question).toBeVisible();
+        expect((await session(page)).files).toEqual([]);
+        await question.getByRole('button', { name: 'OK', exact: true }).click();
+        await expect.poll(() => session(page)).toEqual(before);
     });
 });

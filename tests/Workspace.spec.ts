@@ -4,11 +4,11 @@ import path from 'node:path';
 import {
     activate,
     control as momentControl,
-    declineSessionRestore,
     generate,
     getFrames,
     LayoutName,
     load,
+    loadNewSession,
     open as openMoments,
     setSwitch,
     PlaywrightDevPage,
@@ -5219,8 +5219,7 @@ blend.addSelectedFrame(app.frames[1]);
                         : route.fallback(),
                 { times: 1 },
             );
-            await page.reload();
-            await declineSessionRestore(page);
+            await loadNewSession(page);
             await page.waitForFunction(
                 () => (window as any).app?.preferenceStore?.isPreferenceReady,
             );

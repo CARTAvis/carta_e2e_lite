@@ -174,24 +174,19 @@ export async function load(
         .toBe(true);
 }
 
-/** The offer to restore the session that this tab showed before the page loaded again. */
-export const sessionRestoreOffer = (page: Page) =>
-    page.getByRole('alertdialog').filter({ hasText: 'previous session' });
-
 /**
- * Starts a new session after a page load. CARTA offers the old one when the tab
- * had images open. Without images it opens the file browser right away.
+ * Loads a page of CARTA without the session that CARTA would restore: the one of
+ * this tab, or the last one. The other data in the browser stays.
  */
-export async function declineSessionRestore(page: Page) {
-    const offer = sessionRestoreOffer(page);
-    await expect(
-        offer.or(page.getByTestId('file-browser-dialog')).first(),
-    ).toBeVisible();
-    if (await offer.isVisible()) {
-        await offer
-            .getByRole('button', { name: 'Cancel', exact: true })
-            .click();
-    }
+export async function loadNewSession(page: Page, url = page.url()) {
+    // Leaving CARTA saves its session. So leave it first, for a file of the same
+    // origin that does not run CARTA, and remove the session there.
+    await page.goto('/robots.txt');
+    await page.evaluate(() => {
+        sessionStorage.removeItem('autosavedSession');
+        localStorage.removeItem('autosavedSession');
+    });
+    await page.goto(url);
 }
 
 export async function open(
@@ -734,7 +729,7 @@ export class PlaywrightDevPage {
             },
             { times: 1 },
         );
-        await this.page.goto('/');
+        await loadNewSession(this.page, '/');
         await this.page.waitForFunction(
             () => (window as any).app?.preferenceStore?.isPreferenceReady,
             { timeout: 3000 },
@@ -752,7 +747,6 @@ export class PlaywrightDevPage {
                 { timeout: 3000 },
             )
             .toBe(layoutName);
-        await declineSessionRestore(this.page);
         await expect(this.page.getByTestId('file-browser-dialog')).toBeVisible({
             timeout: 3000,
         });
