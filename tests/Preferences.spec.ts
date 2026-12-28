@@ -1296,9 +1296,28 @@ preferencesTest.describe('Preferences', () => {
             );
             await directory.fill(`${fixtureBrowserPath}/catalogs`);
             await directory.press('Enter');
-            await browser
-                .getByText('00_baseline_decimal_deg.vot', { exact: true })
-                .click();
+            // The list is sorted by date and renders only the rows in view, so
+            // filter by name: the file can be anywhere in a new checkout.
+            const catalogFile = '00_baseline_decimal_deg.vot';
+            await expect
+                .poll(() =>
+                    page.evaluate(
+                        (name) =>
+                            (
+                                window as any
+                            ).app.fileBrowserStore.catalogFileList?.files?.some(
+                                (file: any) => file.name === name,
+                            ),
+                        catalogFile,
+                    ),
+                )
+                .toBe(true);
+            const filter = browser.getByRole('textbox', {
+                name: 'Filter by filename with fuzzy',
+            });
+            await filter.fill(catalogFile);
+            await filter.press('Enter');
+            await browser.getByText(catalogFile, { exact: true }).click();
             await browser
                 .getByRole('button', { name: 'Load catalog', exact: true })
                 .click();
