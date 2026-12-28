@@ -3726,3 +3726,18 @@ test('AUTO follows load order after reordering images and closing the newest ima
     );
     await expect(systemField.getByRole('combobox')).toHaveValue('AUTO');
 });
+
+test('The colorbar shows no unit for an image without one', async ({
+    page,
+    carta,
+    viewerCanvas,
+}) => {
+    await carta.loadImage('minimal_header1.fits');
+    await page.evaluate(() =>
+        (window as any).app.overlaySettings.colorbar.setInteractive(true),
+    );
+    await viewerCanvas.locator('.colorbar-stage').hover();
+    await expect(viewerCanvas.locator('.colorbar-info')).toHaveText(
+        /^Colorscale: -?\d\.\d+e[+-]\d+$/,
+    );
+});
