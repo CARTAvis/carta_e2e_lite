@@ -1,6 +1,6 @@
 # Catalog test plan
 
-**Source:** [`tests/Catalog.spec.ts`](../tests/Catalog.spec.ts) · **Cases:** 21
+**Source:** [`tests/Catalog.spec.ts`](../tests/Catalog.spec.ts) · **Cases:** 22
 
 Local catalog table, overlay, plot, coordinate and styling behavior.
 

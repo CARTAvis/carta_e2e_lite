@@ -1,6 +1,6 @@
 # Channel Map test plan
 
-**Source:** [`tests/ChannelMap.spec.ts`](../tests/ChannelMap.spec.ts) · **Cases:** 5
+**Source:** [`tests/ChannelMap.spec.ts`](../tests/ChannelMap.spec.ts) · **Cases:** 6
 
 Channel-map empty state, navigation and bounds, rendered panels and labels, spectral-profile synchronization, and image selection.
 
