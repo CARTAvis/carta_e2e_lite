@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '../fixtures';
 import {
     LayoutName,
     PlaywrightDevPage,
+    clickGenerate,
     control,
     fixtureBrowserPath,
     panel,
@@ -1177,7 +1178,7 @@ test.describe('Per-Plane Beams', () => {
         });
         await control(page, 'region-dropdown').selectOption({ label: 'Image' });
         await selectMoments(page, ['0']);
-        await control(page, 'generate-button').click();
+        await clickGenerate(page);
         const moment = () =>
             page.evaluate(() =>
                 (window as any).app.frames

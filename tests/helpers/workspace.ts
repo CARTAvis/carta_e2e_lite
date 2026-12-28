@@ -289,6 +289,17 @@ const UNSTABLE_KEYS = new Set(['date', 'thumbnail']);
  * compass works out where its labels go from the size of their text.
  */
 const DERIVED_PATHS = [/\.annotationStyles\.(north|east)TextOffset\./];
+/**
+ * The position of the cursor, in pixels. The cursor of a matched image is converted from the
+ * reference image through world coordinates, so its last digits depend on the direction.
+ */
+const CURSOR_PATH = /(^|\.)cursor\.position\.[xy]$/;
+const CURSOR_TOLERANCE = 1e-9;
+const isSameCursor = (a: unknown, b: unknown, path: string) =>
+    CURSOR_PATH.test(path) &&
+    typeof a === 'number' &&
+    typeof b === 'number' &&
+    Math.abs(a - b) < CURSOR_TOLERANCE;
 
 /** Returns the paths at which two workspaces differ, with the two values, leaving out `UNSTABLE_KEYS` at the top. */
 export function workspaceDifferences(saved: any, again: any) {
@@ -313,6 +324,7 @@ export function workspaceDifferences(saved: any, again: any) {
             }
         } else if (
             JSON.stringify(a) !== JSON.stringify(b) &&
+            !isSameCursor(a, b, path) &&
             !DERIVED_PATHS.some((pattern) => pattern.test(path))
         ) {
             differences.push(

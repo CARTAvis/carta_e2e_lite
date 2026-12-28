@@ -2,6 +2,7 @@ import { expect, test, type Page, type WebSocketRoute } from '../fixtures';
 import {
     activate,
     checkMap,
+    clickGenerate,
     control,
     generate,
     getFrames,
@@ -207,7 +208,7 @@ test.describe('Backend Connection', () => {
         const [temporary] = await generate(page, ['0']);
         await activate(page, 'cube.fits');
         fault.holdMoments(true);
-        await control(page, 'generate-button').click();
+        await clickGenerate(page);
         await expect.poll(fault.held).toBe(1);
         const progress = page.getByRole('dialog', {
             name: /Generating moments/,
