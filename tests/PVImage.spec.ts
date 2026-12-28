@@ -22,6 +22,7 @@ import {
     rebinZInput,
     spectralFromInput,
     spectralToInput,
+    waitForPaint,
 } from '../utilities';
 
 type Point = {
@@ -965,6 +966,30 @@ test.describe('PV Preview', () => {
         });
     }
 
+    test('Contour source follows a PV preview when relocked', async ({
+        page,
+    }) => {
+        await previewButton(page).click();
+        await expect(previewWidget(page)).toBeVisible();
+        const sources = () =>
+            page.evaluate(() => {
+                const app = (window as any).app;
+                return [app.activeFrame?.id, app.contourDataSource?.id];
+            });
+        await expect.poll(sources).toEqual([-2, 0]);
+        await page.getByTestId('contour-dialog-button').click();
+        const source = page.getByTestId('contour-data-source-dropdown');
+        await expect(source).toHaveValue('0');
+        const lock = page.locator('.source-menu .lock-button');
+        await lock.click();
+        await lock.click();
+        await expect.poll(sources).toEqual([-2, -2]);
+        await expect(source).toHaveValue('-2');
+        await source.selectOption('0');
+        await expect.poll(sources).toEqual([0, 0]);
+        await expect(source.locator('option')).toHaveCount(1);
+    });
+
     test('Start, move, close and reopen a PV preview', async ({ page }) => {
         // Start preview
         await previewButton(page).click();
@@ -1004,6 +1029,79 @@ test.describe('PV Preview', () => {
         // Re-open preview
         await previewButton(page).click();
         await expect(preview).toBeVisible({ timeout: 10_000 });
+    });
+
+    test('Region List follows the cursor in the preview', async ({ page }) => {
+        await previewButton(page).click();
+        const preview = previewWidget(page);
+        await expect(preview).toBeVisible({ timeout: 30_000 });
+        // Opening the preview puts it in front, so the Region List lists its regions.
+        await expect
+            .poll(() =>
+                page.evaluate(() => (window as any).app.activeFrame?.isPreview),
+            )
+            .toBe(true);
+        await page.getByTestId('region-list-0-header-title').click();
+        const cursorRow = page
+            .getByTestId('region-list-table')
+            .getByTestId('region-list-table-row-1');
+        await expect(cursorRow).toBeVisible();
+        const list = page.getByTestId('region-list-table');
+        await expect(list.getByText('Center', { exact: true })).toBeVisible();
+
+        const cursor = () =>
+            page.evaluate(() => {
+                const frame = (window as any).app.activeFrame;
+                const { posImageSpace, infoWCS } = frame.cursorInfo;
+                const { x, y } = frame.regionSet.regions[0].center;
+                return {
+                    hovered: {
+                        x: Math.round(posImageSpace.x),
+                        y: Math.round(posImageSpace.y),
+                    },
+                    center: { x, y },
+                    wcs: { x: infoWCS.x, y: infoWCS.y },
+                };
+            });
+        const infoBar = preview.getByTestId('viewer-cursor-info-bar');
+        const stage = preview.locator(
+            '.region-stage > .konvajs-content > canvas',
+        );
+        const box = (await stage.boundingBox())!;
+        let previous = await cursor();
+        // The preview is a few pixels wide, so the mouse moves along the spectral axis only.
+        for (const fy of [0.3, 0.6]) {
+            await stage.hover({
+                position: { x: box.width * 0.3, y: box.height * fy },
+            });
+            await expect
+                .poll(() => cursor().then((c) => c.hovered))
+                .not.toEqual(previous.hovered);
+            const current = await cursor();
+            expect(current.center).toEqual(current.hovered);
+            expect(current.wcs.y).not.toBe(previous.wcs.y);
+            // The Region List shows the same world coordinates as the bar under the preview.
+            await expect(infoBar).toContainText(
+                `WCS: (${current.wcs.x}, ${current.wcs.y})`,
+            );
+            await expect(cursorRow).toContainText(
+                `${current.wcs.x}${current.wcs.y}`,
+            );
+            previous = current;
+        }
+
+        // Move twice and leave the preview within one cursor throttle interval.
+        // Keep the preview active so its last position stays visible in the list.
+        await page.evaluate(() => {
+            const app = (window as any).app;
+            const frame = app.activeFrame;
+            frame.setCursorPosition({ x: 0, y: 12 });
+            frame.setCursorPosition({ x: 0, y: 17 });
+            app.setHoveredFrame(app.frames[0]);
+        });
+        const last = await cursor();
+        expect(last.center).toEqual({ x: 0, y: 17 });
+        await expect(cursorRow).toContainText(`${last.wcs.x}${last.wcs.y}`);
     });
 
     test('Restarted preview applies width and axes order', async ({ page }) => {
@@ -1275,5 +1373,309 @@ test.describe('PV Preview', () => {
             .toBe(true);
 
         await expect(preview).toBeVisible();
+    });
+
+    test('PV preview renders all slices without repeating adjacent pixels', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+
+        const verifyPreviewPixels = async (
+            expectedWidth: number,
+            expectedHeight: number,
+            label: string,
+        ) => {
+            await expect(rebinXyInput(page)).toHaveValue('1');
+            await expect(rebinZInput(page)).toHaveValue('1');
+            await previewButton(page).click();
+            const preview = previewWidget(page);
+            await expect(preview).toBeVisible({ timeout: 30_000 });
+
+            await expect
+                .poll(() =>
+                    page.evaluate(() => {
+                        const frame = Array.from(
+                            (window as any).app.previewFrames.values(),
+                        )[0] as any;
+                        if (!frame?.previewPVRasterData) return null;
+                        const { width, height } =
+                            frame.frameInfo.fileInfoExtended;
+                        return [
+                            width,
+                            height,
+                            frame.previewPVRasterData.length,
+                        ];
+                    }),
+                )
+                .toEqual([
+                    expectedWidth,
+                    expectedHeight,
+                    expectedWidth * expectedHeight,
+                ]);
+
+            // Switch to linear grayscale so every rendered pixel maps directly
+            // from previewPVRasterData using [scaleMinVal, scaleMaxVal].
+            await page.evaluate(() => {
+                const frame = Array.from(
+                    (window as any).app.previewFrames.values(),
+                )[0] as any;
+                frame.renderConfig.setColorMap('gray');
+                frame.renderConfig.setScaling(0);
+                frame.renderConfig.setContrast(1);
+                frame.renderConfig.setBias(0);
+                frame.renderConfig.setInverted(false);
+            });
+            await expect
+                .poll(() =>
+                    page.evaluate(() => {
+                        const c = document.querySelector(
+                            '.pv-preview-widget #raster-canvas',
+                        ) as HTMLCanvasElement | null;
+                        if (!c) return false;
+                        const d = c
+                            .getContext('2d')!
+                            .getImageData(
+                                Math.floor(c.width / 2),
+                                Math.floor(c.height / 2),
+                                1,
+                                1,
+                            ).data;
+                        return d[3] === 255 && d[0] === d[1] && d[1] === d[2];
+                    }),
+                )
+                .toBe(true);
+            await waitForPaint(page);
+
+            const result = await page.evaluate(() => {
+                const app = (window as any).app;
+                const frame = Array.from(app.previewFrames.values())[0] as any;
+                const canvas = document.querySelector(
+                    '.pv-preview-widget #raster-canvas',
+                ) as HTMLCanvasElement | null;
+                if (!canvas) {
+                    throw new Error('PV preview raster canvas not found');
+                }
+                const ctx = canvas.getContext('2d');
+                if (!ctx) {
+                    throw new Error('PV preview canvas has no 2D context');
+                }
+
+                const w = frame.frameInfo.fileInfoExtended.width;
+                const h = frame.frameInfo.fileInfoExtended.height;
+                const data = frame.previewPVRasterData as Float32Array;
+                const minVal = frame.renderConfig.scaleMinVal;
+                const maxVal = frame.renderConfig.scaleMaxVal;
+                const range = maxVal - minVal;
+                if (!Number.isFinite(range) || range <= 0) {
+                    throw new Error(
+                        `Invalid grayscale range [${minVal}, ${maxVal}]`,
+                    );
+                }
+                const view = frame.requiredFrameView;
+                const zoomX = frame.effectiveZoomLevel.x;
+                const zoomY = frame.effectiveZoomLevel.y;
+                const aspect = frame.aspectRatio;
+                const img = ctx.getImageData(
+                    0,
+                    0,
+                    canvas.width,
+                    canvas.height,
+                ).data;
+
+                // PV preview is stretched to the view; vertex_shader_raster.glsl
+                // applies uPixelAspectRatio on X while effectiveZoomLevel is in
+                // physical canvas pixels.
+                const sampleRgb = (ix: number, iy: number) => {
+                    const px = Math.floor((ix - view.xMin) * zoomX * aspect);
+                    const py = Math.floor(
+                        canvas.height - (iy - view.yMin) * zoomY,
+                    );
+                    if (
+                        px < 0 ||
+                        py < 0 ||
+                        px >= canvas.width ||
+                        py >= canvas.height
+                    ) {
+                        throw new Error(
+                            `Preview pixel (${ix}, ${iy}) falls outside the canvas at (${px}, ${py})`,
+                        );
+                    }
+                    const offset = (py * canvas.width + px) * 4;
+                    return [
+                        img[offset],
+                        img[offset + 1],
+                        img[offset + 2],
+                        img[offset + 3],
+                    ];
+                };
+
+                const expectedGray = (val: number) => {
+                    const norm = Math.min(
+                        1,
+                        Math.max(0, (val - minVal) / range),
+                    );
+                    return Math.round(norm * 255);
+                };
+
+                const mismatches: Array<{
+                    x: number;
+                    y: number;
+                    expected: number;
+                    actual: number[];
+                }> = [];
+                let checkedPixels = 0;
+
+                const renderedGray = (ix: number, iy: number) => {
+                    return sampleRgb(ix, iy)[0];
+                };
+
+                for (let iy = 0; iy < h; iy++) {
+                    for (let ix = 0; ix < w; ix++) {
+                        const val = data[iy * w + ix];
+                        const rgb = sampleRgb(ix, iy);
+                        if (!Number.isFinite(val)) continue;
+                        checkedPixels++;
+                        const expected = expectedGray(val);
+                        // 8-bit grayscale colormap LUT quantization allows <= 3 LSB error
+                        if (
+                            rgb[3] !== 255 ||
+                            rgb
+                                .slice(0, 3)
+                                .some(
+                                    (channel) =>
+                                        Math.abs(channel - expected) > 3,
+                                )
+                        ) {
+                            mismatches.push({
+                                x: ix,
+                                y: iy,
+                                expected,
+                                actual: rgb,
+                            });
+                        }
+                    }
+                }
+
+                // Check for repeated adjacent rows (Y) and columns (X) where
+                // the underlying data differs clearly (> 5 grayscale levels).
+                const repeatedRows: number[] = [];
+                for (let iy = 1; iy < h; iy++) {
+                    let dataDiffers = false;
+                    let maxRenderedDiff = 0;
+                    for (let ix = 0; ix < w; ix++) {
+                        const vCurr = data[iy * w + ix];
+                        const vPrev = data[(iy - 1) * w + ix];
+                        if (!Number.isFinite(vCurr) || !Number.isFinite(vPrev))
+                            continue;
+                        if (
+                            Math.abs(
+                                expectedGray(vCurr) - expectedGray(vPrev),
+                            ) > 5
+                        ) {
+                            dataDiffers = true;
+                        }
+                        const gCurr = renderedGray(ix, iy);
+                        const gPrev = renderedGray(ix, iy - 1);
+                        maxRenderedDiff = Math.max(
+                            maxRenderedDiff,
+                            Math.abs(gCurr - gPrev),
+                        );
+                    }
+                    if (dataDiffers && maxRenderedDiff === 0) {
+                        repeatedRows.push(iy);
+                    }
+                }
+
+                const repeatedCols: number[] = [];
+                for (let ix = 1; ix < w; ix++) {
+                    let dataDiffers = false;
+                    let maxRenderedDiff = 0;
+                    for (let iy = 0; iy < h; iy++) {
+                        const vCurr = data[iy * w + ix];
+                        const vPrev = data[iy * w + (ix - 1)];
+                        if (!Number.isFinite(vCurr) || !Number.isFinite(vPrev))
+                            continue;
+                        if (
+                            Math.abs(
+                                expectedGray(vCurr) - expectedGray(vPrev),
+                            ) > 5
+                        ) {
+                            dataDiffers = true;
+                        }
+                        const gCurr = renderedGray(ix, iy);
+                        const gPrev = renderedGray(ix - 1, iy);
+                        maxRenderedDiff = Math.max(
+                            maxRenderedDiff,
+                            Math.abs(gCurr - gPrev),
+                        );
+                    }
+                    if (dataDiffers && maxRenderedDiff === 0) {
+                        repeatedCols.push(ix);
+                    }
+                }
+
+                return {
+                    checkedPixels,
+                    mismatchCount: mismatches.length,
+                    firstMismatches: mismatches.slice(0, 12),
+                    repeatedRows,
+                    repeatedCols,
+                };
+            });
+
+            expect(result.checkedPixels, label).toBeGreaterThan(0);
+            expect(result.repeatedRows, `${label} repeated rows`).toEqual([]);
+            expect(result.repeatedCols, `${label} repeated cols`).toEqual([]);
+            expect(
+                result.mismatchCount,
+                `${label} mismatches: ${JSON.stringify(result.firstMismatches)}`,
+            ).toBe(0);
+        };
+
+        // 1. 110-channel cube (default orientation: height === 110)
+        // HD163296_13CO_2-1_subimage.fits, Region 1, and PV Generator are set up by beforeEach.
+        await page.evaluate(() => {
+            const frame = (window as any).app.activeFrame;
+            const line = frame.regionSet.regions.find(
+                (region: any) => region.regionType === 1,
+            );
+            if (!line)
+                throw new Error('Expected Region 1 line from beforeEach');
+            line.setControlPoints([
+                { x: 15, y: 45 },
+                { x: 75, y: 45 },
+            ]);
+        });
+        await verifyPreviewPixels(61, 110, 'HD163296 110ch default');
+
+        await previewCloseBtn(page).click();
+        await expect(previewWidget(page)).toBeHidden({ timeout: 5000 });
+
+        // 2. 25-channel cube (default 115x25 and transposed 25x115)
+        await carta.loadImage('M17_SWex.fits');
+        await expect
+            .poll(async () => (await getFrames(page))[0]?.filename)
+            .toBe('M17_SWex.fits');
+        await page.evaluate(async () => {
+            await (
+                window as unknown as CartaWindow
+            ).app.activeFrame.regionSet.addRegionAsync(1, [
+                { x: 30, y: 88 },
+                { x: 145, y: 88 },
+            ]);
+        });
+        await carta.selectMenuItem('Widgets', 'PV Generator');
+        await pvCutDropdown(page).selectOption({ label: 'Region 1' });
+        await verifyPreviewPixels(115, 25, 'M17_SWex 25ch default');
+
+        await previewCloseBtn(page).click();
+        await expect(previewWidget(page)).toBeHidden({ timeout: 5000 });
+        await axesOrderSelect(page).selectOption(
+            'X-axis: Spectral, Y-axis: Spatial',
+        );
+        await expect(axesOrderSelect(page)).toHaveValue(
+            'X-axis: Spectral, Y-axis: Spatial',
+        );
+        await verifyPreviewPixels(25, 115, 'M17_SWex 25ch transposed');
     });
 });
