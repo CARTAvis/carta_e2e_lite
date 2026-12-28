@@ -690,7 +690,7 @@ test.describe('Workspace write-back', () => {
     test('W7b | Save changes saves every new location when no other save came between, and the workspace then opens without Locate (control)', async ({
         page,
         cartaBackend,
-    }, info) => {
+    }) => {
         const [name] = register(`${prefix()}-all`);
         await saveWithMissing(page, cartaBackend, name, 2);
         await newSession(page);
@@ -700,9 +700,19 @@ test.describe('Workspace write-back', () => {
         const save = dialog.getByTestId('workspace-info-save-button');
         await save.click();
         await expect(save).toBeHidden();
-        await waitForChecks(page);
-        const rows = await fileRows(page);
-        await info.attach('rows-after-save', { body: rows.join('\n') });
+        // The dialog that saved the files finds them after the write. It closes the group when no
+        // file is missing, so open the group again.
+        const images = dialog.getByTestId('workspace-info-images');
+        await expect(images).toContainText('All found');
+        await expect.poll(() => fileRows(page)).toEqual([]);
+        await images.click();
+        await expect
+            .poll(() => fileRows(page))
+            .toEqual([
+                'blend-red.fits Found',
+                'blend-green.fits Found',
+                'blend-blue.fits Found',
+            ]);
         const after = stored(cartaBackend.home, name);
         expect([sourceOf(after, 0), sourceOf(after, 1)]).toEqual([
             { directory: FIXTURES, filename: 'blend-red.fits' },
@@ -713,13 +723,6 @@ test.describe('Workspace write-back', () => {
         await expect(
             workspaceDialog(page).getByTestId('workspace-info-locate-button'),
         ).toHaveCount(0);
-
-        // The dialog that saved the files found them after the write.
-        expect(rows).toEqual([
-            'blend-red.fits Found',
-            'blend-green.fits Found',
-            'blend-blue.fits Found',
-        ]);
     });
 
     test('W7b | Save changes writes nothing and claims no success when every new location is outdated', async ({

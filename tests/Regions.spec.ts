@@ -212,7 +212,10 @@ test.describe('Regions', () => {
         await expect.poll(async () => (await region()).width).toBe(80);
 
         await page.getByTestId('region-dialog-header-close-button').click();
-        await expect(viewer).toHaveScreenshot('region-edited.png');
+        await expect(viewer).toHaveScreenshot('region-edited.png', {
+            // The anti-aliasing of text differs a little between machines.
+            maxDiffPixels: 5,
+        });
         await expect(plot).toHaveScreenshot('region-profile-edited.png', {
             maxDiffPixelRatio: 0.02,
         });

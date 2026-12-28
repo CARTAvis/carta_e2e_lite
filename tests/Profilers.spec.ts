@@ -1059,6 +1059,9 @@ test.describe('Spectral Profilers', () => {
             - tab "Moments"
             - tab "Fitting"
           `);
+        // The tooltip of the smoothing button would cover the next button.
+        await page.mouse.move(5, 1000);
+        await expect(page.locator('.bp6-tooltip')).toHaveCount(0);
         await page
             .getByTestId('spectral-profiler-1-content')
             .getByTestId('moment-generator-button')
@@ -1655,9 +1658,10 @@ test.describe('Spectral Profilers', () => {
         await expect(
             page.getByTestId('profile-fitting-fit-button'),
         ).toBeEnabled();
-        await carta.screenShot(
-            spectralProfileCanvas,
+        await expect(spectralProfileCanvas).toHaveScreenshot(
             'HD163296_13CO_2-1_subimage_spectral_profile_fitting_auto_detection.png',
+            // The anti-aliasing of text differs a little between machines.
+            { maxDiffPixels: 5 },
         );
         const fwhmInput = page.getByTestId('profile-fitting-fwhm-input');
         const detectedFwhm = await fwhmInput.inputValue();
@@ -1683,9 +1687,9 @@ test.describe('Spectral Profilers', () => {
         await expect(page.getByTestId('profile-fitting-result')).toContainText(
             'FWHM =',
         );
-        await carta.screenShot(
-            spectralProfileCanvas,
+        await expect(spectralProfileCanvas).toHaveScreenshot(
             'HD163296_13CO_2-1_subimage_spectral_profile_fitting1.png',
+            { maxDiffPixels: 5 },
         );
         await expect(page.getByLabel('Fitting')).toMatchAriaSnapshot(`
           - button "Reset"
@@ -1712,9 +1716,9 @@ test.describe('Spectral Profilers', () => {
         await expect(page.getByTestId('profile-fitting-result')).toContainText(
             'Component #1 Center =',
         );
-        await carta.screenShot(
-            spectralProfileCanvas,
+        await expect(spectralProfileCanvas).toHaveScreenshot(
             'HD163296_13CO_2-1_subimage_spectral_profile_fitting2.png',
+            { maxDiffPixels: 5 },
         );
 
         await page.getByTestId('profile-fitting-reset-button').click();

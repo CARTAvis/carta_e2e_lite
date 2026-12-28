@@ -546,6 +546,7 @@ test.describe('Offset Coordinate Grids', () => {
         expect(poleOffset(moved, 4, 15).lon).toBeCloseTo(0, 1);
         await page.keyboard.press('Escape');
         await settleViewer(page);
+        await expect(page.locator('.bp6-tooltip')).toHaveCount(0);
         await expect(viewer).toHaveScreenshot('offset-pole-grid.png');
 
         // Back to Origin keeps the center; switching it off restores the

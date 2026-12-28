@@ -324,6 +324,8 @@ test.describe('Color Blending', () => {
         await settleViewer(page);
         await expect(page.locator('#raster-canvas').first()).toHaveScreenshot(
             'blend-after-layer-edits.png',
+            // The anti-aliasing of text differs a little between machines.
+            { maxDiffPixels: 5 },
         );
 
         // Hiding the blended raster in the Image List clears the canvas.

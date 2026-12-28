@@ -19,6 +19,7 @@ async function connectionFault(page: Page) {
     let server: WebSocketRoute;
     let blocked = false;
     let holdMoments = false;
+    let holdOpenFile = false;
     let attempts = 0;
     let resumes = 0;
     let held = 0;
@@ -38,9 +39,12 @@ async function connectionFault(page: Page) {
                     Buffer.isBuffer(message) && message.length >= 8
                         ? message.readUInt16LE(0)
                         : undefined;
-                // CARTA EventType: RESUME_SESSION=47, MOMENT_REQUEST=61.
+                // CARTA EventType: OPEN_FILE=4, RESUME_SESSION=47, MOMENT_REQUEST=61.
                 if (event === 47) resumes++;
-                if (event === 61 && holdMoments) {
+                if (
+                    (event === 61 && holdMoments) ||
+                    (event === 4 && holdOpenFile)
+                ) {
                     held++;
                     return;
                 }
@@ -58,6 +62,9 @@ async function connectionFault(page: Page) {
         },
         holdMoments(value: boolean) {
             holdMoments = value;
+        },
+        holdOpenFile(value: boolean) {
+            holdOpenFile = value;
         },
         attempts: () => attempts,
         resumes: () => resumes,
@@ -246,6 +253,81 @@ test.describe('Backend Connection', () => {
         await expect(
             page.locator('.spatial-profiler-widget .profile-plot').first(),
         ).toHaveScreenshot('retried-moment-profile.png');
+    });
+
+    test('The question to reconnect stays when a waiting request fails, and the session works after it', async ({
+        page,
+    }) => {
+        const fault = await connectionFault(page);
+        const carta = await prepareImage(page);
+        await page.getByTestId('rectangle-region-shortcut-button').click();
+        const canvas = page
+            .locator('.region-stage > .konvajs-content > canvas')
+            .first();
+        const box = (await canvas.boundingBox())!;
+        // Around the center, without column 2, which has other values.
+        await canvas.dragTo(canvas, {
+            sourcePosition: { x: box.width * 0.5, y: box.height * 0.5 },
+            targetPosition: { x: box.width * 0.6, y: box.height * 0.7 },
+        });
+        await carta.selectMenuItem('Widgets', 'Statistics Widget');
+        const statistics = page.getByTestId('stats-0-content');
+        await statistics.getByTestId('region-dropdown').selectOption('1');
+        const mean = async () =>
+            Number.parseFloat(
+                await statistics
+                    .getByTestId('statistics-table')
+                    .locator('tbody tr')
+                    .filter({ hasText: /^Mean/ })
+                    .locator('td')
+                    .nth(1)
+                    .innerText(),
+            );
+        await expect.poll(mean).toBeGreaterThan(0);
+        const meanOfChannel2 = await mean();
+
+        // The new image never gets an answer from this connection.
+        fault.holdOpenFile(true);
+        // The File Browser stays open until the image is there, so do not wait for the end.
+        const loading = carta.loadImage('iquv.fits', true).catch(() => {});
+        await expect.poll(fault.held).toBe(1);
+        await loading;
+        fault.disconnect();
+        const isLoading = () =>
+            page.evaluate(() => (window as any).app.isFileLoading);
+        await expect.poll(isLoading).toBe(false);
+        await expect(retryAlert(page)).toHaveCount(1);
+        await expect(retryAlert(page)).toContainText(
+            'disconnected from the server',
+        );
+        expect(await getFrames(page)).toHaveLength(1);
+
+        fault.holdOpenFile(false);
+        await retry(page);
+        await expect.poll(fault.resumes).toBe(1);
+        await resumed(page);
+
+        // The image did not open, so the File Browser is still there.
+        await page
+            .getByTestId('file-browser-dialog-header-close-button')
+            .click();
+        await expect(page.getByTestId('file-browser-dialog')).toBeHidden();
+
+        // The channel and the region get new data. Channel 3 has twice the values of channel 2.
+        await page.getByTestId('animator-next-button').click();
+        await expect.poll(() => pixel(page, 8, 8, true)).toBeCloseTo(12, 5);
+        await expect.poll(mean).toBeCloseTo(2 * meanOfChannel2, 6);
+        await expect
+            .poll(() => renderedPixelRgb(page, 8, 8))
+            .toEqual([255, 255, 255, 255]);
+
+        await carta.loadImage('iquv.fits', true);
+        await expect
+            .poll(async () =>
+                (await getFrames(page)).map((frame) => frame.filename),
+            )
+            .toEqual(['cube.fits', 'iquv.fits']);
+        await expect.poll(() => pixel(page, 8, 8, true)).toBeCloseTo(1.5, 5);
     });
 
     test('An unavailable server keeps Retry usable and recovers when the connection returns', async ({

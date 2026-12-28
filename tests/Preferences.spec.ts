@@ -373,6 +373,8 @@ async function viewer(page: Page, name: string) {
     await expect(page.locator('.image-ratio-popup')).toHaveCSS('opacity', '0');
     await expect(page.getByTestId('viewer-div')).toHaveScreenshot(
         `preferences-${name}.png`,
+        // The anti-aliasing of text differs a little between machines.
+        { maxDiffPixels: 5 },
     );
 }
 
