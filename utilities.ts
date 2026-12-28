@@ -1299,6 +1299,48 @@ export async function waitForSpatialProfile(
 }
 
 /**
+ * Returns the histogram that the first Histogram widget shows, with the channel that it is of, or null.
+ * The session keeps a histogram for each polarization and for each choice of bins and bounds.
+ *
+ * @param file - the image. The active image by default.
+ * @param regionId - the region. The whole image by default.
+ * @param stokes - the index of a Stokes, or the type of a computed polarization. The shown one by default.
+ */
+export async function shownHistogram(
+    page: Page,
+    options: { file?: string; regionId?: number; stokes?: number } = {},
+) {
+    return page.evaluate(({ file, regionId = -1, stokes }) => {
+        const app = (window as any).app;
+        const frame = file
+            ? app.frames.find((f: any) => f.filename === file)
+            : app.activeFrame;
+        const config =
+            app.widgetsStore.histogramWidgets.get(
+                'histogram-0',
+            )?.histogramConfig;
+        const bins = config?.isFixedNumBins ? config.numBins : 'auto';
+        const bounds = config?.isFixedBounds
+            ? `${config.minPix},${config.maxPix}`
+            : 'auto';
+        const shown = app.regionHistograms
+            .get(frame?.frameInfo.fileId)
+            ?.get(regionId)
+            ?.get(`${stokes ?? frame.requiredStokes}|${bins},${bounds}`);
+        const histogram = shown?.histogram;
+        return histogram
+            ? {
+                  channel: shown.channel as number,
+                  bins: Array.from(histogram.bins ?? []) as number[],
+                  firstBinCenter: histogram.firstBinCenter as number,
+                  binWidth: histogram.binWidth as number,
+                  mean: histogram.mean as number,
+              }
+            : null;
+    }, options);
+}
+
+/**
  * Waits until every spectral profile received so far is complete, then for a
  * paint. Spectral profiles stream in: values can be present while progress
  * is still below 1.

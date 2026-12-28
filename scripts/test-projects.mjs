@@ -54,6 +54,7 @@ const testGroups = [
             '**/Matching.spec.ts',
             '**/OutsideSky.spec.ts',
             '**/PVImage.spec.ts',
+            '**/RegionAnalysis.spec.ts',
             '**/RegionFiles.spec.ts',
             '**/Regions.spec.ts',
             '**/Snippets.spec.ts',

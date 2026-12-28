@@ -2356,30 +2356,30 @@ test.describe('Profiler Matching', () => {
             expect(view.y[1]).toBeLessThan(1024);
         }
 
-        // Record every SET_SPATIAL_REQUIREMENTS the frontend sends.
+        // Record every request for the profiles of a point. The only point here is the cursor.
         await page.evaluate(() => {
             const w = window as any;
             const backend = w.app.backendService;
-            const send = backend.setSpatialRequirements.bind(backend);
-            w.spatialRequirements = [];
-            backend.setSpatialRequirements = (message: any) => {
-                w.spatialRequirements.push(
-                    JSON.parse(
-                        JSON.stringify({
-                            fileId: message.fileId,
-                            regionId: message.regionId,
-                            profiles: message.spatialProfiles,
-                        }),
-                    ),
-                );
+            const send = backend.sendRegionAnalysis.bind(backend);
+            w.cursorRequests = [];
+            backend.sendRegionAnalysis = (message: any) => {
+                if (message.point)
+                    w.cursorRequests.push({
+                        fileId: message.plane.fileId,
+                        // Both ends of the range are included.
+                        profiles: message.point.profiles.map((p: any) => ({
+                            coordinate: p.coordinate,
+                            mip: p.mip,
+                            start: p.range?.min,
+                            end: p.range && p.range.max + 1,
+                        })),
+                    });
                 return send(message);
             };
         });
-        const sent = () =>
-            page.evaluate(() => (window as any).spatialRequirements);
-        const cursorRequirements = async (fileId: number) =>
-            (await sent()).filter(
-                (r: any) => r.fileId === fileId && r.regionId === 0,
+        const cursorRequests = async (fileId: number) =>
+            (await page.evaluate(() => (window as any).cursorRequests)).filter(
+                (r: any) => r.fileId === fileId,
             );
 
         const viewer = page.getByTestId('viewer-div');
@@ -2404,7 +2404,7 @@ test.describe('Profiler Matching', () => {
             await expect
                 .poll(
                     async () =>
-                        (await cursorRequirements(view.fileId)).map((r: any) =>
+                        (await cursorRequests(view.fileId)).map((r: any) =>
                             r.profiles
                                 .map((p: any) => ({
                                     coordinate: p.coordinate,
@@ -2428,7 +2428,7 @@ test.describe('Profiler Matching', () => {
         for (const view of views) {
             await expect
                 .poll(async () =>
-                    (await cursorRequirements(view.fileId))
+                    (await cursorRequests(view.fileId))
                         .at(-1)
                         ?.profiles.map((p: any) => [
                             p.mip,

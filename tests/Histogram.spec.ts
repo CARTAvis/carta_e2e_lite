@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '../fixtures';
-import { LayoutName, PlaywrightDevPage } from '../utilities';
+import { LayoutName, PlaywrightDevPage, shownHistogram } from '../utilities';
 
 test('Histogram widget follows the image channel', async ({
     page,
@@ -15,26 +15,17 @@ test('Histogram widget follows the image channel', async ({
     const plot = widget.locator('.histogram-plot');
     await expect(plot).toBeVisible();
 
-    const histogram = () =>
-        page.evaluate(() => {
-            const app = (window as any).app;
-            const frame = app.activeFrame;
-            const data = app.regionHistograms
-                .get(frame.frameInfo.fileId)
-                ?.get(-1)
-                ?.get(frame.requiredStokes)?.histograms;
-            return {
-                channel: frame.channel,
-                binCount: data?.bins?.length,
-                count: data?.bins?.reduce(
-                    (sum: number, n: number) => sum + n,
-                    0,
-                ),
-                firstBinCenter: data?.firstBinCenter,
-                binWidth: data?.binWidth,
-                bins: data?.bins ? Array.from(data.bins) : [],
-            };
-        });
+    const histogram = async () => {
+        const shown = await shownHistogram(page);
+        return {
+            channel: shown?.channel,
+            binCount: shown?.bins.length ?? 0,
+            count: shown?.bins.reduce((sum, n) => sum + n, 0),
+            firstBinCenter: shown?.firstBinCenter ?? NaN,
+            binWidth: shown?.binWidth ?? NaN,
+            bins: shown?.bins ?? [],
+        };
+    };
     const checkBins = async (scale: number) => {
         const data = await histogram();
         expect(data.binWidth).toBeGreaterThan(0);
@@ -153,16 +144,7 @@ async function openRegressionHistogram(page: Page) {
     const plot = page.locator('.histogram-widget .histogram-plot');
     await expect(plot.locator('canvas[role="img"]')).toBeVisible();
     await expect
-        .poll(() =>
-            page.evaluate(() => {
-                const app = (window as any).app;
-                return app.regionHistograms
-                    .get(app.activeFrame.frameInfo.fileId)
-                    ?.get(-1)
-                    ?.get(app.activeFrame.requiredStokes)?.histograms?.bins
-                    ?.length;
-            }),
-        )
+        .poll(() => shownHistogram(page).then((h) => h?.bins.length))
         .toBe(16);
     return { carta, plot };
 }
@@ -325,15 +307,7 @@ test('Histogram mean/RMS markers render vertically, export, refresh and hide', a
     await page.getByTestId('animator-0-header-title').click();
     await page.getByTestId('animator-last-button').click();
     await expect
-        .poll(() =>
-            page.evaluate(() => {
-                const app = (window as any).app;
-                return app.regionHistograms
-                    .get(app.activeFrame.frameInfo.fileId)
-                    ?.get(-1)
-                    ?.get(app.activeFrame.requiredStokes)?.histograms?.mean;
-            }),
-        )
+        .poll(() => shownHistogram(page).then((h) => h?.mean))
         .toBeGreaterThan(10);
     await expect
         .poll(() => greenHistogramMarkers(page).then((value) => value.count))
@@ -371,18 +345,11 @@ test('Histogram exports zero-centered and single selected bins', async ({
     });
     await expect
         .poll(() =>
-            page.evaluate(() => {
-                const app = (window as any).app;
-                const histogram = app.regionHistograms
-                    .get(app.activeFrame.frameInfo.fileId)
-                    ?.get(-1)
-                    ?.get(app.activeFrame.requiredStokes)?.histograms;
-                return {
-                    center: histogram?.firstBinCenter,
-                    width: histogram?.binWidth,
-                    bins: histogram?.bins?.length,
-                };
-            }),
+            shownHistogram(page).then((h) => ({
+                center: h?.firstBinCenter,
+                width: h?.binWidth,
+                bins: h?.bins.length,
+            })),
         )
         .toEqual({ center: 0, width: 2, bins: 16 });
     const exportRows = async () => {

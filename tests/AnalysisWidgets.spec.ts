@@ -10,7 +10,10 @@ import {
     range,
     renderedPixelRgb,
     waitForChannelHistogram,
+    shownHistogram,
 } from '../utilities';
+import { cancelledIdOf, decodeRegionAnalysis, icdEvent } from './helpers/icd';
+import { backendEvent, BackendGate } from './helpers/workspace';
 
 // Fixture formulas (see test_data/create.mjs and test_data/create-analysis.mjs).
 // cube.fits / stokes-varying.fits: spectrum[z] * (1 + y/16) * stokesFactor,
@@ -67,34 +70,12 @@ function expectHistogram(
     expect(actual.mean).toBeCloseTo(expected.mean, 4);
 }
 
-async function regionHistogram(
+const regionHistogram = (
     page: Page,
     file: string,
     regionId: number,
     stokes: number,
-) {
-    return page.evaluate(
-        ({ file, regionId, stokes }) => {
-            const app = (window as any).app;
-            const frame = app.frames.find((f: any) => f.filename === file);
-            const data = app.regionHistograms
-                .get(frame?.frameInfo.fileId)
-                ?.get(regionId)
-                ?.get(stokes);
-            const h = data?.histograms;
-            return h
-                ? {
-                      channel: data.channel,
-                      bins: Array.from(h.bins as number[]),
-                      firstBinCenter: h.firstBinCenter,
-                      binWidth: h.binWidth,
-                      mean: h.mean,
-                  }
-                : null;
-        },
-        { file, regionId, stokes },
-    );
-}
+) => shownHistogram(page, { file, regionId, stokes });
 
 // What the Histogram widget is currently plotting.
 async function widgetHistogram(page: Page) {
@@ -525,6 +506,65 @@ test.describe('Cube Histograms', () => {
         await chooseHistogram(page, content, 'Per-cube');
         await expect(warning).toBeHidden();
         await expect(mode).toHaveText('Per-cube');
+    });
+
+    test('Cancelling a cube histogram stops its calculation, and a new one completes', async ({
+        page,
+    }) => {
+        const gate = new BackendGate();
+        await gate.install(page);
+        gate.keepBodies(icdEvent.regionAnalysis, icdEvent.cancelRequest);
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('cube.fits');
+        const content = await openRenderConfig(page);
+        const mode = content.getByTestId('histogram-mode-dropdown');
+        const start = async () => {
+            await chooseHistogram(page, content, 'Per-cube');
+            await page
+                .getByRole('alertdialog')
+                .getByRole('button', { name: 'OK' })
+                .click();
+        };
+        gate.arm(backendEvent.regionAnalysisData);
+        await start();
+        const progress = page
+            .locator('.bp6-dialog')
+            .filter({ hasText: 'Calculating cube histogram' });
+        await expect(progress).toBeVisible();
+        await progress.getByRole('button', { name: 'Cancel' }).click();
+        await expect(progress).toBeHidden();
+        await expect(mode).toHaveText('Per-channel');
+        const sent = (event: number) =>
+            gate.traffic.filter(
+                (m) => m.direction === 'sent' && m.event === event,
+            );
+        const requests = sent(icdEvent.regionAnalysis)
+            .map((m) => decodeRegionAnalysis(m.body!))
+            .filter((r) => r.isCube);
+        expect(requests).toHaveLength(1);
+        expect(requests[0].isLive).toBe(false);
+        expect(
+            sent(icdEvent.cancelRequest).map((m) => cancelledIdOf(m.body!)),
+        ).toContain(requests[0].requestId);
+
+        // The answer was already made when the user cancelled. It must not come back.
+        gate.release();
+        const expected = expectedHistogram(
+            pixels(cubeValue, [0, 1, 2, 3, 4]),
+            16,
+        );
+        await page.getByTestId('viewer-div').hover();
+        expect((await renderHistogram(page)).cube).toBe(false);
+
+        await start();
+        await expect(mode).toHaveText('Per-cube');
+        await expect
+            .poll(async () => {
+                const h = await renderHistogram(page);
+                return h.cube && h.progress === 1 ? h.bins : null;
+            })
+            .toEqual(expected.counts);
     });
 
     test('HDF5 cube uses its precomputed channel and cube histograms without a warning', async ({

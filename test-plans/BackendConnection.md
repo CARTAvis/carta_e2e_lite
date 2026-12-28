@@ -1,6 +1,6 @@
 # Backend connection test plan
 
-**Source:** [`tests/BackendConnection.spec.ts`](../tests/BackendConnection.spec.ts) · **Cases:** 5 · **Project:** `test-group5`
+**Source:** [`tests/BackendConnection.spec.ts`](../tests/BackendConnection.spec.ts) · **Cases:** 6 · **Project:** `test-group5`
 
 Use the existing 16×16×5 `cube.fits` fixture. Route only the current page's WebSocket; leave the shared backend running. Click the actual Retry alert rather than reloading the page or calling the reconnect action directly.
 
@@ -11,6 +11,7 @@ Use the existing 16×16×5 `cube.fits` fixture. Route only the current page's We
 | The question to reconnect stays when a waiting request fails, and the session works after it | Draw a rectangle and show its statistics on channel 2. Append `iquv.fits`, hold its request, disconnect. Click Retry, close the File Browser, go to channel 3 and append the image again. | The failed request does not replace the question whether to reconnect, and the image counts as no longer loading. After the resume, (8,8) is 12 K and white, the mean of the region is twice that of channel 2, and the new image opens with 1.5 K at (8,8).                                                                                        |
 | An unavailable server keeps Retry usable and recovers when the connection returns            | Disconnect a loaded channel-2 cube, reject the first reconnect transport, then allow another Retry.                                                                                       | The disconnection warning and enabled Retry button return after the failed attempt. No resume request or duplicate frame is created by that attempt. The next attempt resumes the session; channel navigation requests fresh data, with the same pixel, profile, RGB and PNG checks as the successful reconnect case.                               |
 | Starts, reloads and returns to the page without a permissions policy error                   | Load CARTA, reload, leave the page and go back.                                                                                                                                           | The page connects and pings the backend each time. Chromium logs no `unload` permissions policy error.                                                                                                                                                                                                                                              |
+| Statistics, histogram, spectral and line profiles come back after a reconnect                | Show the results of a rectangle and a line, lose the connection, remove the results from the session and retry. Then show the next channel.                                               | The new session of the backend gives all four results again, and they follow the channel.                                                                                                                                                                                                                                                           |
 
 ## Coverage boundary
 

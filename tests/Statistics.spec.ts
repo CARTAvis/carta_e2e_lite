@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import { test, expect, type Locator, type Page } from '../fixtures';
-import { PlaywrightDevPage, pixel } from '../utilities';
+import { PlaywrightDevPage, pixel, shownHistogram } from '../utilities';
 
 async function checkDerivedStatistics(table: Locator, scale = 1) {
     const samples = Array.from({ length: 256 }, (_, index) => {
@@ -393,21 +393,7 @@ test.describe('Computed polarization statistics', () => {
         // -61.845 deg on the 16 pixels of column 2.
         await carta.selectMenuItem('Widgets', 'Histogram Widget');
         await setPlane('Pangle', 0);
-        const histogram = () =>
-            page.evaluate(() => {
-                const app = (window as any).app;
-                const frame = app.activeFrame;
-                const index = frame.requiredPolarizationIndex;
-                const key =
-                    index >= frame.frameInfo.fileInfoExtended.stokes
-                        ? frame.polarizations[index]
-                        : index;
-                const data = app.regionHistograms
-                    .get(frame.frameInfo.fileId)
-                    ?.get(-1)
-                    ?.get(key)?.histograms;
-                return data ? (Array.from(data.bins) as number[]) : [];
-            });
+        const histogram = async () => (await shownHistogram(page))?.bins ?? [];
         await expect
             .poll(async () => {
                 const bins = await histogram();

@@ -639,7 +639,7 @@ test.describe('Popout Viewer', () => {
         await popup.mouse.down();
         await popup.mouse.move(to.x, to.y, { steps: 5 });
         await popup.mouse.up();
-        // Wait until the backend gives the new region its ID.
+        // Wait until the new region is finished.
         await expect
             .poll(() =>
                 page.evaluate(() => {

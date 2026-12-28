@@ -3519,8 +3519,8 @@ blend.addSelectedFrame(app.frames[1]);
             expect(workspace.files[0].renderConfig).toMatchObject({
                 useCubeHistogram: true,
             });
-            // Hold the histogram answers so the restore is caught waiting for the cube histogram.
-            gate.arm(backendEvent.histogram);
+            // Hold the results of the analyses so the restore is caught waiting for the cube histogram.
+            gate.arm(backendEvent.regionAnalysisData);
             await page.evaluate(() => {
                 (window as any).workspaceLoad = (
                     window as any
@@ -3690,9 +3690,9 @@ blend.addSelectedFrame(app.frames[1]);
             await usePerCube95(page);
             const saved = await renderState(page);
             await save(page, database);
-            // Hold every histogram answer for longer than 60 s. The restore has no time limit, so it
+            // Hold every result of an analysis for longer than 60 s. The restore has no time limit, so it
             // still waits for the cube histogram and does not give up on it.
-            gate.arm(backendEvent.histogram);
+            gate.arm(backendEvent.regionAnalysisData);
             await page.evaluate(() => {
                 (window as any).workspaceLoadDone = false;
                 (window as any).workspaceLoad = (window as any).app
@@ -3733,8 +3733,8 @@ blend.addSelectedFrame(app.frames[1]);
             await usePerCube95(page);
             const saved = await renderState(page);
             await save(page, database);
-            // Hold the histogram answers so the restore waits on the cube histogram until it is skipped.
-            gate.arm(backendEvent.histogram);
+            // Hold the results of the analyses so the restore waits on the cube histogram until it is skipped.
+            gate.arm(backendEvent.regionAnalysisData);
             await page.evaluate(() => {
                 (window as any).workspaceLoad = (
                     window as any
@@ -3786,8 +3786,8 @@ blend.addSelectedFrame(app.frames[1]);
             await load(page, 'stokes-varying.fits');
             await usePerCube95(page);
             await save(page, database);
-            // Hold the histogram answers so the restore waits on the cube histogram until it is cancelled.
-            gate.arm(backendEvent.histogram);
+            // Hold the results of the analyses so the restore waits on the cube histogram until it is cancelled.
+            gate.arm(backendEvent.regionAnalysisData);
             await page.evaluate(() => {
                 (window as any).workspaceLoad = (
                     window as any
@@ -3855,8 +3855,8 @@ blend.addSelectedFrame(app.frames[1]);
                 },
                 { map, widgetId, read: read.toString() },
             ) as Promise<T>;
-        // Add named regions to an image, delete the first so that the IDs have a gap, and wait for the
-        // backend to give every region an ID.
+        // Add named regions to an image, delete the first so that the IDs have a gap, and return the
+        // ID of each region.
         async function addRegions(
             page: Page,
             frameIndex: number,
@@ -4082,34 +4082,10 @@ blend.addSelectedFrame(app.frames[1]);
                 ]),
             ).toEqual(['B', 'Iz']);
 
-            // The restore waits for the backend to number the restored regions before it applies the
-            // layout and binds widgets: until then stats-0 is still the store edited above.
-            await page.evaluate(() => {
-                (window as any).app.widgetsStore.statsWidgets.get(
-                    'stats-0',
-                ).beforeRestore = true;
-            });
-            gate.arm(backendEvent.regionAck);
-            await page.evaluate(() => {
-                (window as any).workspaceLoad = (
-                    window as any
-                ).app.loadWorkspace('roundtrip');
-            });
-            await expect.poll(() => gate.pending).toBe(3);
-            await page.waitForTimeout(1000);
             expect(
-                await page.evaluate(() => {
-                    const app = (window as any).app;
-                    return [
-                        app.isLoadingWorkspace,
-                        app.widgetsStore.statsWidgets.get('stats-0')
-                            ?.beforeRestore,
-                    ];
-                }),
-            ).toEqual([true, true]);
-            gate.release();
-            expect(
-                await page.evaluate(() => (window as any).workspaceLoad),
+                await page.evaluate(() =>
+                    (window as any).app.loadWorkspace('roundtrip'),
+                ),
             ).toBe(true);
 
             expect(

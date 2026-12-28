@@ -920,7 +920,7 @@ test.describe('Workspace snapshot of the image toolbar and online queries', () =
         expect(await shown()).toEqual(before);
     });
 
-    test('Leaves a region that the backend refused out of the saved workspace, and saves the rest', async ({
+    test('Leaves a region that is not finished out of the saved workspace, and saves the rest', async ({
         page,
     }) => {
         await onApp(page, async (app) => {
@@ -934,17 +934,17 @@ test.describe('Workspace snapshot of the image toolbar and online queries', () =
                 0,
                 'Kept',
             );
-            const refused = await regionSet.addRegionAsync(
+            const unfinished = await regionSet.addRegionAsync(
                 3,
                 [
                     { x: 40, y: 40 },
                     { x: 6, y: 6 },
                 ],
                 0,
-                'Refused',
+                'Unfinished',
             );
-            // A region that the backend refused keeps a temporary ID below 0.
-            refused.setRegionId(-5);
+            // A region that the user is still drawing has a temporary ID below 0.
+            unfinished.setRegionId(-5);
         });
         // The Save mode of the Workspace dialog lists the region before the save, with what the user can do.
         await new PlaywrightDevPage(page).selectMenuItem(
@@ -953,8 +953,8 @@ test.describe('Workspace snapshot of the image toolbar and online queries', () =
         );
         const dialog = workspaceDialog(page);
         await expect(dialog.getByTestId('workspace-save-issue')).toHaveText([
-            'Could not save the region "Refused" of catalog-image.fits: the backend has not accepted the region' +
-                'Wait until the backend accepts the region, or delete the region and draw it again',
+            'Could not save the region "Unfinished" of catalog-image.fits: the region is not finished' +
+                'Finish drawing the region, then save the workspace again',
         ]);
         await expect(workspaceSaveButton(dialog)).toHaveText(
             'Save without 1 item',
@@ -973,7 +973,7 @@ test.describe('Workspace snapshot of the image toolbar and online queries', () =
             }),
         ).toHaveCount(1);
         expect(await workspaceWarnings(page)).toContain(
-            'Could not save the region "Refused" of catalog-image.fits: the backend has not accepted the region',
+            'Could not save the region "Unfinished" of catalog-image.fits: the region is not finished',
         );
     });
 
@@ -2060,16 +2060,16 @@ test.describe('Workspace snapshot of generated images, panels and settings', () 
         page,
     }) => {
         await onApp(page, async (app) => {
-            const refused = await app.activeFrame.regionSet.addRegionAsync(
+            const unfinished = await app.activeFrame.regionSet.addRegionAsync(
                 3,
                 [
                     { x: 40, y: 40 },
                     { x: 6, y: 6 },
                 ],
                 0,
-                'Refused',
+                'Unfinished',
             );
-            refused.setRegionId(-5);
+            unfinished.setRegionId(-5);
         });
         await new PlaywrightDevPage(page).selectMenuItem(
             'File',
@@ -2081,7 +2081,7 @@ test.describe('Workspace snapshot of generated images, panels and settings', () 
             const regionSet = app.activeFrame.regionSet;
             regionSet.deleteRegion(
                 regionSet.regions.find(
-                    (region: any) => region.name === 'Refused',
+                    (region: any) => region.name === 'Unfinished',
                 ),
             );
         });

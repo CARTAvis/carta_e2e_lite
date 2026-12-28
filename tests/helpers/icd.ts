@@ -14,6 +14,8 @@ export const icdEvent = {
     pvPreviewImage: 1007,
     fittingCalculation: 1008,
     fittingCalculationAck: 1009,
+    regionAnalysis: 1010,
+    regionAnalysisData: 1011,
 } as const;
 
 /** The error codes of an `Outcome`. */
@@ -171,3 +173,55 @@ export function decodeMomentCalculation(message: Buffer) {
         restFreq: request.has(6) ? request.double(6) : undefined,
     };
 }
+
+/** Reads an `ImagePlane`. */
+function decodePlane(plane: DecodedMessage) {
+    const stokes = plane.message(3);
+    return {
+        fileId: plane.int(1),
+        channel: plane.int(2),
+        stokes: stokes.has(2)
+            ? { computed: stokes.int(2) }
+            : { index: stokes.int(1) },
+    };
+}
+
+/** The calculations that a REGION_ANALYSIS can ask for, by the field that holds their settings. */
+const analysisKinds = {
+    7: 'statistics',
+    8: 'quantiles',
+    9: 'spectrum',
+    10: 'quantileSpectrum',
+    11: 'histogram',
+    12: 'point',
+} as const;
+export type AnalysisKind = (typeof analysisKinds)[keyof typeof analysisKinds];
+
+/** Reads what the tests check of a REGION_ANALYSIS. */
+export function decodeRegionAnalysis(message: Buffer) {
+    const request = decodeMessage(message);
+    const kind = Object.entries(analysisKinds).find(([number]) =>
+        request.has(Number(number)),
+    );
+    return {
+        requestId: requestIdOf(message),
+        analysisId: request.int(1),
+        plane: decodePlane(request.message(2)),
+        region: request.has(3)
+            ? decodeRegionShape(request.message(3))
+            : undefined,
+        isLive: request.int(4) === 1,
+        isFollowingStokes: request.int(5) === 1,
+        isDraft: request.int(6) === 1,
+        kind: kind?.[1] as AnalysisKind | undefined,
+        isCube: request.message(11).int(1) === 1,
+    };
+}
+
+/** The request that a CANCEL_REQUEST names. */
+export const cancelledIdOf = (message: Buffer) =>
+    message.readUInt32LE(HEADER_LENGTH + 1);
+
+/** The file ID of the plane of a REGION_ANALYSIS_DATA. */
+export const fileIdOfResult = (message: Buffer) =>
+    decodePlane(decodeMessage(message).message(1)).fileId;

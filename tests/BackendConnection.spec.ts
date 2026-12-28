@@ -330,6 +330,111 @@ test.describe('Backend Connection', () => {
         await expect.poll(() => pixel(page, 8, 8, true)).toBeCloseTo(1.5, 5);
     });
 
+    test('Statistics, histogram, spectral and line profiles come back after a reconnect', async ({
+        page,
+    }) => {
+        const fault = await connectionFault(page);
+        const carta = await prepareImage(page);
+        const [box, line] = await page.evaluate(async () => {
+            const { regionSet } = (window as any).app.activeFrame;
+            const box = await regionSet.addRegionAsync(3, [
+                { x: 10, y: 4 },
+                { x: 4.5, y: 4.5 },
+            ]);
+            const line = await regionSet.addRegionAsync(1, [
+                { x: 5, y: 8 },
+                { x: 9, y: 8 },
+            ]);
+            regionSet.setFocusedRegion(box);
+            return [box.regionId, line.regionId] as number[];
+        });
+        await page
+            .getByTestId('spatial-profiler-0-content')
+            .getByTestId('region-dropdown')
+            .selectOption(String(line));
+        await carta.selectMenuItem('Widgets', 'Statistics Widget');
+        await page
+            .getByTestId('stats-0-content')
+            .getByTestId('region-dropdown')
+            .selectOption(String(box));
+        await carta.selectMenuItem('Widgets', 'Histogram Widget');
+        await page
+            .locator('.histogram-widget')
+            .getByTestId('region-dropdown')
+            .selectOption(String(box));
+        await page.locator('#SpectralProfilerButton').click();
+
+        /** What the session has of the regions. The values of a channel z are 2^z (1 + y / 16). */
+        const results = () =>
+            page.evaluate(
+                ({ box, line }) => {
+                    const app = (window as any).app;
+                    const first = (map: any) => [...(map?.values() ?? [])][0];
+                    const statistics = first(app.regionStats.get(0)?.get(box));
+                    const histogram = first(
+                        app.regionHistograms.get(0)?.get(box),
+                    );
+                    const spectrum = first(
+                        first(app.spectralProfiles.get(0)?.get(box)?.profiles),
+                    );
+                    const profile = first(
+                        app.spatialProfiles.get(`0-${line}`)?.profiles,
+                    );
+                    const rounded = (values: any) =>
+                        Array.from(values ?? [], (v: any) =>
+                            Number(v.toFixed(5)),
+                        );
+                    return {
+                        statistics: [
+                            statistics?.channel,
+                            // CARTA.StatsType.Mean
+                            statistics?.statistics.find(
+                                (s: any) => s.statsType === 4,
+                            )?.value,
+                        ],
+                        histogram: [
+                            histogram?.channel,
+                            histogram?.histogram.bins.reduce(
+                                (a: number, b: number) => a + b,
+                                0,
+                            ),
+                        ],
+                        spectrum:
+                            spectrum?.progress === 1
+                                ? rounded(spectrum.values)
+                                : null,
+                        profile: rounded(profile?.values),
+                    };
+                },
+                { box, line },
+            );
+        const expected = (channel: number) => ({
+            // The rows 2 to 6, so the mean is that of row 4.
+            statistics: [channel, 2 ** channel * 1.25],
+            histogram: [channel, 25],
+            spectrum: [1.25, 2.5, 5, 10, 20],
+            profile: Array(5).fill(2 ** channel * 1.5),
+        });
+        await expect.poll(results).toEqual(expected(2));
+
+        fault.disconnect();
+        await expect(retryAlert(page)).toBeVisible();
+        // Without the earlier results, only new ones can be shown.
+        await page.evaluate(() => {
+            const app = (window as any).app;
+            app.regionStats.clear();
+            app.regionHistograms.clear();
+            app.spectralProfiles.clear();
+            app.spatialProfiles.clear();
+        });
+        await retry(page);
+        await expect.poll(fault.resumes).toBe(1);
+        await resumed(page);
+        await expect.poll(results).toEqual(expected(2));
+        await page.getByTestId('animator-next-button').click();
+        await expect.poll(results).toEqual(expected(3));
+    });
+
     test('An unavailable server keeps Retry usable and recovers when the connection returns', async ({
         page,
     }) => {

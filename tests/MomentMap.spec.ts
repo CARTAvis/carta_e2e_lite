@@ -32,6 +32,7 @@ import {
     recordedPoints,
     type RegionChange,
 } from './helpers/heldRequest';
+import { eventOf, fileIdOfResult, icdEvent } from './helpers/icd';
 import { BackendGate, frontendEvent } from './helpers/workspace';
 
 const MOMENT_TIMEOUT_MS = 90_000;
@@ -897,9 +898,8 @@ test.describe('Injected Failures', () => {
             true,
             'Known defect: SpectralProfilerComponent.tsx:84-91 clears isStreamingData only when the plotted profile has a finite progress. A cursor update resets the progress to 0 (RegionStore.ts:924-926, SpectralProfileStore.ts:26-34); if the image is replaced before its profile arrives, the new image has no profile and Generate stays disabled.',
         );
-        // Drop SPECTRAL_PROFILE_DATA (26) of the first image (file ID 0) so its
-        // cursor profile stays pending. Protobuf omits a file ID of 0, so its
-        // body does not start with the file_id tag (0x0d).
+        // Drop the results of the analyses of the first image (file ID 0), so its
+        // cursor profile stays pending.
         let hold = false;
         await page.routeWebSocket(
             new RegExp(`localhost:${new URL(baseURL!).port}/`),
@@ -911,9 +911,8 @@ test.describe('Injected Failures', () => {
                         : Buffer.from(message);
                     if (
                         hold &&
-                        bytes.length >= 8 &&
-                        bytes.readUInt16LE(0) === 26 &&
-                        (bytes[8] !== 0x0d || bytes.readInt32LE(9) === 0)
+                        eventOf(bytes) === icdEvent.regionAnalysisData &&
+                        fileIdOfResult(bytes) === 0
                     )
                         return;
                     ws.send(message);
