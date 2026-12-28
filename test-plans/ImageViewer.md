@@ -1,6 +1,6 @@
 # ImageViewer test plan
 
-**Source:** [`tests/ImageViewer.spec.ts`](../tests/ImageViewer.spec.ts) · **Cases:** 34
+**Source:** [`tests/ImageViewer.spec.ts`](../tests/ImageViewer.spec.ts) · **Cases:** 38
 
 Viewer controls, settings, layouts and raster appearance.
 
@@ -45,6 +45,12 @@ Viewer controls, settings, layouts and raster appearance.
 | Image viewer settings: beam                                             | Set a solid dark beam with width 5 and offsets (10,30), then hide it.                                                                               | Store values match edits; visible beam contains RGB (37,42,49), hiding removes the beam canvas, and both viewer PNGs match the current settings dialog.                                                                                                                   |
 | Raster configuration                                                    | Change channel, scaling, percentile, alpha/gamma, colormap/inversion, bias/contrast and reset controls.                                             | Selected colormap and sampled raster pixels must change before capture; bias/contrast resets restore 0/1. Raster, histogram, bias/contrast board and colorbar PNGs match each rendering mode.                                                                             |
 
+## Colorbar unit
+
+| Case                 | Interaction                                        | Expected result                          |
+| -------------------- | -------------------------------------------------- | ---------------------------------------- |
+| Image without a unit | Hover over the colorbar of `minimal_header1.fits`. | The text shows the value without a unit. |
+
 ## Run
 
 ```sh
@@ -76,3 +82,11 @@ Pure coordinate-transform and zoom arithmetic tests remain in the frontend unit 
 | Mixed axes after unequal zoom | Load the PV and rotated-cube fixtures, zoom only one axis, and open Numbers settings.                                                                                      | WCS numeric/formatted coordinates for a fixed image point remain unchanged. Unsupported custom format/precision controls stay disabled. Verify opaque white RGB under clipping and compare viewer PNGs with normal scaling.                                                                                                                                                                          |
 
 These cases exercise mounted UI conversion and rendering; coordinate parser syntax matrices remain covered by frontend unit tests.
+
+## Overlay settings shared by the images
+
+| Case                        | Interaction                                                                                                                                            | Expected result                                                                                                 |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| Image without WCS           | Show `conv-icrs.fits` in Galactic, append `minimal_header1.fits`, activate each image with the Global settings open, then close the image without WCS. | The system and number formats stay. "Coordinate system" is disabled only while the image without WCS is active. |
+| AUTO after image reordering | Open ICRS, Galactic and FK4 images, move Galactic first and close FK4.                                                                                 | AUTO stays selected and uses Galactic coordinates in degrees.                                                   |
+| Session settings            | Set the overlay color and hide the colorbar, append an image, change the color preference, append another image.                                       | The settings stay when an image opens. Only the changed preference is applied to the next image.                |
