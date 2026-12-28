@@ -30,6 +30,7 @@ const testGroups = [
             '**/Layout.spec.ts',
             '**/LoadingFiles.spec.ts',
             '**/OnlineDataQuery.spec.ts',
+            '**/OverlayTicks.spec.ts',
             '**/Workspace.spec.ts',
             '**/WorkspaceBackend.spec.ts',
             '**/WorkspaceCatalogFlow.spec.ts',

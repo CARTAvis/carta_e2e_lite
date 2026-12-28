@@ -1,6 +1,6 @@
 # CARTA E2E test plans
 
-This directory maps every currently collected Playwright test to its action and expected result. The collector reports **687 cases in 47 spec files**. The Playwright configuration splits Chromium specs into five projects, `test-group1` through `test-group5`. These are plans derived from the current source, not execution results.
+This directory maps every currently collected Playwright test to its action and expected result. The collector reports **688 cases in 48 spec files**. The Playwright configuration splits Chromium specs into five projects, `test-group1` through `test-group5`. These are plans derived from the current source, not execution results.
 
 ## Shared execution plan
 
@@ -60,6 +60,7 @@ Use concise Title Case names for `test.describe()` groups. Write individual test
 | [MomentMap](./MomentMap.md)                               |    44 | Moment generator data, controls, lifecycle and failure recovery.                                                                                                                                                                                                                                                                                  |
 | [OnlineDataQuery](./OnlineDataQuery.md)                   |     8 | SIMBAD/VizieR catalog and HiPS image queries, failure/retry, an object outside the projection, rendered RGB and profile checks, search radius, and filtering, sorting and selecting an online catalog.                                                                                                                                            |
 | [OutsideSky](./OutsideSky.md)                             |     5 | Annotations, region coordinates, offset coordinates, profiler labels and catalog queries at pixels with no world coordinate.                                                                                                                                                                                                                      |
+| [OverlayTicks](./OverlayTicks.md)                         |     1 | Coordinate ticks inside the border on a GPU canvas, on screen and in exported PNGs.                                                                                                                                                                                                                                                               |
 | [Preferences](./Preferences.md)                           |    22 | All preference tabs, resets, reloads, inherited defaults, RGB/PNG checks, validation, and save failure recovery.                                                                                                                                                                                                                                  |
 | [Profilers](./Profilers.md)                               |    33 | Spatial and spectral profiles, formatting, smoothing, matching and viewer connection.                                                                                                                                                                                                                                                             |
 | [PVImage](./PVImage.md)                                   |    28 | PV generator validation, output, preview and cancellation.                                                                                                                                                                                                                                                                                        |
@@ -88,7 +89,7 @@ Use concise Title Case names for `test.describe()` groups. Write individual test
 
 ## Coverage notes
 
-- The 687-case count is collection output, not a passing-test count. Chromium is the only enabled browser in `playwright.config.mjs`.
+- The 688-case count is collection output, not a passing-test count. Chromium is the only enabled browser in `playwright.config.mjs`.
 - Coverage targets selected functional workflows and recovery paths described in the linked plans. It does not establish exhaustive coverage of every CARTA widget or dialog control, and it does not measure performance.
 - Visual checks are targeted: selected viewer and profiler outputs use reviewed PNG snapshots or direct pixel/RGB assertions. Other cases rely on UI state or data assertions, so a snapshot does not imply that every visible property is compared.
 - Three Moment Map cases are annotated with `test.fail()` to track known defects: generation with no selected moments, the rest-frequency reset control remaining enabled, and a missing warning for malformed generated-image acknowledgments. Check the Playwright report to see how those cases behave in a given run.
