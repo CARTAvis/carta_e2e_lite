@@ -402,7 +402,10 @@ test('Histogram exports zero-centered and single selected bins', async ({
     const rows = await exportRows();
     expect(rows).toHaveLength(16);
     expect(rows[0][0]).toBe(0);
-    expect(rows[0][1]).toBeGreaterThan(0);
+    // Channel 0 of cube.fits has no value from -1 to 1, and 239 values from 1 to 3. The plot has a
+    // log scale, but the export gives the counts.
+    expect(rows[0][1]).toBe(0);
+    expect(rows[1]).toEqual([2, 239]);
     expect(new Set(rows.map((row) => row[0])).size).toBe(16);
     await page.mouse.move(0, 0);
     await expect(plot).toHaveScreenshot('histogram-zero-first-bin.png');
@@ -419,4 +422,39 @@ test('Histogram exports zero-centered and single selected bins', async ({
     await page.getByTestId('viewer-div').screenshot({
         path: testInfo.outputPath('histogram-zero-bin-viewer.png'),
     });
+});
+
+test('Histogram with a log scale has ticks when it is zoomed in below 1', async ({
+    page,
+}) => {
+    const { plot } = await openRegressionHistogram(page);
+    await page.evaluate(() => {
+        const widget = (window as any).app.widgetsStore.histogramWidgets.get(
+            'histogram-0',
+        );
+        widget.setLogScale(true);
+        widget.setYBounds(0.05, 0.9);
+    });
+    await page.mouse.move(0, 0);
+    await expect(plot).toHaveScreenshot('histogram-log-ticks-below-one.png');
+
+    // Capture the labels Chart.js draws when the range contains no round tick.
+    const labels = await plot
+        .locator('canvas[role="img"]')
+        .evaluateHandle((element) => {
+            const context = (element as HTMLCanvasElement).getContext('2d')!;
+            const drawn: string[] = [];
+            const draw = context.fillText.bind(context);
+            context.fillText = (text, ...args) => {
+                drawn.push(text);
+                draw(text, ...args);
+            };
+            (window as any).app.widgetsStore.histogramWidgets
+                .get('histogram-0')
+                .setYBounds(0.51, 0.59);
+            return drawn;
+        });
+    await expect
+        .poll(() => labels.jsonValue())
+        .toEqual(expect.arrayContaining(['5.10e-1', '5.90e-1']));
 });

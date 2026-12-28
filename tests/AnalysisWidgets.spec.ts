@@ -534,13 +534,6 @@ test.describe('Cube Histograms', () => {
 
 test.describe('Clip Range', () => {
     test('100% clip spans the data minimum to maximum', async ({ page }) => {
-        // CARTA defect: RenderConfigStore.histogramMax
-        // (carta-frontend src/stores/Frame/RenderConfigStore/RenderConfigStore.ts:277)
-        // returns firstBinCenter + (bins + 0.5) * binWidth, the upper edge of a
-        // bin past the last one, so the 100% clip maximum is max + binWidth.
-        // histogramMin (line 270) is correct. Remove test.fail when line 277
-        // uses (bins - 0.5).
-        test.fail();
         const carta = new PlaywrightDevPage(page);
         await carta.goto();
         await carta.loadImage('cube.fits');
