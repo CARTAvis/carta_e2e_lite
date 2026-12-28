@@ -995,7 +995,11 @@ test.describe('Failed PV Preview', () => {
     for (const { action, repeat, message } of [
         {
             action: 'starting it again',
-            repeat: (page: Page) => previewButton(page).click(),
+            repeat: async (page: Page) => {
+                // The preview covers the button. Bring the generator to the front.
+                await page.getByTestId('pv-generator-0-header-title').click();
+                await previewButton(page).click();
+            },
             message:
                 /Could not make the PV preview: .*Injected preview failure/,
         },
