@@ -24,6 +24,8 @@ npm run report
 
 Failed project runs make `npm test` exit with an error. Review the failed project's report for details.
 
+`goto()` also makes Blueprint tooltips ignore the mouse. A tooltip opens 100 ms after the mouse stops on a button and can otherwise cover the next button that a test clicks.
+
 Browser console messages and uncaught page errors are written to each test's `page.log` and attached to its report, instead of being printed in the terminal. Repeated `goto()` calls on the same page keep one logger and append to the same file.
 
 When the runner or Playwright starts CARTA, backend stdout/stderr are redirected to the ignored project-root `backend.log`. Each backend launch replaces that file; reusing an existing server does not redirect its output. Backend startup errors point to the log for diagnostics.
