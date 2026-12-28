@@ -894,10 +894,6 @@ test.describe('Injected Failures', () => {
         page,
         baseURL,
     }) => {
-        test.fail(
-            true,
-            'Known defect: SpectralProfilerComponent.tsx:84-91 clears isStreamingData only when the plotted profile has a finite progress. A cursor update resets the progress to 0 (RegionStore.ts:924-926, SpectralProfileStore.ts:26-34); if the image is replaced before its profile arrives, the new image has no profile and Generate stays disabled.',
-        );
         // Drop the results of the analyses of the first image (file ID 0), so its
         // cursor profile stays pending.
         let hold = false;

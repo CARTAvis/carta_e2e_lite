@@ -506,6 +506,7 @@ test.describe('Spatial Profilers', () => {
             )
             .click();
 
+        // The profile at the center of the image is there before the cursor moves.
         await expect(
             page.getByTestId('spatial-profiler-0-floating-settings-0-content'),
         ).toMatchAriaSnapshot(`
@@ -540,18 +541,18 @@ test.describe('Spatial Profilers', () => {
             - button
             - button
             - button
-            - text: ""
+            - text: X min
             - group:
               - spinbutton: "0"
-            - text: ""
+            - text: X max
             - group:
-              - spinbutton: "0"
-            - text: ""
+              - spinbutton: "90"
+            - text: Y min
             - group:
-              - spinbutton: "0"
-            - text: ""
+              - spinbutton: /^-0\\.001/
+            - text: Y max
             - group:
-              - spinbutton: "0"
+              - spinbutton: /^0\\.264/
             - text: Reset range
             - button "Reset range" [disabled]
         `);
