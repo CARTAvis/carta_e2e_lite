@@ -43,6 +43,7 @@ async function pickFile(
                 ({ list, directory, name }) => {
                     const files = (window as any).app?.fileBrowserStore?.[list];
                     return (
+                        !(window as any).app.fileBrowserStore.isLoadingList &&
                         files?.directory === directory &&
                         files.files?.some((file: any) => file.name === name)
                     );
@@ -54,9 +55,13 @@ async function pickFile(
     const filter = dialog.getByRole('textbox', {
         name: 'Filter by filename with fuzzy',
     });
-    await filter.fill(name);
-    await filter.press('Enter');
-    await dialog.getByText(name, { exact: true }).first().click();
+    const target = dialog.getByText(name, { exact: true }).first();
+    // A breadcrumb refresh can clear the input after the store lists the file.
+    await expect(async () => {
+        await filter.fill(name);
+        await expect(target).toBeVisible({ timeout: 1500 });
+    }).toPass({ timeout: 6000 });
+    await target.click();
     await dialog.getByRole('button', { name: action, exact: true }).click();
     if (closesDialog) await expect(dialog).toBeHidden();
 }
@@ -469,6 +474,56 @@ test.describe('Catalog Widget', () => {
             'image-viewer-catalog-selection.png',
             { maxDiffPixelRatio: 0.02 },
         );
+    });
+
+    test('Updates the catalog row highlight without scrolling', async ({
+        page,
+    }, testInfo) => {
+        await openImage(page);
+        const catalog = await openCatalog(page, 'catalog-sky.vot');
+        await plotOverlay(page, catalog, 4);
+
+        const alpha = catalog.getByTestId('filterable-table-0-0');
+        const beta = catalog.getByTestId('filterable-table-1-0');
+        const highlightedNames = catalog.locator(
+            '.bp6-table-cell.bp6-intent-danger [data-testid^="filterable-table-"][data-testid$="-0"]',
+        );
+
+        // Unset column widths force Blueprint to redraw the grid on every update,
+        // masking stale highlights. Reproduce a table with all columns sized.
+        const handles = catalog.locator(
+            '.column-filter-table .bp6-table-quadrant-top .bp6-table-column-headers .bp6-table-resize-handle-target',
+        );
+        await expect(handles).toHaveCount(5);
+        for (const handle of await handles.all()) {
+            await handle.dblclick({ timeout: 3000 });
+        }
+
+        await expect
+            .poll(() =>
+                page.evaluate(() => {
+                    const store = (window as any).app.catalogStore;
+                    const id = store.activeCatalogFiles.at(-1);
+                    return store.catalogProfileStores.get(id).tableColumnWidths;
+                }),
+            )
+            .toEqual(Array(5).fill(expect.any(Number)));
+
+        // Playwright can scroll a partially visible target into view on click.
+        await expect(alpha).toBeInViewport({ ratio: 1 });
+        await expect(beta).toBeInViewport({ ratio: 1 });
+        await alpha.click();
+        await expect.poll(() => selectedSourceIndices(page)).toEqual([0]);
+        await expect(highlightedNames).toHaveText(['Alpha']);
+
+        await beta.click();
+        await expect.poll(() => selectedSourceIndices(page)).toEqual([1]);
+        await expect(highlightedNames).toHaveText(['Beta']);
+
+        await beta.click();
+        await expect.poll(() => selectedSourceIndices(page)).toEqual([]);
+        await expect(highlightedNames).toHaveCount(0);
+        await checkViewerAndProfiler(page, testInfo, 'catalog-row-highlight');
     });
 
     test('Loads sky sources, filters and sorts the table, and edits overlay styling', async ({
@@ -1567,4 +1622,24 @@ test.describe('Catalog coordinate formats', () => {
         await carta.closeWidget('catalog-overlay');
         await checkViewerAndProfiler(page, testInfo, 'streamed-coordinates');
     });
+});
+
+test('Malformed numeric comparisons cannot be applied to a catalog', async ({
+    page,
+}) => {
+    await openImage(page);
+    const catalog = await openCatalog(page, 'catalog-sky.vot');
+    const input = catalog
+        .getByTestId('filterable-table-filter-input-3')
+        .first();
+    const apply = catalog.getByTestId('catalog-filter-button');
+    for (const filter of ['1>2', '> 1 2', '>1e999']) {
+        await input.fill('>=30');
+        await expect(apply).toBeEnabled();
+        await input.fill(filter);
+        await expect(apply).toBeDisabled();
+    }
+    await input.fill('>=3e1');
+    await apply.click();
+    await expectCatalogInfo(catalog, '3 filtered entries');
 });
