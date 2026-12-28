@@ -8,7 +8,7 @@ Each case builds a session, saves it, and opens it in a new session of a user wh
 
 - `sessionState` in [`helpers/workspace.ts`](../tests/helpers/workspace.ts) reads each value that the stores keep: each image and PV preview with its render, contour and vector overlay settings, view and regions, the widgets, the floating widgets and their stacking, color blends, catalogs, the WCS overlay, dialogs, the animator, the image view and the preferences in effect. It follows plain objects, arrays and maps, and leaves out functions, long arrays, links to other stores, AST and timer handles, times, caches, the cursor region and the value under the mouse.
 - `roundTripAcrossSessions` saves the session, opens the workspace in a new session with `OPENER_PREFERENCES`, and checks that the restore pauses for nothing and reports nothing. `OPENER_PREFERENCES` changes the region, annotation, render, contour, WCS overlay, zoom and matching preferences. So a value that the restore takes from the opener shows as a difference.
-- `UNKEPT_STATE` lists what may differ: `hasSessionPreferences`, and the file IDs that each session numbers from 0.
+- `UNKEPT_STATE` lists what may differ: `hasSessionPreferences`, the file IDs that each session numbers from 0, and `lastFit`, the last automatic fit of the zoom. The zoom itself is compared.
 - Cases 4 to 6 also check that the source image keeps its folder after the open, and that each generated image and PV preview has no folder.
 
 ## Cases
