@@ -470,6 +470,52 @@ test.describe('Widgets in their own window', () => {
         expect(errors).toEqual([]);
     });
 
+    for (const [id, selector] of [
+        ['hotkey-dialog', '.hotkeys-grid'],
+        ['share-work-dialog', '.share-workspace-dialog'],
+    ]) {
+        test(`The modal ${id} moves into its window and back`, async ({
+            page,
+        }) => {
+            await start(page);
+            await showDialog(page, id);
+            await expect(page.locator(selector)).toBeVisible();
+            const opened = page.waitForEvent('popup');
+            expect(
+                await page.evaluate(
+                    (id) => (window as any).app.dialogStore.popOutDialog(id),
+                    id,
+                ),
+            ).toBe(true);
+            const popup = await opened;
+            await expect(popup.locator(selector)).toBeVisible();
+            await expect(page.locator(selector)).toHaveCount(0);
+            await clickAndClose(
+                popup,
+                popup.getByTitle('Put the dialog back in the main window'),
+            );
+            await expect(page.locator(selector)).toBeVisible();
+            expect(await isDialogOpen(page, id)).toBe(true);
+        });
+    }
+
+    test('Reopening a dialog cancels its pending pop-out', async ({ page }) => {
+        await start(page);
+        const id = 'preference-dialog';
+        await showDialog(page, id);
+        await expect(page.getByTestId(id)).toBeVisible();
+        const moved = await page.evaluate((id) => {
+            const { dialogStore } = (window as any).app;
+            const pending = dialogStore.popOutDialog(id);
+            dialogStore.hideDialog(id);
+            dialogStore.showDialog(id);
+            return pending;
+        }, id);
+        expect(moved).toBe(false);
+        await expect(page.getByTestId(id)).toBeVisible();
+        await expect.poll(() => page.context().pages().length).toBe(1);
+    });
+
     test('A popped-out file browser opens an image', async ({ page }) => {
         await start(page);
         await showDialog(page, 'file-browser-dialog');

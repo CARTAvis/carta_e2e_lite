@@ -1,6 +1,6 @@
 # Popout test plan
 
-**Source:** [`tests/Popout.spec.ts`](../tests/Popout.spec.ts) · **Cases:** 18
+**Source:** [`tests/Popout.spec.ts`](../tests/Popout.spec.ts) · **Cases:** 21
 
 Widgets and dialogs shown in their own browser window. Only the image viewer has a button for it. Other widgets, the settings of widgets, and dialogs pop out by scripting commands. The popped-out image viewer itself is covered in [ViewerWorkspace](./ViewerWorkspace.md) and [ImageViewer](./ImageViewer.md).
 
@@ -15,6 +15,9 @@ Widgets and dialogs shown in their own browser window. Only the image viewer has
 | The settings of every widget pop out, go back to the main window, and close with their widget | Pop out the settings of each of the 9 widgets that have them, close the window, pop them out again and close the widget.  | The panel shows in one window at a time, and its window closes with the widget. No page error.            |
 | Popped-out settings change a popped-out image viewer                                          | Pop out the image viewer and its settings, and turn on the WCS grid.                                                      | The image changes in its window, and the grid stays on when the panel goes back.                          |
 | Every dialog pops out, goes back to the main window, and closes with its window               | Pop out each of the 14 dialogs by the command, put it back with the pin, pop it out again and close it.                   | The dialog shows in one window at a time, and closing its window closes it. No page error.                |
+| The modal hotkey-dialog moves into its window and back                                        | Pop out Controls and Shortcuts and click the pin.                                                                         | The shortcuts grid moves to the new window and returns to the main window.                                |
+| The modal share-work-dialog moves into its window and back                                    | Pop out Share Workspace and click the pin.                                                                                | The sharing controls move to the new window and return to the main window.                                |
+| Reopening a dialog cancels its pending pop-out                                                | Close and reopen Preferences while its window loads.                                                                      | The command returns false, Preferences stays in the main window, and the old window closes.               |
 | A popped-out file browser opens an image                                                      | Filter, select and load `matching-cube.fits` in the window of the file browser.                                           | The image opens, and the window closes.                                                                   |
 | A popped-out contour dialog keeps its settings, draws contours and closes on Escape           | Generate levels, pop out the dialog, resize its window, apply, click in the main window and press Escape.                 | The levels stay, the histogram follows the window, contours show, and only Escape closes the dialog.      |
 | The windows of dialogs close with the main window                                             | Pop out the preferences, and reload the main window.                                                                      | The window of the preferences closes.                                                                     |
