@@ -5,7 +5,7 @@ import type { GateMessage } from './workspace';
 export const vectorEvent = {
     registerViewer: 1,
     openFile: 4,
-    setImageChannels: 6,
+    setImageView: 1012,
     setVectorOverlayParameters: 81,
     vectorOverlayTileData: 82,
 } as const;
@@ -163,13 +163,23 @@ function decode(message: GateMessage) {
     const sent = message.direction === 'sent';
     if (sent && message.event === vectorEvent.openFile)
         return { kind: 'open' as const, fileId: get(4, int32) };
-    if (sent && message.event === vectorEvent.setImageChannels)
+    if (sent && message.event === vectorEvent.setImageView) {
+        // Without a new plane, only the tiles in view change.
+        const plane = list.find((f) => f.field === 2);
+        if (!plane) return undefined;
+        const ofPlane = fields(plane.value as Buffer);
+        const int = (from: Field[], n: number) => {
+            const value = from.find((f) => f.field === n)?.value;
+            return value === undefined ? 0 : int32(value);
+        };
+        const stokes = ofPlane.find((f) => f.field === 3);
         return {
             kind: 'channel' as const,
-            fileId: get(1, int32),
-            channel: get(2, int32),
-            stokes: get(3, int32),
+            fileId: int(ofPlane, 1),
+            channel: int(ofPlane, 2),
+            stokes: stokes ? int(fields(stokes.value as Buffer), 1) : 0,
         };
+    }
     if (sent && message.event === vectorEvent.setVectorOverlayParameters)
         return {
             kind: 'parameters' as const,

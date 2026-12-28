@@ -4,6 +4,9 @@
 /** The event types in the header of a message. */
 export const icdEvent = {
     openFile: 4,
+    rasterTileData: 32,
+    contourImageData: 46,
+    vectorOverlayTileData: 82,
     cancelRequest: 1000,
     requestProgress: 1001,
     momentCalculation: 1002,
@@ -16,6 +19,11 @@ export const icdEvent = {
     fittingCalculationAck: 1009,
     regionAnalysis: 1010,
     regionAnalysisData: 1011,
+    setImageView: 1012,
+    setChannelMapView: 1013,
+    frameSync: 1014,
+    frameReceived: 1015,
+    planeHistogram: 1016,
 } as const;
 
 /** The error codes of an `Outcome`. */
@@ -56,6 +64,12 @@ export function floatField(field: number, value: number) {
     const bytes = Buffer.alloc(4);
     bytes.writeFloatLE(value);
     return Buffer.concat([varint(field * 8 + 5), bytes]);
+}
+
+export function doubleField(field: number, value: number) {
+    const bytes = Buffer.alloc(8);
+    bytes.writeDoubleLE(value);
+    return Buffer.concat([varint(field * 8 + 1), bytes]);
 }
 
 export function fixedIntField(field: number, value: number) {
@@ -128,6 +142,8 @@ export function decodeFields(body: Buffer) {
         /** A number that is left out is 0. */
         int: (number: number) => first(number)?.int ?? 0,
         double: (number: number) => first(number)?.double ?? 0,
+        /** The content of a text, of bytes or of a message. */
+        bytes: (number: number) => first(number)?.bytes ?? Buffer.alloc(0),
         message: (number: number) =>
             decodeFields(first(number)?.bytes ?? Buffer.alloc(0)),
         messages: (number: number) =>
@@ -225,3 +241,59 @@ export const cancelledIdOf = (message: Buffer) =>
 /** The file ID of the plane of a REGION_ANALYSIS_DATA. */
 export const fileIdOfResult = (message: Buffer) =>
     decodePlane(decodeMessage(message).message(1)).fileId;
+
+/** The numbers of a `repeated sfixed32` field, which comes as one block of bytes. */
+function packedInts(message: DecodedMessage, number: number) {
+    const bytes = message.bytes(number);
+    return Array.from({ length: bytes.length / 4 }, (_, i) =>
+        bytes.readInt32LE(4 * i),
+    );
+}
+
+/** Reads a SET_IMAGE_VIEW. */
+export function decodeImageView(message: Buffer) {
+    const view = decodeMessage(message);
+    return {
+        requestId: requestIdOf(message),
+        fileId: view.int(1),
+        /** Left out when only the view changes. */
+        newPlane: view.has(2) ? decodePlane(view.message(2)) : undefined,
+        newTiles: packedInts(view, 3),
+        visibleTiles: packedInts(view, 4),
+    };
+}
+
+/** Reads a SET_CHANNEL_MAP_VIEW. */
+export function decodeChannelMapView(message: Buffer) {
+    const view = decodeMessage(message);
+    const range = (number: number) =>
+        view.has(number)
+            ? {
+                  min: view.message(number).int(1),
+                  max: view.message(number).int(2),
+              }
+            : undefined;
+    return {
+        fileId: view.int(1),
+        isShown: view.int(2) === 1,
+        visibleChannels: range(3),
+        newChannels: range(4),
+        newTiles: packedInts(view, 5),
+    };
+}
+
+/** Reads a FRAME_SYNC, the start or the end of a frame. */
+export function decodeFrameSync(message: Buffer) {
+    const frame = decodeMessage(message);
+    return {
+        requestId: requestIdOf(message),
+        frameId: frame.int(1),
+        isEnd: frame.int(3) === 1,
+        planes: frame.messages(2).map((plane) => ({
+            plane: decodePlane(plane.message(1)),
+            /** The code of the outcome. 0 if all is well. */
+            code: plane.message(2).int(1),
+            tileCount: plane.int(3),
+        })),
+    };
+}

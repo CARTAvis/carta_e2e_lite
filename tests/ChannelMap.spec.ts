@@ -1,5 +1,7 @@
 import { test, expect, type Locator, type Page } from '../fixtures';
 import { PlaywrightDevPage } from '../utilities';
+import { icdEvent } from './helpers/icd';
+import { BackendGate } from './helpers/workspace';
 
 const widget = (page: Page) => page.locator('.channel-map-control-containers');
 const field = (page: Page, label: string) =>
@@ -33,25 +35,26 @@ async function expectChannels(page: Page, channels: number[]) {
         .toBe(true);
 }
 
-// Per channel of cube.fits (file 0, Stokes I): whether the backend ended its
-// tile stream, how many tiles are still requested, and whether every tile the
-// view needs is in the GPU cache, which the panel is drawn from.
+// Per channel of the first image: how many of its tiles are not here yet, and whether every tile that
+// the view needs is in the GPU cache, which the panel is drawn from.
 const channelTiles = (page: Page, channels: number[]) =>
     page.evaluate((channels) => {
         const app = (window as any).app;
         const service = app.tileService;
         const frame = app.frames[0];
+        const { fileId } = frame.frameInfo;
+        const { stokes } = frame;
         const [tiles] = frame.requiredTiles;
         return channels.map((channel) => {
-            const key = `${frame.frameInfo.fileId}_${frame.stokes}_${channel}`;
+            const key = `${fileId}_${stokes}_${channel}`;
             return {
-                streamed: service.completedChannels.get(key) === true,
-                pending: service.pendingRequests.get(key)?.size ?? 0,
+                pending:
+                    (service.owedTiles.get(key)?.size ?? 0) +
+                    (service.decompressingTiles.get(key)?.size ?? 0),
                 cached: tiles.every((tile: any) =>
                     service.getTile(
                         tile.encode(),
-                        frame.frameInfo.fileId,
-                        channel,
+                        { fileId, channel, stokes },
                         true,
                     ),
                 ),
@@ -362,8 +365,6 @@ test.describe('Channel Map Widget', () => {
         await expect(image.locator('option')).toHaveCount(2);
         await image.selectOption({ label: '0: cube.fits' });
         await expect(labels(page)).toHaveCount(4);
-        // Tiles that arrive after the switch are dropped and never requested
-        // again (see the next test), so let channels 0-3 arrive first.
         await waitForChannelTiles(page, [0, 1, 2, 3]);
         await image.selectOption({ label: '1: single.fits' });
         await expect(page.getByTestId('image-view-header-title')).toContainText(
@@ -393,18 +394,11 @@ test.describe('Channel Map Widget', () => {
         );
     });
 
-    test('Requests the tiles again when the image is switched back before they arrive', async ({
+    test('Has the tiles of an image that was switched away before they arrived', async ({
         page,
         baseURL,
     }) => {
-        // CARTA defect: TileService.handleStreamedTiles (TileService.ts:598)
-        // drops a tile whose channel is not in the displayed image's channel
-        // array, but leaves it in pendingRequests. getRequiredRequestTiles
-        // (TileService.ts:242) then skips the "pending" tile when the image
-        // is shown again, so its panel stays blank. Remove test.fail when
-        // switching back requests the dropped tiles again.
-        test.fail();
-        // Hold raster tiles and their sync messages until released.
+        // Hold the tiles and the frames that they belong to until released.
         let holding = false;
         const held: (string | Buffer)[] = [];
         let release = () => {};
@@ -417,8 +411,11 @@ test.describe('Channel Map Widget', () => {
                     const type = Buffer.isBuffer(message)
                         ? message.readUInt16LE(0)
                         : -1;
-                    // RASTER_TILE_DATA = 32, RASTER_TILE_SYNC = 49
-                    if (holding && (type === 32 || type === 49))
+                    if (
+                        holding &&
+                        (type === icdEvent.rasterTileData ||
+                            type === icdEvent.frameSync)
+                    )
                         held.push(message);
                     else ws.send(message);
                 });
@@ -445,14 +442,7 @@ test.describe('Channel Map Widget', () => {
         await image.selectOption({ label: '1: single.fits' });
         await expect(labels(page)).toHaveCount(0);
         release();
-        // The released streams of cube.fits end while single.fits is shown.
-        await expect
-            .poll(async () =>
-                (await channelTiles(page, [1, 2, 3])).every(
-                    (c) => c.streamed || c.cached,
-                ),
-            )
-            .toBe(true);
+        // The backend dropped what it had not sent, or its tiles are kept. The map asks for the others.
         await image.selectOption({ label: '0: cube.fits' });
         await expect(labels(page)).toHaveCount(4);
         await waitForChannelTiles(page, [0, 1, 2, 3]);
@@ -461,6 +451,158 @@ test.describe('Channel Map Widget', () => {
         await expect(page.locator('#raster-canvas').first()).toHaveScreenshot(
             'ChannelMap-SourceRestored.png',
         );
+    });
+});
+
+test.describe('Panels of the channel map', () => {
+    test.setTimeout(90_000);
+    test.beforeEach(({ page }) => page.setDefaultTimeout(10_000));
+
+    /** The gray level in the middle of each panel, or -1 where nothing is drawn. */
+    const panels = (page: Page) =>
+        page.evaluate(() => {
+            const { channelMapStore: map } = (window as any).app;
+            const canvas = document.querySelector(
+                '#raster-canvas',
+            ) as HTMLCanvasElement;
+            const context = canvas.getContext('2d')!;
+            const [width, height] = [
+                canvas.width / map.numColumns,
+                canvas.height / map.numRows,
+            ];
+            return map.channelArray.map((_: number, i: number) => {
+                const x = (i % map.numColumns) + 0.5;
+                const y = Math.floor(i / map.numColumns) + 0.5;
+                const [red, , , alpha] = context.getImageData(
+                    Math.round(x * width),
+                    Math.round(y * height),
+                    1,
+                    1,
+                ).data;
+                return alpha ? red : -1;
+            }) as number[];
+        });
+    /** iquv.fits has 2^channel (1 + y / 16) times 1, 2, 3 and 4 for I, Q, U and V. The middle is in row 7 or 8. */
+    async function expectPanels(page: Page, what: string) {
+        await expect
+            .poll(
+                async () => {
+                    const { channels, scale } = await page.evaluate(() => {
+                        const { app } = window as any;
+                        return {
+                            channels: [
+                                ...app.channelMapStore.channelArray,
+                            ] as number[],
+                            scale: app.activeFrame.requiredStokes + 1,
+                        };
+                    });
+                    const shown = await panels(page);
+                    return channels
+                        .map((channel, i) => ({
+                            channel,
+                            gray: shown[i],
+                            wanted: ((scale * 2 ** channel * 1.47) / 128) * 255,
+                        }))
+                        .filter(
+                            ({ gray, wanted }) =>
+                                Math.abs(gray - wanted) > 1 + 0.04 * wanted,
+                        );
+                },
+                { message: `the panels ${what}` },
+            )
+            .toEqual([]);
+        expect((await panels(page)).length).toBeGreaterThan(0);
+    }
+
+    test('No panel stays empty after scrolling, zooming, another channel, another Stokes, and closing and opening the map', async ({
+        page,
+    }) => {
+        const gate = new BackendGate();
+        await gate.install(page);
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('iquv.fits');
+        await page.evaluate(() => {
+            const { app } = window as any;
+            app.preferenceStore.preferences.set('pixelGridVisible', false);
+            const { renderConfig } = app.activeFrame;
+            renderConfig.setColorMap('gray');
+            renderConfig.setScaling(0);
+        });
+        /** Each Stokes has its own limits. */
+        const useScale = () =>
+            page.evaluate(() =>
+                (window as any).app.activeFrame.renderConfig.setCustomScale(
+                    0,
+                    128,
+                ),
+            );
+        await useScale();
+        const button = page.getByTestId('image-view-header-channel-map-button');
+        const onMap = (
+            action: 'setNextChannel' | 'setPrevChannel' | 'setNextPage',
+        ) =>
+            page.evaluate(
+                (action) => (window as any).app.channelMapStore[action](),
+                action,
+            );
+        await button.click();
+        await expectPanels(page, 'of the new map');
+
+        await onMap('setNextChannel');
+        await expectPanels(page, 'one channel further');
+        // Faster than the backend answers
+        for (const action of [
+            'setPrevChannel',
+            'setNextChannel',
+            'setNextPage',
+            'setPrevChannel',
+        ] as const)
+            await onMap(action);
+        await expectPanels(page, 'after quick steps');
+
+        for (const zoom of [60, 10, 20])
+            await page.evaluate(
+                (zoom) => (window as any).app.activeFrame.setZoom(zoom, true),
+                zoom,
+            );
+        await expectPanels(page, 'after zooming');
+
+        await page.evaluate(() => {
+            const frame = (window as any).app.activeFrame;
+            frame.setChannels(2, frame.requiredStokes, true);
+        });
+        await expectPanels(page, 'after another channel of the image');
+
+        // Until the tiles of the new Stokes are here, the panels are empty and do not show the old one.
+        gate.arm(icdEvent.rasterTileData);
+        await page.evaluate(() => {
+            const frame = (window as any).app.activeFrame;
+            frame.setChannels(frame.requiredChannel, 3, true);
+        });
+        await expect.poll(() => gate.pending).toBeGreaterThan(0);
+        await useScale();
+        await expect
+            .poll(async () => [...new Set(await panels(page))])
+            .toEqual([-1]);
+        gate.release();
+        await useScale();
+        await expectPanels(page, 'of Stokes V');
+
+        await button.click();
+        await expect(labels(page)).toHaveCount(0);
+        await button.click();
+        await expectPanels(page, 'after closing and opening the map');
+
+        // An export waits for the tiles, so it ends only if none is missing.
+        const download = page.waitForEvent('download', { timeout: 15_000 });
+        await page.evaluate(() => (window as any).app.exportImage(1));
+        expect((await download).suggestedFilename()).toMatch(/\.png$/);
+        expect(
+            await page.evaluate(
+                () => (window as any).app.tileService.remainingTiles,
+            ),
+        ).toBe(0);
     });
 });
 

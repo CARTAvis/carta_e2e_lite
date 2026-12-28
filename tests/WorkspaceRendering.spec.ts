@@ -1280,9 +1280,16 @@ test.describe('Vector traffic check', () => {
     const open = (c: number) =>
         message('sent', vectorEvent.openFile, c, [[4, 'int32', 0]]);
     const channel = (c: number, z: number) =>
-        message('sent', vectorEvent.setImageChannels, c, [
+        message('sent', vectorEvent.setImageView, c, [
             [1, 'int32', 0],
-            [2, 'int32', z],
+            [
+                2,
+                'bytes',
+                encode([
+                    [1, 'int32', 0],
+                    [2, 'int32', z],
+                ]),
+            ],
         ]);
     const parameters = (c: number, threshold = THRESHOLD) =>
         message('sent', vectorEvent.setVectorOverlayParameters, c, [

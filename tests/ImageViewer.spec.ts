@@ -6,6 +6,12 @@ import {
     pixel,
     waitForOverlayOpen,
 } from '../utilities';
+import {
+    decodeFrameSync,
+    decodeMessage,
+    eventOf,
+    icdEvent,
+} from './helpers/icd';
 
 const test = base.extend<{
     carta: PlaywrightDevPage;
@@ -93,63 +99,51 @@ async function useSinglePanel(page: Page) {
     });
 }
 
-/** The fixed-size fields of a protobuf message, up to its first field with a length. */
-function messageFields(bytes: Buffer) {
-    const fields: Record<number, number> = {};
-    let position = 8; // after the event type, the ICD version and the request ID
-    while (position < bytes.length) {
-        const tag = bytes[position++];
-        if ((tag & 7) === 5) {
-            fields[tag >> 3] = bytes.readInt32LE(position);
-            position += 4;
-        } else if ((tag & 7) === 0) fields[tag >> 3] = bytes[position++];
-        else break;
-    }
-    return fields;
-}
-
 /**
- * Holds back the last tile of each of the next two groups until `release()`,
- * which sends the one of the first group first. A backend may send tiles in this
- * order, because each tile names its group.
+ * Holds back the end of each of the next two frames with tiles until `release()`: the last message
+ * with tiles, and what the backend sends of this frame after it.
  */
-async function overlapTileGroups(page: Page, port: string) {
-    const [rasterTileData, rasterTileSync] = [32, 49];
-    const groups = new Map<number, { left: number }>();
-    const held = new Map<number, string | Buffer>();
+async function holdFrames(page: Page, port: string) {
+    const left = new Map<number, number>();
+    const held = new Map<number, Buffer[]>();
     let release = () => {};
     let isActive = false;
     await page.routeWebSocket(new RegExp(`localhost:${port}/`), (ws) => {
         const server = ws.connectToServer();
         ws.onMessage((message) => server.send(message));
         server.onMessage((message) => {
-            const type =
-                isActive && typeof message !== 'string'
-                    ? message.readUInt16LE(0)
-                    : undefined;
-            if (type !== rasterTileData && type !== rasterTileSync) {
-                ws.send(message);
-                return;
+            const bytes = Buffer.from(message as Buffer);
+            const event = isActive ? eventOf(bytes) : -1;
+            let frameId: number | undefined;
+            if (event === icdEvent.frameSync) {
+                const frame = decodeFrameSync(bytes);
+                frameId = frame.frameId;
+                const count = frame.planes.reduce((n, p) => n + p.tileCount, 0);
+                if (!frame.isEnd && count > 0 && left.size < 2)
+                    left.set(frameId, count);
+            } else if (event === icdEvent.rasterTileData) {
+                const tiles = decodeMessage(bytes);
+                frameId = tiles.int(1000);
+                const count = left.get(frameId);
+                if (count !== undefined) {
+                    const rest = count - tiles.messages(8).length;
+                    left.set(frameId, rest);
+                    if (rest <= 0 && !held.has(frameId)) held.set(frameId, []);
+                }
             }
-            const fields = messageFields(message as Buffer);
-            if (type === rasterTileSync) {
-                if (!fields[7]) groups.set(fields[4], { left: fields[6] });
-                ws.send(message);
-                return;
-            }
-            const group = groups.get(fields[6]);
-            if (group) group.left--;
-            if (group?.left === 0) held.set(fields[6], message);
+            const waiting = frameId !== undefined && held.get(frameId);
+            if (waiting) waiting.push(bytes);
             else ws.send(message);
-            release = () => {
-                isActive = false;
-                for (const sync of groups.keys()) ws.send(held.get(sync)!);
-            };
         });
+        release = () => {
+            isActive = false;
+            for (const messages of held.values())
+                messages.forEach((message) => ws.send(message));
+        };
     });
     return {
         start: () => (isActive = true),
-        heldTiles: () => held.size,
+        heldFrames: () => held.size,
         release: () => release(),
     };
 }
@@ -407,7 +401,7 @@ test.describe('Image Viewer Controls', () => {
         cartaBackend,
     }) => {
         const fileName = 'M17_SWex-channel0-addOneGaussian.fits';
-        const tiles = await overlapTileGroups(page, String(cartaBackend.port));
+        const tiles = await holdFrames(page, String(cartaBackend.port));
         const picture = () =>
             page
                 .locator('#raster-canvas')
@@ -432,9 +426,9 @@ test.describe('Image Viewer Controls', () => {
         await carta.goto();
         tiles.start();
         await carta.loadImage(fileName);
-        await expect.poll(tiles.heldTiles).toBe(1);
+        await expect.poll(tiles.heldFrames).toBe(1);
         await zoomIn();
-        await expect.poll(tiles.heldTiles).toBe(2);
+        await expect.poll(tiles.heldFrames).toBe(2);
         // The page decompresses the other tiles in workers. Let it finish them first.
         await page.waitForTimeout(1000);
         tiles.release();
