@@ -2707,7 +2707,13 @@ test.describe('Spectral profile overlays', () => {
         await page
             .getByRole('menuitem', { name: 'Mean', exact: true })
             .press('Enter');
-        await page.keyboard.press('Escape');
+        // An Escape can come before the menu takes the focus back, so press it until the menu closes.
+        await expect(async () => {
+            await page.keyboard.press('Escape');
+            await expect(
+                page.getByRole('menuitem', { name: 'Region 1', exact: true }),
+            ).toBeHidden({ timeout: 1000 });
+        }).toPass({ timeout: 10_000 });
         await page.mouse.move(0, 0);
         await expect(statistic).toHaveText('Mean');
         await expect
