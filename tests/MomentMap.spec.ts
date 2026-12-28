@@ -860,6 +860,9 @@ test.describe('Injected Failures', () => {
         await open(page);
         await clickGenerate(page);
         await expect.poll(injected.requests).toBe(1);
+        await expect(page.locator('.bp6-toast')).toContainText(
+            /Moment images failed: .*Injected moment failure/,
+        );
         await expect
             .poll(async () => (await getFrames(page))[0].requesting)
             .toBe(false);
@@ -950,6 +953,11 @@ test.describe('Injected Failures', () => {
             .click();
         await expect.poll(injected.cancels).toBe(1);
         await expect(progress).toBeHidden();
+        await expect
+            .poll(async () => (await getFrames(page))[0].requesting)
+            .toBe(false);
+        // The user cancelled the request, so CARTA does not report it as an error.
+        await expect(page.locator('.bp6-toast')).toHaveCount(0);
         expect(await getFrames(page)).toHaveLength(1);
         await generate(page, ['0']);
     });
