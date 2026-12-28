@@ -359,10 +359,10 @@ test.describe('Stokes Hypercube', () => {
     });
 
     test('Keeps the place of a Stokes without a name', async ({ page }) => {
-        // stokes-unnamed.fits has the FITS codes 2, 1, 0, -1 and -2, and 0 has no
-        // name. Plane k is (k + 1) times (1 + y / 16) in channel 0, so an image
+        // stokes-unnamed.fits has the FITS codes 7, 4, 1, -2 and -5, and CARTA has
+        // no name for 7. Plane k is (k + 1) times (1 + y / 16) in channel 0, so an image
         // that skips the plane without a name shows the values of another plane.
-        const planes = ['Stokes Q', 'Stokes I', 'Polarization 3', 'RR', 'LL'];
+        const planes = ['Polarization 1', 'Stokes V', 'Stokes I', 'LL', 'XX'];
         const carta = new PlaywrightDevPage(page);
         await carta.goto();
         await carta.loadImage('stokes-unnamed.fits');
@@ -380,9 +380,9 @@ test.describe('Stokes Hypercube', () => {
                 .poll(() => pixel(page, 8, 8, true))
                 .toBeCloseTo(1.5 * (index + 1), 5);
         }
-        // LL is the last one: without U there are no computed polarizations.
+        // XX is the last one: without Q and U there are no computed polarizations.
         await slider.press('ArrowRight');
-        await expect(slider).toHaveText('LL');
+        await expect(slider).toHaveText('XX');
 
         // The statistics can name all planes but the one without a name.
         await carta.selectMenuItem('Widgets', 'Statistics Widget');
@@ -391,10 +391,10 @@ test.describe('Stokes Hypercube', () => {
         const polarization = widget.getByTestId('polarization-dropdown');
         await expect(polarization.locator('option')).toHaveText([
             'Current',
-            'Stokes Q',
+            'Stokes V',
             'Stokes I',
-            'RR',
             'LL',
+            'XX',
         ]);
         const maximum = widget
             .getByTestId('statistics-table')
@@ -402,7 +402,7 @@ test.describe('Stokes Hypercube', () => {
             .filter({ hasText: /^Max/ })
             .locator('td')
             .nth(1);
-        for (const plane of ['Stokes I', 'RR', 'LL']) {
+        for (const plane of ['Stokes V', 'LL', 'XX']) {
             await polarization.selectOption({ label: plane });
             await expect
                 .poll(async () => Number.parseFloat(await maximum.innerText()))

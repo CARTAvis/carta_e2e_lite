@@ -851,19 +851,27 @@ test.describe('Spectral Axis Conversions', () => {
     test('A rest wavelength given as RESTWAV enables velocity conversions', async ({
         page,
     }) => {
-        // CARTA defect: FrameStore.headerRestFreq (carta-frontend
-        // FrameStore.ts:1391-1393) only reads RESTFRQ, so a cube whose rest
-        // value is the standard RESTWAV keyword (FITS Paper III) loses every
-        // velocity option, although AST reads RESTWAV.
-        // Remove test.fail when RESTWAV is used as the rest frequency.
-        test.fail();
+        // The same cube as conv-wave.fits, but its rest value is the standard
+        // RESTWAV keyword (FITS Paper III), so all conversions are the same.
         const { coordinate } = await openProfile(
             page,
             'conv-wave-restwav.fits',
         );
-        await expect(
-            coordinate.locator('option', { hasText: 'Radio velocity (km/s)' }),
-        ).toHaveCount(1, { timeout: 3000 });
+        const { frequency, rest } = nativeAxes['conv-wave.fits'];
+        for (const label of [
+            'Radio velocity (km/s)',
+            'Optical velocity (m/s)',
+        ]) {
+            await coordinate.selectOption(label);
+            await expectCoordinates(
+                page,
+                channels.map((i) =>
+                    coordinateConversions[label](frequency(i), rest),
+                ),
+                1e-9,
+                `RESTWAV as ${label}`,
+            );
+        }
     });
 
     test('Redshifted CO cubes match spectrally and line up at zero rest-frame velocity', async ({

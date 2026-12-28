@@ -617,8 +617,10 @@ export async function fault(
             } else if (
                 mode === 'cancel' &&
                 bytes.length >= 8 &&
-                bytes.readUInt16LE(0) === (operation === 'pv' ? 78 : 64) &&
-                pending
+                // CANCEL_REQUEST, with the ID of the request as its only field
+                bytes.readUInt16LE(0) === 1000 &&
+                pending &&
+                bytes.readUInt32LE(9) === pending.readUInt32LE(4)
             ) {
                 cancelled++;
                 pending.writeUInt16LE(operation === 'pv' ? 76 : 62, 0);

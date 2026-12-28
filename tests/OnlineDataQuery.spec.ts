@@ -582,9 +582,9 @@ for (const mode of ['object', 'center'] as const) {
                 const requests = (window as any).hipsRequests;
                 requests.push({ ...request });
                 if (requests.length === 1) {
-                    return {
-                        success: false,
-                        message: 'Injected HiPS download failure',
+                    // A failed request is rejected with an error that reads as its message.
+                    throw {
+                        toString: () => 'Injected HiPS download failure',
                     };
                 }
                 const openFileAck = await backend.loadFile(
@@ -594,7 +594,7 @@ for (const mode of ['object', 'center'] as const) {
                     request.fileId,
                     false,
                 );
-                return { success: true, openFileAck };
+                return { outcome: {}, openFileAck };
             };
         }, fixtureBrowserPath);
 
@@ -674,17 +674,13 @@ for (const mode of ['object', 'center'] as const) {
                 { exact: true },
             ),
         ).toBeVisible();
-        await expect(dialog).toBeHidden();
         expect(await getFrames(page)).toEqual(original);
 
-        await carta.selectMenuItem('View', 'Online Data Query');
-        await dialog.getByRole('tab', { name: 'HiPS Survey' }).click();
-        // Tab remounting resets the query-mode radio, but retains the inputs.
-        if (mode === 'center')
-            await panel
-                .getByRole('radio', { name: 'Query by center' })
-                .locator('..')
-                .click();
+        // The dialog stays with its inputs, so the user can try again.
+        await page
+            .getByRole('alertdialog')
+            .getByRole('button', { name: 'OK' })
+            .click();
         await expect(query).toBeEnabled();
         await query.click();
         await expect(dialog).toBeHidden();

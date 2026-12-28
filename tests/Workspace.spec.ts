@@ -107,6 +107,9 @@ async function plot(
             catalog(page).getByTestId('catalog-rendering-column-y-dropdown'),
             y,
         );
+    // The mouse can be over a toolbar button whose tooltip covers the plot button.
+    await page.mouse.move(0, 0);
+    await expect(page.locator('.bp6-tooltip')).toHaveCount(0);
     await catalog(page).getByTestId('catalog-plot-button').click();
     await expect(graph(page, type).locator('canvas').first()).toBeVisible();
 }

@@ -186,7 +186,7 @@ write('no-rest.fits', 5, 1, false);
 write('incompatible-spectral.fits', 5, 1, true, 1, true);
 write('iquv.fits', 5, 4);
 write('stokes-varying.fits', 5, 4, true, 1, false, 0, 0, undefined, true);
-// Stokes codes 2, 1, 0, -1 and -2: Q, I, one that FITS does not define, RR and LL.
+// Stokes codes 7, 4, 1, -2 and -5: one without a name in CARTA, V, I, LL and XX.
 write(
     'stokes-unnamed.fits',
     5,
@@ -200,7 +200,7 @@ write(
     false,
     undefined,
     undefined,
-    [2, -1],
+    [7, -3],
 );
 write('stokes.I.fits');
 write('stokes.Q.fits', 5, 1, true, 2);

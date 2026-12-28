@@ -646,8 +646,11 @@ test.describe('PV Image Generation', () => {
         expect(pv?.isPVImage).toBe(true);
     });
 
-    test('Cancel and retry PV generation', async ({ page }) => {
+    test('Cancel and retry PV generation', async ({ page, baseURL }) => {
+        // The first request is held until it is cancelled, so that the dialog stays.
+        const injected = await fault(page, 'cancel', baseURL!, 'pv');
         const carta = new PlaywrightDevPage(page);
+        await carta.goto();
 
         // Load large cube Gaussian_array_wide.fits
         await carta.loadImage('Gaussian_array_wide.fits');
@@ -676,9 +679,12 @@ test.describe('PV Image Generation', () => {
 
         // Cancel the PV request
         await cancelBtn.click();
+        await expect.poll(injected.cancels).toBe(1);
         await expect(page.getByText('Generating PV')).toBeHidden({
             timeout: 10_000,
         });
+
+        expect(await getFrames(page)).toHaveLength(1);
 
         // Re-request PV generation
         await generateButton(page).click();

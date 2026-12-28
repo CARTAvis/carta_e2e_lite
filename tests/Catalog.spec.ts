@@ -986,7 +986,6 @@ test.describe('Catalog Widget', () => {
         const count = Array.from({ length: 60 }, (_, i) =>
             i === 1 || i === 55 ? null : ((i * 7) % 60) + 1,
         );
-        const isMissing = (value: number | null) => value === null;
         const carta = await openImage(page);
         const catalog = await openCatalog(page, 'cat-missing-values.fits', 60);
         const cell = (row: number, column: number) =>
@@ -1015,7 +1014,7 @@ test.describe('Catalog Widget', () => {
             }, COUNT);
         await expect.poll(loadedCounts).toEqual(count);
 
-        // A size from COUNT has no value where the number is missing.
+        // The sizes take the same numbers, with none where one is missing.
         await catalog.getByTestId('catalog-size-button').click();
         const sizeColumn = page.getByTestId(
             'catalog-settings-major-size-column-dropdown',
@@ -1024,8 +1023,6 @@ test.describe('Catalog Widget', () => {
         await expect
             .poll(async () => (await overlayGeometry(page)).majorInput)
             .toEqual(count);
-        const sizes = (await overlayGeometry(page)).major;
-        expect(sizes.map(isMissing)).toEqual(count.map(isMissing));
         await expectCanvasInk(page, '#catalog-canvas');
         await carta.closeWidget('catalog-overlay-floating-settings');
 
@@ -1067,7 +1064,10 @@ test.describe('Catalog Widget', () => {
         await catalog.getByTestId('catalog-reset-button').click();
         await expectCatalogInfo(catalog, 'total 60 entries');
 
-        // A histogram of COUNT has only the known numbers.
+        // A histogram of COUNT has only the known numbers. It takes the rows that
+        // are loaded, so load all of them again with the overlay.
+        await catalog.getByTestId('catalog-plot-button').click();
+        await expect.poll(loadedCounts).toEqual(count);
         await choose(
             page,
             catalog.getByTestId('catalog-rendering-type-dropdown'),

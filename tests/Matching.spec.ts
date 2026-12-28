@@ -42,14 +42,14 @@ const car = {
 };
 // match-wide-ait.fits: Hammer-Aitoff, CRVAL (40, 0), 2.4 deg pixels. With
 // CRVAL2 = 0 the native and celestial spheres coincide (FITS paper II).
-function aitPixel({ lon, lat }: Sky): Point {
-    const phi = wrap(lon - 40) * rad;
+function aitPixel({ lon, lat }: Sky, lon0 = 40, size = 2.4): Point {
+    const phi = wrap(lon - lon0) * rad;
     const theta = lat * rad;
     const gamma =
         Math.sqrt(2 / (1 + Math.cos(theta) * Math.cos(phi / 2))) / rad;
     return {
-        x: 7 - (2 * gamma * Math.cos(theta) * Math.sin(phi / 2)) / 2.4,
-        y: 7 + (gamma * Math.sin(theta)) / 2.4,
+        x: 7 - (2 * gamma * Math.cos(theta) * Math.sin(phi / 2)) / size,
+        y: 7 + (gamma * Math.sin(theta)) / size,
     };
 }
 // match-wide-tan.fits: gnomonic, CRVAL (36, 12), 2 deg pixels.
@@ -627,24 +627,35 @@ test.describe('Spatial Matching', () => {
     test('Spatially matches CAR and AIT images with pixels wider than 2.5 deg', async ({
         page,
     }) => {
-        // CARTA defect: utilities/wcs/wcs.ts:253-256 (getPixelSizes) passes
-        // the 1-based header CRPIX to AST.geodesicDistance, whose pixel frame
-        // is 0-based, so the pixel aspect ratio is measured one pixel north-
-        // east of the reference pixel. At 6 deg (CAR) and 5 deg (AIT) that
-        // point is 5-6 deg off the equator, the ratio differs from 1 by more
-        // than the 0.1% allowed in FrameStore.ts:1605, hasSquarePixels is
-        // false and setSpatialReference (FrameStore.ts:3600) refuses to
-        // match ("No valid transform was found"). Remove test.fail when the
-        // size is measured at CRPIX - 1.
-        test.fail();
+        // The pixels are square at the reference pixel, and not one pixel beside
+        // it, so this needs the size at the right place: images without square
+        // pixels cannot be matched.
         const carta = new PlaywrightDevPage(page);
         await carta.goto();
         await carta.loadImage('match-wide-car-6deg.fits');
         await carta.loadImage('match-wide-ait-5deg.fits', true);
-        await imageList(page).getByTestId('image-list-1-matching-xy').click();
-        await expect
-            .poll(() => reference(page, 1), { timeout: 5000 })
-            .toBe('match-wide-car-6deg.fits');
+        await toggleSpatialMatch(page, 1, true);
+        expect(await reference(page, 1)).toBe('match-wide-car-6deg.fits');
+
+        // CAR: CRVAL (30, 0), 6 deg pixels. AIT: CRVAL (42, 0), 5 deg pixels.
+        await activateRow(page, 0);
+        for (const target of [
+            { x: 3.3, y: 10.6 },
+            { x: 9.7, y: 4.2 },
+            { x: 6.4, y: 7.5 },
+        ]) {
+            const ref = await hover(page, target);
+            const want = aitPixel(
+                { lon: 30 - 6 * (ref.x - 7), lat: 6 * (ref.y - 7) },
+                42,
+                5,
+            );
+            const got = await page.evaluate(
+                () => (window as any).app.frames[1].cursorInfo.posImageSpace,
+            );
+            expect(Math.abs(got.x - want.x)).toBeLessThan(1e-3);
+            expect(Math.abs(got.y - want.y)).toBeLessThan(1e-3);
+        }
     });
 
     test('Cursor Info reports matched images at projected pixels and dashes unmatched ones', async ({

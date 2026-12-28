@@ -582,9 +582,9 @@ test.describe('Image fitting controls', () => {
         expectNear(resultNumbers(text, 'Amplitude')[0], 10, 0.15);
     });
 
-    // Hold the first FITTING_REQUEST (79). Optionally stream a FITTING_PROGRESS
-    // (83) like the backend does, and answer STOP_FITTING (84) with a failed
-    // FITTING_RESPONSE (80), as the backend does after cancelling.
+    // Hold the first FITTING_REQUEST (79). Optionally stream a REQUEST_PROGRESS
+    // (1001) like the backend does, and answer the CANCEL_REQUEST (1000) of this
+    // request with a failed FITTING_RESPONSE (80), as the backend does.
     async function holdFitting(
         page: Page,
         baseURL: string,
@@ -603,18 +603,23 @@ test.describe('Image fitting controls', () => {
                     state.held = Buffer.from(bytes.subarray(0, 8));
                     if (sendProgress) {
                         const header = Buffer.from(state.held);
-                        header.writeUInt16LE(83, 0);
-                        // FittingProgress { file_id: 0 (sfixed32), progress: 0.25 (float) }
-                        const body = Buffer.alloc(10);
+                        header.writeUInt16LE(1001, 0);
+                        // RequestProgress { progress: 0.25 (float) }
+                        const body = Buffer.alloc(5);
                         body.writeUInt8(0x0d, 0);
-                        body.writeInt32LE(0, 1);
-                        body.writeUInt8(0x15, 5);
-                        body.writeFloatLE(0.25, 6);
+                        body.writeFloatLE(0.25, 1);
                         ws.send(Buffer.concat([header, body]));
                     }
                     return;
                 }
-                if (type === 84 && state.held && state.stops++ === 0) {
+                // CancelRequest { request_id (fixed32) }: the ID in the header of
+                // the request.
+                if (
+                    type === 1000 &&
+                    state.held &&
+                    bytes.readUInt32LE(9) === state.held.readUInt32LE(4) &&
+                    state.stops++ === 0
+                ) {
                     const header = Buffer.from(state.held);
                     header.writeUInt16LE(80, 0);
                     const text = Buffer.from('task cancelled');
@@ -683,12 +688,7 @@ test.describe('Image fitting controls', () => {
         page,
         baseURL,
     }) => {
-        // Known frontend defect: ImageFittingStore.progress has no initial value,
-        // so cancelFitting's `progress < 1.0` check is false until the first
-        // FITTING_PROGRESS arrives and STOP_FITTING is never sent. Remove
-        // test.fail when progress is initialized.
-        test.fail();
-        page.setDefaultTimeout(5_000);
+        page.setDefaultTimeout(10_000);
         const state = await holdFitting(page, baseURL!, false);
         await cancelAndRetry(page, state);
     });
