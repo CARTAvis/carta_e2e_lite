@@ -1037,7 +1037,7 @@ test.describe('Catalog Widget', () => {
             const app = (window as any).app;
             const profile =
                 app.catalogStore.catalogProfileStores.get(catalogId);
-            profile.catalogData.delete(
+            profile.rows.data.delete(
                 profile.getColumnHeader('MinorAxis').columnIndex,
             );
             app.activeFrame.setZoom(app.activeFrame.zoomLevel * 1.05);
@@ -1212,9 +1212,7 @@ test.describe('Catalog Widget', () => {
 
         await page.evaluate(async (catalogId) => {
             const app = (window as any).app;
-            const otherFrame = app.getFrame(
-                app.catalogStore.getFrameIdByCatalogId(catalogId),
-            );
+            const otherFrame = app.catalogStore.frameOf(catalogId);
             await app.setSpatialReference(app.activeFrame);
             await app.setSpatialMatchingEnabled(otherFrame, true);
         }, hidden);
