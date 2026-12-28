@@ -837,6 +837,93 @@ test.describe('Layout', () => {
         await confirmation.getByRole('button', { name: 'OK' }).click();
         await expect(dropdown).toHaveValue('Initial Layout');
     });
+
+    test('A layout that cannot be saved does not become a dynamic layout', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.resetAllPreferences();
+        await page.evaluate(() =>
+            (window as any).app.preferenceStore.setPreference(
+                'dynamicLayoutEnable',
+                true,
+            ),
+        );
+        await carta.loadImage('cube.fits');
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () => (window as any).app.activeFrame.dynamicLayout.ctype,
+                ),
+            )
+            .toBe('XY,XY,Z');
+        const mapping = () =>
+            page.evaluate(() => ({
+                ...(window as any).app.preferenceStore.existLayoutMapping,
+            }));
+
+        const table = await openLayout(page);
+        const saveRow = table.getByRole('row').first();
+        const name = saveRow.getByPlaceholder('New layout name');
+        const saveDynamicLayout = async (layoutName: string) => {
+            await name.fill(layoutName);
+            await saveRow.locator('.bp6-control-indicator').click();
+            await saveRow.getByRole('button', { name: 'Save' }).click();
+        };
+        const alert = page.getByRole('alertdialog');
+        const closeSaveError = async () => {
+            await expect(alert).toContainText(
+                'Saving user-defined layout failed!',
+            );
+            // The dialog clears the name when it has finished the save.
+            await expect(name).toHaveValue('');
+            await alert.getByRole('button', { name: 'OK' }).click();
+            await expect(alert).toBeHidden();
+        };
+
+        // Save a layout to overwrite later, then change the layout on screen.
+        await name.fill('Failed save E2E');
+        await saveRow.getByRole('button', { name: 'Save' }).click();
+        await expect(name).toHaveValue('');
+        await table
+            .getByRole('row')
+            .filter({ hasText: 'Cube Analysis' })
+            .getByRole('button', { name: 'Apply' })
+            .click();
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () => (window as any).app.layoutStore.currentLayoutName,
+                ),
+            )
+            .toBe('Cube Analysis');
+        const groups = await tabGroups(page);
+
+        await page.route(/\/database\/layout$/, (route) =>
+            route.request().method() === 'PUT'
+                ? route.fulfill({ status: 500, json: { success: false } })
+                : route.fallback(),
+        );
+
+        await saveDynamicLayout('Refused E2E');
+        await closeSaveError();
+        expect(await mapping()).toEqual({});
+
+        await saveDynamicLayout('Failed save E2E');
+        await expect(alert).toContainText('overwrite the existing layout');
+        await alert.getByRole('button', { name: 'OK' }).click();
+        await closeSaveError();
+        expect(await mapping()).toEqual({});
+        // The layout on screen is not replaced by the version saved before.
+        expect(await tabGroups(page)).toEqual(groups);
+
+        await page.unroute(/\/database\/layout$/);
+        await saveDynamicLayout('Failed save E2E');
+        await alert.getByRole('button', { name: 'OK' }).click();
+        await expect.poll(mapping).toEqual({ 'XY,XY,Z': 'Failed save E2E' });
+        expect(await tabGroups(page)).toEqual(groups);
+    });
 });
 
 test('Menu bar reflects whether an image is loaded', async ({ page }) => {
