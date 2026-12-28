@@ -37,6 +37,7 @@ function write(
     varyingStokes = false,
     spectralProfile,
     spectralFrequencyStep = -1e9 / 299792.458,
+    [firstStokes, stokesStep] = [1, 1],
 ) {
     const values = {
         SIMPLE: true,
@@ -50,8 +51,8 @@ function write(
                   NAXIS4: stokes,
                   CTYPE4: 'STOKES',
                   CRPIX4: 1,
-                  CRVAL4: 1,
-                  CDELT4: 1,
+                  CRVAL4: firstStokes,
+                  CDELT4: stokesStep,
               }
             : {}),
         CTYPE1: 'RA---SIN',
@@ -185,6 +186,22 @@ write('no-rest.fits', 5, 1, false);
 write('incompatible-spectral.fits', 5, 1, true, 1, true);
 write('iquv.fits', 5, 4);
 write('stokes-varying.fits', 5, 4, true, 1, false, 0, 0, undefined, true);
+// Stokes codes 2, 1, 0, -1 and -2: Q, I, one that FITS does not define, RR and LL.
+write(
+    'stokes-unnamed.fits',
+    5,
+    5,
+    true,
+    1,
+    false,
+    0,
+    0,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    [2, -1],
+);
 write('stokes.I.fits');
 write('stokes.Q.fits', 5, 1, true, 2);
 write('stokes.U.fits', 5, 1, true, 3);

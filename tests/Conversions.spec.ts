@@ -683,9 +683,10 @@ test.describe('Spectral Axis Conversions', () => {
             page,
             'conv-velo-lsr.fits',
         );
-        // The backend maps VELO-LSR to CTYPE VELO with SPECSYS LSR. With no
-        // rest frequency nothing else can be computed, so only the native
-        // axis and channels are offered, and the rest-frame switches are off.
+        // The backend sends the name of the file, VELO-LSR, and LSRK as the
+        // spectral system. With no rest frequency nothing else can be computed,
+        // so only the native axis and channels are offered, no other system,
+        // and the rest-frame switches are off.
         await expect(coordinate.locator('option')).toHaveText([
             'Apparent radial velocity (m/s) (Native WCS)',
             'Channel',

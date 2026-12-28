@@ -979,6 +979,114 @@ test.describe('Catalog Widget', () => {
         await checkViewerAndProfiler(page, testInfo, 'angular-nan-omitted');
     });
 
+    test('Shows, sorts, filters and plots missing integers and logical values', async ({
+        page,
+    }, testInfo) => {
+        // test_data/create-catalogs.mjs writes these rows.
+        const count = Array.from({ length: 60 }, (_, i) =>
+            i === 1 || i === 55 ? null : ((i * 7) % 60) + 1,
+        );
+        const isMissing = (value: number | null) => value === null;
+        const carta = await openImage(page);
+        const catalog = await openCatalog(page, 'cat-missing-values.fits', 60);
+        const cell = (row: number, column: number) =>
+            catalog.getByTestId(`filterable-table-${row}-${column}`);
+        const [NAME, COUNT, FLAG] = [0, 3, 4];
+
+        await expect(cell(0, COUNT)).toHaveText('1');
+        await expect(cell(1, COUNT)).toHaveText('');
+        await expect(cell(2, COUNT)).toHaveText('15');
+        await expect(cell(0, FLAG)).toHaveText('true');
+        await expect(cell(1, FLAG)).toHaveText('false');
+        await expect(cell(2, FLAG)).toHaveText('');
+
+        // Plotting loads all rows. All sources have a place, also without a COUNT.
+        await plotOverlay(page, catalog, 60);
+        const loadedCounts = () =>
+            page.evaluate((column) => {
+                const store = (window as any).app.catalogStore;
+                const rows = store.catalogProfileStores.get(
+                    store.activeCatalogFiles.at(-1),
+                ).rows;
+                return Array.from(
+                    rows.data.get(column).data as ArrayLike<number>,
+                    (value) => (Number.isFinite(value) ? value : null),
+                ).slice(0, rows.visibleRowCount);
+            }, COUNT);
+        await expect.poll(loadedCounts).toEqual(count);
+
+        // A size from COUNT has no value where the number is missing.
+        await catalog.getByTestId('catalog-size-button').click();
+        const sizeColumn = page.getByTestId(
+            'catalog-settings-major-size-column-dropdown',
+        );
+        await choose(page, sizeColumn, 'COUNT');
+        await expect
+            .poll(async () => (await overlayGeometry(page)).majorInput)
+            .toEqual(count);
+        const sizes = (await overlayGeometry(page)).major;
+        expect(sizes.map(isMissing)).toEqual(count.map(isMissing));
+        await expectCanvasInk(page, '#catalog-canvas');
+        await carta.closeWidget('catalog-overlay-floating-settings');
+
+        // Missing values come last in both directions.
+        const header = catalog.getByTestId(`filterable-table-header-${COUNT}`);
+        const known = count
+            .filter((value) => value !== null)
+            .sort((a, b) => a - b);
+        for (const sorted of [known, known.toReversed()]) {
+            await header.last().click();
+            await expect(cell(0, COUNT)).toHaveText(String(sorted[0]));
+            await catalog.getByTestId('catalog-plot-button').click();
+            await expect.poll(loadedCounts).toEqual([...sorted, null, null]);
+        }
+        await catalog.getByTestId('catalog-reset-button').click();
+        await expectCatalogInfo(catalog, 'total 60 entries');
+
+        // 1 to 9 without the missing 8. The odd rows are false, but one is missing.
+        const filter = (column: number) =>
+            catalog
+                .getByTestId(`filterable-table-filter-input-${column}`)
+                .first();
+        for (const [column, text, entries] of [
+            [COUNT, '<10', 8],
+            [FLAG, 'F', 29],
+        ] as const) {
+            await filter(column).fill(text);
+            await catalog.getByTestId('catalog-filter-button').click();
+            await expectCatalogInfo(catalog, `${entries} filtered entries`);
+            await catalog.getByTestId('catalog-reset-button').click();
+            await expectCatalogInfo(catalog, 'total 60 entries');
+        }
+        await filter(NAME).fill('S55');
+        await catalog.getByTestId('catalog-filter-button').click();
+        await expectCatalogInfo(catalog, '1 filtered entries');
+        await expect(cell(0, NAME)).toHaveText('S55');
+        await expect(cell(0, COUNT)).toHaveText('');
+        await expect(cell(0, FLAG)).toHaveText('false');
+        await catalog.getByTestId('catalog-reset-button').click();
+        await expectCatalogInfo(catalog, 'total 60 entries');
+
+        // A histogram of COUNT has only the known numbers.
+        await choose(
+            page,
+            catalog.getByTestId('catalog-rendering-type-dropdown'),
+            'Histogram',
+        );
+        await choose(
+            page,
+            catalog.getByTestId('catalog-rendering-column-x-dropdown'),
+            'COUNT',
+        );
+        await plotChart(page, catalog, 'histogram');
+        const plot = page.getByTestId('catalog-histogram-plot');
+        const bins = await exportedPlotBins(page, plot, 'histogram', 'COUNT');
+        expect(bins.reduce((sum, bin) => sum + bin[1], 0)).toBe(58);
+        // The bins start at 1, not at the number that stands for a missing one.
+        expect(bins[0][0]).toBeGreaterThan(1);
+        await checkViewerAndProfiler(page, testInfo, 'missing-values');
+    });
+
     test('Plots angular ellipses without clip bounds and hides them when a mapped column is empty', async ({
         page,
     }, testInfo) => {

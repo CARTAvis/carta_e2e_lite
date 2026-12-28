@@ -31,7 +31,7 @@ export function world(px, py) {
 }
 
 // Header card. Structural integer keywords (BITPIX, NAXIS*, PCOUNT, GCOUNT,
-// TFIELDS) stay integers; other numbers would be written with ".0".
+// TFIELDS, TNULL) stay integers; other numbers would be written with ".0".
 const card = (key, value) => {
     const text =
         typeof value === 'string'
@@ -39,7 +39,7 @@ const card = (key, value) => {
             : typeof value === 'boolean'
               ? (value ? 'T' : 'F').padStart(20)
               : (Number.isInteger(value) &&
-                !/^(BITPIX|NAXIS|PCOUNT|GCOUNT|TFIELDS)/.test(key)
+                !/^(BITPIX|NAXIS|PCOUNT|GCOUNT|TFIELDS|TNULL)/.test(key)
                     ? `${value}.0`
                     : String(value)
                 ).padStart(20);
@@ -145,4 +145,61 @@ mkdirSync(dir, { recursive: true });
 writeFileSync(
     new URL('cat-sources.fits', dir),
     Buffer.concat([primary, tableHeader, data]),
+);
+
+// A table with missing integers and logical values for Catalog.spec.ts. The
+// table opens with 50 rows, so some of the missing values are in a later part.
+// COUNT has the numbers 1 to 60 in another order. The number that stands for a
+// missing one is lower than all of them, so it would come first if it were sorted.
+const missingCount = -99;
+const missingRows = Array.from({ length: 60 }, (_, i) => ({
+    name: `S${String(i).padStart(2, '0')}`,
+    x: 1 + (i % 12),
+    y: 2 + 2 * Math.floor(i / 12),
+    count: [1, 55].includes(i) ? missingCount : ((i * 7) % 60) + 1,
+    // A zero byte is a missing logical value.
+    flag: [2, 57].includes(i) ? '\0' : i % 2 ? 'F' : 'T',
+}));
+const missingRowBytes = 3 + 8 + 8 + 4 + 1;
+const missingHeader = block([
+    card('XTENSION', 'BINTABLE'),
+    card('BITPIX', 8),
+    card('NAXIS', 2),
+    card('NAXIS1', missingRowBytes),
+    card('NAXIS2', missingRows.length),
+    card('PCOUNT', 0),
+    card('GCOUNT', 1),
+    card('TFIELDS', 5),
+    card('TTYPE1', 'NAME'),
+    card('TFORM1', '3A'),
+    card('TTYPE2', 'RA'),
+    card('TFORM2', '1D'),
+    card('TUNIT2', 'deg'),
+    card('TTYPE3', 'DEC'),
+    card('TFORM3', '1D'),
+    card('TUNIT3', 'deg'),
+    card('TTYPE4', 'COUNT'),
+    card('TFORM4', '1J'),
+    card('TNULL4', missingCount),
+    card('TTYPE5', 'FLAG'),
+    card('TFORM5', '1L'),
+    card('EXTNAME', 'SOURCES'),
+    card('RADESYS', 'FK5'),
+    card('EQUINOX', 2000),
+]);
+const missingData = Buffer.alloc(
+    Math.ceil((missingRowBytes * missingRows.length) / 2880) * 2880,
+);
+missingRows.forEach((source, row) => {
+    const offset = row * missingRowBytes;
+    const [ra, dec] = world(source.x, source.y);
+    missingData.write(source.name, offset, 'ascii');
+    missingData.writeDoubleBE(ra, offset + 3);
+    missingData.writeDoubleBE(dec, offset + 11);
+    missingData.writeInt32BE(source.count, offset + 19);
+    missingData.write(source.flag, offset + 23, 'ascii');
+});
+writeFileSync(
+    new URL('cat-missing-values.fits', dir),
+    Buffer.concat([primary, missingHeader, missingData]),
 );

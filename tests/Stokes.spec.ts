@@ -6,7 +6,7 @@ import {
     type Locator,
     type Page,
 } from '../fixtures';
-import { PlaywrightDevPage } from '../utilities';
+import { pixel, PlaywrightDevPage } from '../utilities';
 
 const stokesFiles = [
     'stokes.I.fits',
@@ -355,6 +355,58 @@ test.describe('Stokes Hypercube', () => {
             await expect(outputCanvas).toHaveScreenshot(
                 `stokes-plane-${polarization.replaceAll(' ', '-')}.png`,
             );
+        }
+    });
+
+    test('Keeps the place of a Stokes without a name', async ({ page }) => {
+        // stokes-unnamed.fits has the FITS codes 2, 1, 0, -1 and -2, and 0 has no
+        // name. Plane k is (k + 1) times (1 + y / 16) in channel 0, so an image
+        // that skips the plane without a name shows the values of another plane.
+        const planes = ['Stokes Q', 'Stokes I', 'Polarization 3', 'RR', 'LL'];
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('stokes-unnamed.fits');
+        await page
+            .getByTestId('animator-0-header-title')
+            .getByText('Animator')
+            .click();
+        const slider = page
+            .getByTestId('animator-polarization-slider')
+            .getByRole('slider');
+        for (const [index, plane] of planes.entries()) {
+            if (index) await slider.press('ArrowRight');
+            await expect(slider).toHaveText(plane);
+            await expect
+                .poll(() => pixel(page, 8, 8, true))
+                .toBeCloseTo(1.5 * (index + 1), 5);
+        }
+        // LL is the last one: without U there are no computed polarizations.
+        await slider.press('ArrowRight');
+        await expect(slider).toHaveText('LL');
+
+        // The statistics can name all planes but the one without a name.
+        await carta.selectMenuItem('Widgets', 'Statistics Widget');
+        const widget = page.getByTestId('stats-0-content');
+        await widget.getByTestId('region-dropdown').selectOption('-1');
+        const polarization = widget.getByTestId('polarization-dropdown');
+        await expect(polarization.locator('option')).toHaveText([
+            'Current',
+            'Stokes Q',
+            'Stokes I',
+            'RR',
+            'LL',
+        ]);
+        const maximum = widget
+            .getByTestId('statistics-table')
+            .locator('tbody tr')
+            .filter({ hasText: /^Max/ })
+            .locator('td')
+            .nth(1);
+        for (const plane of ['Stokes I', 'RR', 'LL']) {
+            await polarization.selectOption({ label: plane });
+            await expect
+                .poll(async () => Number.parseFloat(await maximum.innerText()))
+                .toBeCloseTo((planes.indexOf(plane) + 1) * (1 + 15 / 16), 6);
         }
     });
 

@@ -2188,9 +2188,15 @@ test.describe('Image Viewer', () => {
         await settingsField(numbers, /^Format \(Y\)$/)
             .getByRole('combobox')
             .selectOption('d');
-        await settingsField(numbers, /^Custom precision$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+        // The format fields above are still opening and move this switch, so a
+        // forced click can miss it.
+        const customPrecision = settingsField(
+            numbers,
+            /^Custom precision$/,
+        ).getByRole('checkbox');
+        await expect(async () => {
+            await customPrecision.check({ force: true, timeout: 1000 });
+        }).toPass({ timeout: 10_000 });
         const numberPrecision = page
             .getByLabel('Numbers')
             .locator('.bp6-form-group')
