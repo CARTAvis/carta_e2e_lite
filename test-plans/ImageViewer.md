@@ -1,6 +1,6 @@
 # ImageViewer test plan
 
-**Source:** [`tests/ImageViewer.spec.ts`](../tests/ImageViewer.spec.ts) · **Cases:** 36
+**Source:** [`tests/ImageViewer.spec.ts`](../tests/ImageViewer.spec.ts) · **Cases:** 37
 
 Viewer controls, settings, layouts and raster appearance.
 
@@ -79,8 +79,8 @@ These cases exercise mounted UI conversion and rendering; coordinate parser synt
 
 ## Overlay settings shared by the images
 
-| Case              | Interaction                                                                                                                                            | Expected result                                                                                                 |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| Image without WCS | Show `conv-icrs.fits` in Galactic, append `minimal_header1.fits`, activate each image with the Global settings open, then close the image without WCS. | The system and number formats stay. "Coordinate system" is disabled only while the image without WCS is active. |
-| AUTO after image reordering | Open ICRS, Galactic and FK4 images, move Galactic first and close FK4. | AUTO stays selected and uses Galactic coordinates in degrees. |
-| Session settings  | Set the overlay color and hide the colorbar, append an image, change the color preference, append another image.                                       | The settings stay when an image opens. Only the changed preference is applied to the next image.                |
+| Case                        | Interaction                                                                                                                                            | Expected result                                                                                                 |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| Image without WCS           | Show `conv-icrs.fits` in Galactic, append `minimal_header1.fits`, activate each image with the Global settings open, then close the image without WCS. | The system and number formats stay. "Coordinate system" is disabled only while the image without WCS is active. |
+| AUTO after image reordering | Open ICRS, Galactic and FK4 images, move Galactic first and close FK4.                                                                                 | AUTO stays selected and uses Galactic coordinates in degrees.                                                   |
+| Session settings            | Set the overlay color and hide the colorbar, append an image, change the color preference, append another image.                                       | The settings stay when an image opens. Only the changed preference is applied to the next image.                |
