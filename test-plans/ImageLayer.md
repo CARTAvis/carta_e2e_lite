@@ -1,6 +1,6 @@
 # ImageLayer test plan
 
-**Source:** [`tests/ImageLayer.spec.ts`](../tests/ImageLayer.spec.ts) · **Cases:** 6
+**Source:** [`tests/ImageLayer.spec.ts`](../tests/ImageLayer.spec.ts) · **Cases:** 7
 
 Layer visibility, matching, WCS alignment, time series, context actions, and reordering.
 
@@ -23,6 +23,12 @@ Layer visibility, matching, WCS alignment, time series, context actions, and reo
 | [matches and unmatches every frame when four images are open](../tests/ImageLayer.spec.ts)                          | Toggle bulk and individual spatial, spectral, and raster-scale matching for four images; move away after each click to dismiss its tooltip.                             | All-frame links and a single target frame attach/detach without changing unrelated frames; the raster remains rendered with a matching PNG.                                                                                 |
 | [spatial and spectral matching align shifted lightweight cubes](../tests/ImageLayer.spec.ts)                        | Match shifted cubes while changing reference center/channel; open the spectral profiler.                                                                                | WCS center/channel, viewer value, profile data, raster PNG, and plotted profile PNG follow the matched frame.                                                                                                               |
 | [reorders layers by dragging and toggles all matching modes](../tests/ImageLayer.spec.ts)                           | Toggle XY/Z/R matching, then drag the second layer above the first.                                                                                                     | Reference links toggle correctly; store and visible rows show the new order; widget and raster PNGs match baselines.                                                                                                        |
+
+## Rest frequency shortcut
+
+| Case                              | Interaction                                                                                         | Expected result                                                |
+| --------------------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Image below a color-blended image | Move a color-blended image to the top of the list, then choose "Set rest frequency" on `cube.fits`. | The settings panel puts the focus in the field of `cube.fits`. |
 
 ## Run
 

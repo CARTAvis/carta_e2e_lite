@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '../fixtures';
+import { expect, test, type Locator, type Page } from '../fixtures';
 import {
     fixtureBrowserPath,
     load,
@@ -67,6 +67,146 @@ preferencesTest.afterEach(async ({ page, saved }) => {
 async function tab(page: Page, name: string) {
     await dialog(page).getByRole('tab', { name, exact: true }).click();
 }
+
+// The dialog opens with a zoom transition: wait for its final size before measuring or resizing it.
+async function waitForFinalSize(preferences: Locator) {
+    let previous = '';
+    await expect
+        .poll(async () => {
+            const current = JSON.stringify(await preferences.boundingBox());
+            const stable = current === previous;
+            previous = current;
+            return stable;
+        })
+        .toBe(true);
+}
+
+preferencesTest(
+    'shows every tab without scrolling at the default size',
+    async ({ page }) => {
+        const preferences = dialog(page);
+        await waitForFinalSize(preferences);
+        const tabs = preferences.getByRole('tablist');
+        const overflow = await tabs.evaluate((element) => ({
+            vertical: element.scrollHeight - element.clientHeight,
+            horizontal: element.scrollWidth - element.clientWidth,
+        }));
+        expect(overflow).toEqual({ vertical: 0, horizontal: 0 });
+    },
+);
+
+preferencesTest(
+    'does not scroll the tab list horizontally',
+    async ({ page }) => {
+        const preferences = dialog(page);
+        await waitForFinalSize(preferences);
+        const tabs = preferences.getByRole('tablist');
+        // A label wider than the list, as fonts or a vertical scrollbar can make it.
+        await page.addStyleTag({
+            content:
+                '.preference-dialog .bp6-tab-list > .bp6-tab[aria-selected="true"] { transform: translateX(20px); }',
+        });
+        expect(
+            await tabs.evaluate(
+                (element) => element.scrollWidth - element.clientWidth,
+            ),
+        ).toBeGreaterThan(0);
+        await tabs.hover();
+        await page.mouse.wheel(100, 0);
+        await page.evaluate(
+            () =>
+                new Promise((resolve) =>
+                    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+                ),
+        );
+        expect(await tabs.evaluate((element) => element.scrollLeft)).toBe(0);
+    },
+);
+
+preferencesTest(
+    'scrolls the tabs and settings independently',
+    async ({ page }) => {
+        const preferences = dialog(page);
+        await waitForFinalSize(preferences);
+        const bounds = (await preferences.boundingBox())!;
+        const x = bounds.x + bounds.width / 2;
+        const y = bounds.y + bounds.height - 1;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x, y - 225, { steps: 10 });
+        await page.mouse.up();
+
+        const tabs = preferences.getByRole('tablist');
+        const globalTab = tabs.getByRole('tab', {
+            name: 'Global',
+            exact: true,
+        });
+        const settings = preferences
+            .getByRole('tabpanel')
+            .locator('.scroll-shadow-cover');
+        const scrollTop = (element: Element) => element.scrollTop;
+
+        await tabs.hover();
+        const initialSettingsY = (await settings.boundingBox())!.y;
+        await page.mouse.wheel(0, 250);
+        await expect.poll(() => tabs.evaluate(scrollTop)).toBeGreaterThan(0);
+        expect((await settings.boundingBox())!.y).toBe(initialSettingsY);
+        expect(await settings.evaluate(scrollTop)).toBe(0);
+
+        const tabsScrollTop = await tabs.evaluate(scrollTop);
+        await settings.hover({ position: { x: 2, y: 20 } });
+        await page.mouse.wheel(0, 250);
+        await expect
+            .poll(() => settings.evaluate(scrollTop))
+            .toBeGreaterThan(0);
+        expect(await tabs.evaluate(scrollTop)).toBe(tabsScrollTop);
+
+        await tabs.hover();
+        await page.mouse.wheel(0, -250);
+        await expect.poll(() => tabs.evaluate(scrollTop)).toBe(0);
+        await expect(globalTab).toBeInViewport();
+        expect(await settings.evaluate(scrollTop)).toBeGreaterThan(0);
+
+        // Make the shared ancestor scrollable so a chained wheel event has somewhere to go.
+        await page.addStyleTag({
+            content:
+                '.preference-dialog .bp6-dialog-body::after { content: ""; display: block; height: 60px; }',
+        });
+        const body = preferences.locator('.bp6-dialog-body');
+        expect(
+            await body.evaluate(
+                (element) => element.scrollHeight - element.clientHeight,
+            ),
+        ).toBeGreaterThan(0);
+
+        for (const [pane, otherPane] of [
+            [tabs, settings],
+            [settings, tabs],
+        ]) {
+            const bottom = await pane.evaluate((element) => {
+                element.scrollTop = element.scrollHeight;
+                return element.scrollTop;
+            });
+            expect(bottom).toBeGreaterThan(0);
+            await pane.hover({ position: { x: 2, y: 20 } });
+            const otherScrollTop = await otherPane.evaluate(scrollTop);
+            expect(await body.evaluate(scrollTop)).toBe(0);
+
+            await page.mouse.wheel(0, 250);
+            await page.evaluate(
+                () =>
+                    new Promise((resolve) =>
+                        requestAnimationFrame(() =>
+                            requestAnimationFrame(resolve),
+                        ),
+                    ),
+            );
+            expect(await pane.evaluate(scrollTop)).toBe(bottom);
+            expect(await otherPane.evaluate(scrollTop)).toBe(otherScrollTop);
+            expect(await body.evaluate(scrollTop)).toBe(0);
+        }
+    },
+);
 
 async function stored(page: Page, key: string, value: unknown) {
     await expect
@@ -1451,7 +1591,7 @@ preferencesTest.describe('Preferences', () => {
 
     preferencesTest(
         'PV preview size converts between MB and GB without changing the saved limit',
-        async ({ page }) => {
+        async ({ page, saved }) => {
             await tab(page, 'Performance');
             await numeric(
                 page,
@@ -1461,21 +1601,6 @@ preferencesTest.describe('Preferences', () => {
                 false,
             );
             const group = field(page, 'PV preview cube size limit');
-            // CARTA defect: a unit switch changes the input's min and max
-            // (PreferenceDialogComponent.tsx:885-886) while SafeNumericInput
-            // still passes its old text (SafeNumericInput.tsx:96, refreshed
-            // only after the render at :46-47). Blueprint clamps that old
-            // number to the new bounds (numericInput.js:86) and reports it
-            // (numericInput.js:149-154), which handlePvPreviewCubeSizeChange
-            // saves (PreferenceDialogComponent.tsx:90-92). GB to MB saves the
-            // 100 MB minimum (0.5 read as MB), MB to GB the 2 GB maximum (750
-            // read as GB). GB to MB passed only when the check ran before the
-            // clamped save, so the marker covers both switches.
-            // Remove test.fail when a unit switch keeps the saved limit.
-            preferencesTest.fail(
-                true,
-                'Switching the unit reads the old number in the new unit and saves it clamped: 100 MB after GB to MB, 2 GB after MB to GB',
-            );
             await group.locator('select').selectOption('MB');
             await expect(group.locator('input')).toHaveValue('500');
             await stored(page, 'pvPreviewCubeSizeLimit', 0.5);
@@ -1487,6 +1612,44 @@ preferencesTest.describe('Preferences', () => {
             await group.locator('select').selectOption('GB');
             await expect(group.locator('input')).toHaveValue('0.75');
             await stored(page, 'pvPreviewCubeSizeLimit', 0.75);
+
+            await group.locator('select').selectOption('MB');
+            await expect(group.locator('input')).toHaveValue('750');
+            await group.locator('input').fill('812.5');
+            await group.locator('input').press('Tab');
+            await stored(page, 'pvPreviewCubeSizeLimit', 0.8125);
+            await expect.poll(() => saved.pvPreviewCubeSizeLimit).toBe(0.8125);
+            await group.locator('select').selectOption('GB');
+            await expect(group.locator('input')).toHaveValue('0.8125');
+            await stored(page, 'pvPreviewCubeSizeLimit', 0.8125);
+        },
+    );
+
+    preferencesTest(
+        'PV preview size keeps the last edit when switching units immediately',
+        async ({ page, saved }) => {
+            await tab(page, 'Performance');
+            const group = field(page, 'PV preview cube size limit');
+            // Dispatch both edits and the unit switch within the 100 ms throttle window.
+            await group.evaluate((element) => {
+                const input = element.querySelector('input')!;
+                const select = element.querySelector('select')!;
+                const setValue = Object.getOwnPropertyDescriptor(
+                    HTMLInputElement.prototype,
+                    'value',
+                )!.set!;
+                input.focus();
+                for (const value of ['0.5', '0.56']) {
+                    setValue.call(input, value);
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+                input.blur();
+                select.value = 'MB';
+                select.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+            await expect(group.locator('input')).toHaveValue('560');
+            await stored(page, 'pvPreviewCubeSizeLimit', 0.56);
+            await expect.poll(() => saved.pvPreviewCubeSizeLimit).toBe(0.56);
         },
     );
 
