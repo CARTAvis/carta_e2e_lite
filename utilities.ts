@@ -174,6 +174,21 @@ export async function load(
         .toBe(true);
 }
 
+/**
+ * Loads a page of CARTA without the session that CARTA would restore: the one of
+ * this tab, or the last one. The other data in the browser stays.
+ */
+export async function loadNewSession(page: Page, url = page.url()) {
+    // Leaving CARTA saves its session. So leave it first, for a file of the same
+    // origin that does not run CARTA, and remove the session there.
+    await page.goto('/robots.txt');
+    await page.evaluate(() => {
+        sessionStorage.removeItem('autosavedSession');
+        localStorage.removeItem('autosavedSession');
+    });
+    await page.goto(url);
+}
+
 export async function open(
     page: Page,
     name = 'cube.fits',
@@ -714,7 +729,7 @@ export class PlaywrightDevPage {
             },
             { times: 1 },
         );
-        await this.page.goto('/');
+        await loadNewSession(this.page, '/');
         await this.page.waitForFunction(
             () => (window as any).app?.preferenceStore?.isPreferenceReady,
             { timeout: 3000 },

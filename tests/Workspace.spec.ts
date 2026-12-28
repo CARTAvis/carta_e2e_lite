@@ -8,6 +8,7 @@ import {
     getFrames,
     LayoutName,
     load,
+    loadNewSession,
     open as openMoments,
     setSwitch,
     PlaywrightDevPage,
@@ -5218,7 +5219,7 @@ blend.addSelectedFrame(app.frames[1]);
                         : route.fallback(),
                 { times: 1 },
             );
-            await page.reload();
+            await loadNewSession(page);
             await page.waitForFunction(
                 () => (window as any).app?.preferenceStore?.isPreferenceReady,
             );

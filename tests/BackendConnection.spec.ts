@@ -3,6 +3,7 @@ import {
     activate,
     checkMap,
     control,
+    fixtureBrowserPath,
     generate,
     getFrames,
     LayoutName,
@@ -275,5 +276,178 @@ test.describe('Backend Connection', () => {
         await expect.poll(() => pixel(page, 8, 8, true)).toBeCloseTo(12, 5);
         await page.getByTestId('animator-previous-button').click();
         await checkImageAndProfile(page, 'failed-retry-recovered');
+    });
+});
+
+test.describe('Session restore', () => {
+    test.setTimeout(90_000);
+    test.beforeEach(async ({ page }) => page.setDefaultTimeout(10_000));
+
+    const session = (page: Page) =>
+        page.evaluate(() => {
+            const app = (window as any).app;
+            return {
+                files: app.frames.map((f: any) => f.frameInfo.fileInfo.name),
+                channel: app.activeFrame?.requiredChannel,
+                colorMap: app.activeFrame?.renderConfig.colorMap,
+                floatingWidgets: app.widgetsStore.floatingWidgets.map(
+                    (widget: any) => widget.type,
+                ),
+                regions: (app.activeFrame?.regionSet.regions ?? [])
+                    .filter((region: any) => region.regionId > 0)
+                    .map((region: any) => ({
+                        points: region.controlPoints.map((p: any) => [
+                            p.x,
+                            p.y,
+                        ]),
+                        type: region.regionType,
+                    })),
+            };
+        });
+
+    async function prepareSession(page: Page) {
+        const carta = await prepareImage(page);
+        await page.getByTestId('rectangle-region-shortcut-button').click();
+        const canvas = page
+            .locator('.region-stage > .konvajs-content > canvas')
+            .first();
+        const box = (await canvas.boundingBox())!;
+        await canvas.dragTo(canvas, {
+            sourcePosition: { x: box.width * 0.35, y: box.height * 0.35 },
+            targetPosition: { x: box.width * 0.65, y: box.height * 0.65 },
+        });
+        await expect
+            .poll(async () => (await session(page)).regions)
+            .toHaveLength(1);
+        // A widget that the default layout does not float.
+        await page.locator('#SpectralProfilerButton').click();
+        return carta;
+    }
+
+    test('Restores the image, channel, region, widgets and rendering after a reload', async ({
+        page,
+    }) => {
+        await prepareSession(page);
+        const before = await session(page);
+        expect(before).toMatchObject({
+            files: ['cube.fits'],
+            channel: 2,
+            colorMap: 'gray',
+            floatingWidgets: ['spectral-profiler'],
+        });
+
+        await page.reload();
+        await expect.poll(() => session(page)).toEqual(before);
+        await expect
+            .poll(() =>
+                page.evaluate(() => (window as any).app.isLoadingWorkspace),
+            )
+            .toBe(false);
+        await expect(page.getByTestId('file-browser-dialog')).toBeHidden();
+        await expect.poll(() => pixel(page, 8, 8, true)).toBeCloseTo(6, 5);
+        await expect
+            .poll(() => renderedPixelRgb(page, 8, 8))
+            .toEqual([255, 255, 255, 255]);
+        await expect
+            .poll(() => renderedPixelRgb(page, 2, 8))
+            .toEqual([0, 0, 0, 255]);
+
+        // The backend has the image and the region too: new channel data arrives.
+        await page.getByTestId('animator-next-button').click();
+        await expect.poll(() => pixel(page, 8, 8, true)).toBeCloseTo(12, 5);
+
+        // The restored session is saved again, with the change made after the restore.
+        await page.reload();
+        await expect
+            .poll(() => session(page))
+            .toEqual({ ...before, channel: 3 });
+    });
+
+    test('Opens the last session in a new tab, but not while another tab shows it', async ({
+        page,
+        context,
+    }) => {
+        await prepareSession(page);
+        const before = await session(page);
+        // Hide the tab, as when the user opens another one, so that the session is saved.
+        await page.evaluate(() => {
+            Object.defineProperty(document, 'visibilityState', {
+                configurable: true,
+                value: 'hidden',
+            });
+            document.dispatchEvent(new Event('visibilitychange'));
+        });
+
+        const second = await context.newPage();
+        await second.goto('/');
+        await expect(second.getByTestId('file-browser-dialog')).toBeVisible();
+        expect((await session(second)).files).toEqual([]);
+        await second.close();
+        await page.close();
+
+        // A file in the address opens instead of the last session.
+        const named = await context.newPage();
+        await named.goto(
+            `/?file=${encodeURIComponent(`${fixtureBrowserPath}/cube.fits`)}`,
+        );
+        await expect
+            .poll(() => session(named))
+            .toMatchObject({ files: ['cube.fits'], channel: 0, regions: [] });
+        // It is closed before it was saved, so the last session is still the first one.
+        await named.evaluate(() => (window as any).app.sessionAutosave?.stop());
+        await named.close();
+
+        const third = await context.newPage();
+        await third.goto('/');
+        await expect.poll(() => session(third)).toEqual(before);
+        await expect
+            .poll(() => renderedPixelRgb(third, 8, 8))
+            .toEqual([255, 255, 255, 255]);
+    });
+
+    test('Starts empty after the user closed the images', async ({
+        page,
+        context,
+    }) => {
+        await prepareSession(page);
+        await page.reload();
+        await expect
+            .poll(async () => (await session(page)).files)
+            .toEqual(['cube.fits']);
+        await expect
+            .poll(() =>
+                page.evaluate(() => (window as any).app.isLoadingWorkspace),
+            )
+            .toBe(false);
+        await page.evaluate(() => (window as any).app.removeAllFrames());
+
+        await page.reload();
+        await expect(page.getByTestId('file-browser-dialog')).toBeVisible();
+        expect((await session(page)).files).toEqual([]);
+        await page.close();
+        const second = await context.newPage();
+        await second.goto('/');
+        await expect(second.getByTestId('file-browser-dialog')).toBeVisible();
+        expect((await session(second)).files).toEqual([]);
+    });
+
+    test('Asks before it tries a restore again that did not finish', async ({
+        page,
+    }) => {
+        await prepareSession(page);
+        const before = await session(page);
+        // Leave the page while it restores the session, as a crash does.
+        await page.reload();
+        await page.waitForFunction(
+            () => (window as any).app?.isLoadingWorkspace,
+        );
+        await page.reload();
+        const question = page
+            .getByRole('alertdialog')
+            .filter({ hasText: 'was not restored completely' });
+        await expect(question).toBeVisible();
+        expect((await session(page)).files).toEqual([]);
+        await question.getByRole('button', { name: 'OK', exact: true }).click();
+        await expect.poll(() => session(page)).toEqual(before);
     });
 });

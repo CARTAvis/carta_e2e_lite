@@ -1,6 +1,6 @@
 # Backend connection test plan
 
-**Source:** [`tests/BackendConnection.spec.ts`](../tests/BackendConnection.spec.ts) · **Cases:** 3 · **Project:** `test-group5`
+**Source:** [`tests/BackendConnection.spec.ts`](../tests/BackendConnection.spec.ts) · **Cases:** 7 · **Project:** `test-group5`
 
 Use the existing 16×16×5 `cube.fits` fixture. Route only the current page's WebSocket; leave the shared backend running. Click the actual Retry alert rather than reloading the page or calling the reconnect action directly.
 
@@ -10,9 +10,20 @@ Use the existing 16×16×5 `cube.fits` fixture. Route only the current page's We
 | Retry clears interrupted generation and temporary maps and allows a new map       | Generate a moment-0 image, activate the source, hold a second moment request until its progress dialog appears, disconnect and Retry. Generate again after resume. | The progress dialog closes, requesting state clears, the previous temporary map is removed, and only the source remains before retrying. Generation becomes enabled. The new map has the expected dimensions, units, headers, center value and NaN pixel; check white/black RGB through the existing moment oracle and compare viewer/profile PNGs. |
 | An unavailable server keeps Retry usable and recovers when the connection returns | Disconnect a loaded channel-2 cube, reject the first reconnect transport, then allow another Retry.                                                                | The disconnection warning and enabled Retry button return after the failed attempt. No resume request or duplicate frame is created by that attempt. The next attempt resumes the session; channel navigation requests fresh data, with the same pixel, profile, RGB and PNG checks as the successful reconnect case.                               |
 
+### Session restore
+
+CARTA opens the last session again without asking. A reload stands in for a browser that unloads a tab in the background, and a new tab for CARTA that was closed.
+
+| Test                                                                      | Actions                                                                                                                                      | Expected result                                                                                                                                                                                       |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Restores the image, channel, region, widgets and rendering after a reload | Select channel 2, use the gray color map, open a floating Spectral Profiler, draw a rectangle and reload. Go to channel 3 and reload again.  | The file, channel, color map, floating widget and region are as before. The pixel at (8,8) is 6 K and white, and (2,8) is black. New channel data returns 12 K. The second reload restores channel 3. |
+| Opens the last session in a new tab, but not while another tab shows it   | Open a second tab while the first shows the session. Close both. Open a tab with a file in the address and close it. Open a tab without one. | The second tab opens the file browser with no image. The file in the address opens alone, in channel 0. The last tab shows the session of the first tab, with the same pixels.                        |
+| Starts empty after the user closed the images                             | Reload, close all images and reload again. Then open a new tab.                                                                              | The file browser opens with no image each time.                                                                                                                                                       |
+| Asks before it tries a restore again that did not finish                  | Reload, and reload again while the session is being restored. Click OK.                                                                      | A question appears and no image opens before the answer. Then the session comes back.                                                                                                                 |
+
 ## Coverage boundary
 
-These cases cover the frontend reconnect/resume workflow against a real backend. They do not stop or restart the backend process, test a timeout duration, or duplicate protocol serialization and service guard unit tests. The transport fault simulates a dropped connection and an unavailable reconnect; a real backend crash/restart remains outside this suite. Existing Moment Map and PV cases separately cover reopening the app after a failed operation.
+These cases cover the frontend reconnect/resume workflow against a real backend. They do not stop or restart the backend process, test a timeout duration, or duplicate protocol serialization and service guard unit tests. The transport fault simulates a dropped connection and an unavailable reconnect; a real backend crash/restart remains outside this suite. A browser that discards a tab by itself cannot be driven from a test, so the reload stands in for it. Existing Moment Map and PV cases separately cover reopening the app after a failed operation.
 
 ## Run
 
