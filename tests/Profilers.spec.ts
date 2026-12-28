@@ -1568,7 +1568,7 @@ test.describe('Spectral Profilers', () => {
           - tabpanel "Fitting":
             - text: Data source
             - combobox:
-              - option "HD163296_13CO_2-1_subimage.fits" [selected]
+              - 'option "0: HD163296_13CO_2-1_subimage.fits" [selected]'
             - img "Open dropdown"
             - text: Profile function
             - combobox:
