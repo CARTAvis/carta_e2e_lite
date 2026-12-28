@@ -453,6 +453,57 @@ test.describe('Layout', () => {
         await expect(renamedRow).toHaveCount(0);
     });
 
+    test('A dynamic layout leaves a popped-out image viewer in its window', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        // Only in this page: the saved preferences do not change.
+        await page.evaluate(() => {
+            const { preferences } = (window as any).app.preferenceStore;
+            preferences.set('dynamicLayoutEnable', true);
+            preferences.set('dynamicLayout', { 'XY,XY,Z': 'Cube Analysis' });
+        });
+        await carta.applyLayout(LayoutName.Default);
+        const layoutState = () =>
+            page.evaluate(() => {
+                const { activeFrame, dynamicLayoutStore, layoutStore } = (
+                    window as any
+                ).app;
+                return {
+                    file: activeFrame?.filename,
+                    matched: dynamicLayoutStore.dynamicLayoutName,
+                    applied: layoutStore.currentLayoutName,
+                    hasPopout: layoutStore.hasPopoutWidget,
+                };
+            });
+
+        const opened = page.waitForEvent('popup');
+        await page.getByTestId('image-view-header-popout-button').click();
+        const popup = await opened;
+        await expect(popup.getByTestId('viewer-div')).toBeVisible();
+        await carta.loadImage('matching-cube.fits');
+        await expect.poll(layoutState).toEqual({
+            file: 'matching-cube.fits',
+            matched: 'Cube Analysis',
+            applied: 'Default',
+            hasPopout: true,
+        });
+        expect(popup.isClosed()).toBe(false);
+        await expect(popup.getByTestId('viewer-div')).toBeVisible();
+
+        // Without a pop-out window, the layout of the image is applied.
+        await popup.close({ runBeforeUnload: true });
+        await expect(page.getByTestId('viewer-div')).toBeVisible();
+        await carta.loadImage('cube.fits');
+        await expect.poll(layoutState).toEqual({
+            file: 'cube.fits',
+            matched: 'Cube Analysis',
+            applied: 'Cube Analysis',
+            hasPopout: false,
+        });
+    });
+
     test('Dynamic layouts switch between 2D and 3D images', async ({
         page,
     }) => {
@@ -957,4 +1008,41 @@ test('Every widget menu item opens its widget', async ({ page }) => {
         await carta.closeWidget(id);
         await expect.poll(() => shown(type), { message: type }).toBe(before);
     }
+});
+
+test('Failed layout removal keeps the original dynamic mapping', async ({
+    page,
+}) => {
+    await boot(page);
+    const table = await openLayout(page);
+    const name = table.getByPlaceholder('New layout name');
+    await name.fill('Original');
+    await table.getByRole('button', { name: 'Save' }).click();
+    await expect(name).toHaveValue('');
+    await page.evaluate(() =>
+        (window as any).app.preferenceStore.setPreference('dynamicLayout', {
+            XY: 'Original',
+        }),
+    );
+    await page.route('**/database/layout', (route) =>
+        route.request().method() === 'DELETE'
+            ? route.fulfill({ json: { success: false } })
+            : route.continue(),
+    );
+    const row = table.getByRole('row').filter({ hasText: 'Original' });
+    await row.getByRole('button').nth(1).click();
+    await table.getByPlaceholder('Original').fill('Replacement');
+    await table.getByRole('button', { name: 'Rename' }).click();
+    await expect(
+        page.getByText('Renaming user-defined layout failed!'),
+    ).toBeVisible();
+    await expect(table.getByPlaceholder('Original')).toBeVisible();
+    await expect(
+        table.getByRole('row').filter({ hasText: 'Replacement' }),
+    ).toBeVisible();
+    expect(
+        await page.evaluate(
+            () => (window as any).app.preferenceStore.existLayoutMapping.XY,
+        ),
+    ).toBe('Original');
 });
