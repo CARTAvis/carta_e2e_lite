@@ -1,7 +1,12 @@
 import { expect, test, type Page } from '../fixtures';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { fixtureBrowserPath, PlaywrightDevPage } from '../utilities';
+import {
+    expectSettledScreenshot,
+    fixtureBrowserPath,
+    PlaywrightDevPage,
+    waitForTiles,
+} from '../utilities';
 
 async function regionRgbCount(page: Page, rgb: [number, number, number]) {
     return page.evaluate((rgb) => {
@@ -30,6 +35,70 @@ async function regionRgbCount(page: Page, rgb: [number, number, number]) {
 }
 
 test.describe('Regions', () => {
+    test('Resizing a CAR image keeps the rectangle aligned with non-square pixels', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1400, height: 1080 });
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('view-car.fits');
+        await waitForTiles(page);
+        const stage = page.locator('.region-stage .konvajs-content');
+        const initialWidth = (await stage.boundingBox())!.width;
+        const center = { x: 7.5, y: 7.5 }; // Center of the 16 by 16 image.
+        await page.evaluate(async (center) => {
+            const frame = (window as any).app.activeFrame;
+            await frame.regionSet.addRegionAsync(3, [center, { x: 8, y: 6 }]);
+        }, center);
+
+        // Locate the two turquoise sides on the horizontal midline.
+        // A pixel index refers to its left edge, so add half a pixel.
+        const offset = () =>
+            stage.evaluate((element) => {
+                const sides: number[] = [];
+                for (const canvas of element.querySelectorAll('canvas')) {
+                    const { width, height } = canvas;
+                    const row = canvas
+                        .getContext('2d')!
+                        .getImageData(0, Math.floor(height / 2), width, 1).data;
+                    for (let i = 0; i < row.length; i += 4) {
+                        if (
+                            row[i] === 46 &&
+                            row[i + 1] === 230 &&
+                            row[i + 2] === 214 &&
+                            row[i + 3] > 0
+                        )
+                            sides.push(i / 4 + 0.5 - width / 2);
+                    }
+                }
+                return Math.abs((Math.min(...sides) + Math.max(...sides)) / 2);
+            });
+        // Allow one pixel for antialiasing of the two strokes.
+        await expect.poll(offset).toBeLessThanOrEqual(1);
+        await page.setViewportSize({ width: 1920, height: 1080 });
+        await expect
+            .poll(async () => (await stage.boundingBox())!.width)
+            .toBeGreaterThan(initialWidth + 100);
+        await waitForTiles(page);
+        const state = await page.evaluate(() => {
+            const frame = (window as any).app.activeFrame;
+            return {
+                ratio: frame.aspectRatio,
+                center: frame.regionSet.regions.find(
+                    (r: any) => r.regionId === 1,
+                ).center,
+            };
+        });
+        expect(state.ratio).toBeCloseTo(1.25, 3);
+        expect(state.center).toEqual(center);
+        await expect.poll(offset).toBeLessThanOrEqual(1);
+        await expectSettledScreenshot(
+            page,
+            page.getByTestId('viewer-div'),
+            'region-car-resized.png',
+        );
+    });
+
     test('Rectangle name and style edits update the viewer and profiler; invalid edits and locked deletion are rejected', async ({
         page,
     }) => {
@@ -1492,6 +1561,96 @@ test.describe('Regions', () => {
             maxDiffPixelRatio: 0.02,
         });
     });
+
+    test('PV rectangle stays aligned when the viewer changes aspect ratio', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1400, height: 1080 });
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('pv-freq.fits');
+        await waitForTiles(page);
+        const stage = page.locator('.region-stage .konvajs-content');
+        // At fit zoom the 16 x 24 PV image fills the stage. This off-center
+        // rectangle spans columns 2 through 9, crossing the middle row.
+        const center = { x: 5.5, y: 11.5 };
+        await page.evaluate(async (center) => {
+            await (window as any).app.activeFrame.regionSet.addRegionAsync(3, [
+                center,
+                { x: 8, y: 6 },
+            ]);
+        }, center);
+
+        // Fit zoom starts at the canvas height divided by 24 and stays
+        // fixed. Changing the height crops or reveals more of the image.
+        const fitHeight = await stage.evaluate(
+            (element) => element.querySelector('canvas')!.height,
+        );
+        const edgeError = () =>
+            stage.evaluate((element, fitHeight) => {
+                const edges: number[] = [];
+                for (const canvas of element.querySelectorAll('canvas')) {
+                    const { width, height } = canvas;
+                    const row = canvas
+                        .getContext('2d')!
+                        .getImageData(0, Math.floor(height / 2), width, 1).data;
+                    // The turquoise sides are 6 image pixels left and 2 right of center.
+                    const pixelWidth = (width / 16) * (fitHeight / height);
+                    for (let i = 0; i < row.length; i += 4) {
+                        if (
+                            row[i] === 46 &&
+                            row[i + 1] === 230 &&
+                            row[i + 2] === 214 &&
+                            row[i + 3] > 0
+                        ) {
+                            edges.push(i / 4 + 0.5 - width / 2);
+                        }
+                    }
+                    if (edges.length) {
+                        return Math.max(
+                            Math.abs(Math.min(...edges) + 6 * pixelWidth),
+                            Math.abs(Math.max(...edges) - 2 * pixelWidth),
+                        );
+                    }
+                }
+                return Infinity;
+            }, fitHeight);
+        // Allow the stroke half-width and subpixel antialiasing at each edge.
+        await expect.poll(edgeError).toBeLessThanOrEqual(2);
+        for (const [width, height] of [
+            [1410, 1080],
+            [1400, 1080],
+            [1400, 900],
+            [1920, 900],
+        ]) {
+            const previous = await stage.boundingBox();
+            await page.setViewportSize({ width, height });
+            await expect
+                .poll(async () => {
+                    const next = await stage.boundingBox();
+                    return (
+                        next!.width !== previous!.width ||
+                        next!.height !== previous!.height
+                    );
+                })
+                .toBe(true);
+            await waitForTiles(page);
+            await expect.poll(edgeError).toBeLessThanOrEqual(2);
+        }
+        expect(
+            await page.evaluate(
+                () =>
+                    (window as any).app.activeFrame.regionSet.regions.find(
+                        (r: any) => r.regionId === 1,
+                    ).center,
+            ),
+        ).toEqual(center);
+        await expectSettledScreenshot(
+            page,
+            page.getByTestId('viewer-div'),
+            'pv-region-resized.png',
+        );
+    });
 });
 
 const annotationTypes = [
@@ -1554,3 +1713,110 @@ async function createAnnotations(page: Page) {
             .toEqual(annotationTypes.slice(0, index + 1).map((a) => a.type));
     }
 }
+
+test.describe('Annotation forms', () => {
+    const openForm = async (page: Page, add: string) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.setTestPreferences();
+        await carta.loadImage('conv-icrs.fits');
+        await page.evaluate(add);
+        await page.getByTestId('region-list-0-header-title').click();
+        await page
+            .getByTestId('region-list-table')
+            .getByTestId('region-list-table-row-2')
+            .dblclick();
+        const dialog = page.locator('.region-dialog');
+        await expect(dialog).toBeVisible();
+        return {
+            dialog,
+            field: (label: string) =>
+                dialog
+                    .locator('.bp6-form-group')
+                    .filter({
+                        has: page.locator('.bp6-label', { hasText: label }),
+                    })
+                    .locator('input'),
+        };
+    };
+
+    test('A world coordinate moves one corner of a text annotation', async ({
+        page,
+    }) => {
+        const { dialog, field } = await openForm(
+            page,
+            `(async () => {
+                const frame = app.activeFrame;
+                frame.setZoom(20, true);
+                await frame.regionSet.addAnnTextRegion({ x: 7, y: 7 }, 60, 40);
+            })()`,
+        );
+        // The size of a text is in screen pixels.
+        const box = () =>
+            page.evaluate(() => {
+                const app = (window as any).app;
+                const { x, y } = app.activeFrame.effectiveZoomLevel;
+                const { center, size } = app.activeFrame.regionSet.regions[1];
+                const halfWidth = (size.x * app.imageRatio) / x / 2;
+                const halfHeight = (size.y * app.imageRatio) / y / 2;
+                return {
+                    left: center.x - halfWidth,
+                    right: center.x + halfWidth,
+                    bottom: center.y - halfHeight,
+                    top: center.y + halfHeight,
+                };
+            });
+        const before = await box();
+        const target = await page.evaluate(
+            ([x, y]) =>
+                (window as any).app.activeFrame.getCursorInfo({ x, y }).infoWCS,
+            [before.left - 1, before.bottom],
+        );
+        await dialog
+            .getByRole('radiogroup')
+            .getByText('World', { exact: true })
+            .click();
+        const left = field('Bottom-left').first();
+        await left.fill(target.x);
+        await left.press('Enter');
+
+        await expect
+            .poll(() => box().then((b) => b.left))
+            .not.toBe(before.left);
+        const after = await box();
+        // The shown right ascension is rounded to a fraction of a pixel.
+        expect(Math.abs(after.left - (before.left - 1))).toBeLessThan(0.3);
+        expect(after.right).toBeCloseTo(before.right, 5);
+        expect(after.bottom).toBeCloseTo(before.bottom, 5);
+        expect(after.top).toBeCloseTo(before.top, 5);
+    });
+
+    test('A compass only accepts a positive length', async ({ page }) => {
+        const { field } = await openForm(
+            page,
+            'app.activeFrame.regionSet.addAnnCompassRegion({ x: 7, y: 7 }, 100)',
+        );
+        const input = field('(canvas px)').first();
+        const length = () =>
+            page.evaluate(() => {
+                const region = (window as any).app.activeFrame.regionSet
+                    .regions[1];
+                return [region.length, region.controlPoints[1].x];
+            });
+        for (const value of ['-50', '0', '']) {
+            await input.fill(value);
+            await input.press('Enter');
+            await expect(input).toHaveValue('100');
+            expect(await length()).toEqual([100, 100]);
+        }
+        await input.fill('80');
+        await input.press('Enter');
+        await expect.poll(length).toEqual([80, 80]);
+        for (const value of ['0.0001', '0.0002']) {
+            await input.fill(value);
+            await input.press('Enter');
+            await expect.poll(length).toEqual([0.001, 0.001]);
+            await expect(input).toHaveValue('0.001');
+        }
+    });
+});

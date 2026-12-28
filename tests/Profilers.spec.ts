@@ -2060,7 +2060,8 @@ test.describe('Spectral Profilers', () => {
         await page
             .getByTestId('smoothing-settings-sigma-input')
             .fill('536870913');
-        await expect.poll(smoothed).toEqual(Array(31).fill(NaN));
+        // All 31 channels are blank then, and the fitting data leave out blank channels.
+        await expect.poll(smoothed).toEqual([]);
     });
 
     test('Spectral profile connection', async ({ page }) => {
