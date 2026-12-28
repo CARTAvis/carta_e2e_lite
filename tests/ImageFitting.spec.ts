@@ -80,6 +80,14 @@ test('Auto-fits Gaussian_triple.fits', async ({ page }) => {
         await expect(page.getByTestId('image-view-header-title')).toContainText(
             name,
         );
+        // The bar over the image shows the value at its center.
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () => (window as any).app.activeFrame.isCursorValueCurrent,
+                ),
+            )
+            .toBe(true);
         const canvas = page.locator('.image-panel-div #raster-canvas').first();
         await expect(
             page.locator('.image-panel-div #overlay-canvas').first(),
