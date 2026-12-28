@@ -8,6 +8,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import {
+    expectSettledScreenshot,
     fixtureBrowserPath,
     fixtureFolder,
     getFrames,
@@ -463,6 +464,53 @@ test.describe('File Browser', () => {
                 { filename: 'multi-hdu.fits', channels: 5 },
             ]);
         expect(await pixel(page, 8, 8)).toBeCloseTo(cubeValue(8), 5);
+    });
+
+    test('Batch spatial matching keeps the reference image fitted', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto(undefined, {
+            imageMultiPanelEnabled: true,
+            autoWCSMatching: 1,
+        });
+        await openDirectory(page, fixtureBrowserPath);
+        await filterBy(page, 'Fuzzy search', 'match-wide-');
+        await selectFile(page, 'match-wide-car.fits');
+        await selectFile(page, 'match-wide-ait.fits', true);
+        await browser(page)
+            .getByRole('button', { name: 'Load selected', exact: true })
+            .click();
+        await expect(browser(page)).toBeHidden();
+        await page.waitForFunction(() => {
+            const app = (window as any).app;
+            return (
+                !app.isLoadingMultipleFiles &&
+                app.frames.length === 2 &&
+                app.frames[1].spatialReference === app.frames[0]
+            );
+        });
+        // Both images are 16 x 16, but their sky centers differ by 10 degrees.
+        const view = await page.evaluate(() => {
+            const app = (window as any).app;
+            const ref = app.frames[0];
+            return {
+                file: ref.filename,
+                center: ref.center,
+                size: (ref.zoomLevel * 16) / app.pixelRatio,
+                extent: Math.min(ref.renderWidth, ref.renderHeight),
+            };
+        });
+        expect(view.file).toBe('match-wide-car.fits');
+        expect(view.center).toEqual({ x: 7.5, y: 7.5 });
+        expect(view.size).toBeCloseTo(view.extent);
+        await viewerIsRendered(page);
+        await settleViewer(page);
+        await expectSettledScreenshot(
+            page,
+            page.locator('#raster-canvas').first(),
+            'batch-spatial-reference.png',
+        );
     });
 
     test('Multiple selected files load together and offer combined actions', async ({
