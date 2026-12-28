@@ -1,6 +1,6 @@
 # Channel Map test plan
 
-**Source:** [`tests/ChannelMap.spec.ts`](../tests/ChannelMap.spec.ts) · **Cases:** 7
+**Source:** [`tests/ChannelMap.spec.ts`](../tests/ChannelMap.spec.ts) · **Cases:** 8
 
 Channel-map empty state, navigation and bounds, rendered panels and labels, spectral-profile synchronization, and image selection.
 
@@ -24,6 +24,7 @@ Channel-map empty state, navigation and bounds, rendered panels and labels, spec
 | [switches the displayed image and handles a single-channel cube](../tests/ChannelMap.spec.ts)                   | Load `single.fits` alongside the cube, select each image, and try an invalid start channel on the single-channel image.                                                                                        | Selection updates the viewer; single-channel map has no multi-panel labels and its slider is disabled; invalid input leaves channel 0 unchanged; returning to `cube.fits` restores four panels and the raster PNG.                                                 |
 | [has the tiles of an image that was switched away before they arrived](../tests/ChannelMap.spec.ts)             | Hold the tiles and the frames of `cube.fits`, switch the map to `single.fits`, release them, then switch back.                                                                                                 | The panels of channels 0–3 have their tiles and match the picture of the restored source.                                                                                                                                                                          |
 | No panel stays empty after scrolling, zooming, another channel, another Stokes, and closing and opening the map | Open the map of `iquv.fits`, go one channel further, take four quick steps, zoom, change the channel of the image, change the Stokes while its tiles are held, close and open the map, and export the picture. | The gray level in each panel is that of its channel and Stokes. Until the new Stokes is here, the panels are empty. The export ends, and no tile is still expected.                                                                                                |
+| Goes on after a reconnect, with the page that is shown and the next one                                         | Open the map, reconnect and go one channel further.                                                                                                                                                            | The new connection gets the view of the map. All panels have their tiles, also channel 4, which was not asked for before.                                                                                                                                          |
 
 ## Run
 

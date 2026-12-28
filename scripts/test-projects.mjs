@@ -74,6 +74,8 @@ const testGroups = [
             '**/ChannelMap.spec.ts',
             '**/Conversions.spec.ts',
             '**/BackendConnection.spec.ts',
+            '**/Reconnect.spec.ts',
+            '**/Scripting.spec.ts',
             '**/LineProfiles.spec.ts',
             '**/Profilers.spec.ts',
             '**/ViewerWorkspace.spec.ts',

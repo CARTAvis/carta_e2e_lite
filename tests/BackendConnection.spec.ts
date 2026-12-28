@@ -1,4 +1,4 @@
-import { expect, test, type Page, type WebSocketRoute } from '../fixtures';
+import { expect, test, type Page } from '../fixtures';
 import {
     activate,
     checkMap,
@@ -11,92 +11,17 @@ import {
     pixel,
     PlaywrightDevPage,
     renderedPixelRgb,
+    setSwitch,
 } from '../utilities';
-
-// Fault only this page's transport; never stop the shared backend.
-async function connectionFault(page: Page) {
-    let client: WebSocketRoute;
-    let server: WebSocketRoute;
-    let blocked = false;
-    let holdMoments = false;
-    let holdOpenFile = false;
-    let attempts = 0;
-    let resumes = 0;
-    let held = 0;
-    await page.routeWebSocket(
-        // The page's only WebSocket goes to this worker's backend.
-        (url) => url.hostname === 'localhost',
-        (ws) => {
-            attempts++;
-            if (blocked) {
-                ws.close({ code: 1013, reason: 'Injected unavailable server' });
-                return;
-            }
-            client = ws;
-            server = ws.connectToServer();
-            ws.onMessage((message) => {
-                const event =
-                    Buffer.isBuffer(message) && message.length >= 8
-                        ? message.readUInt16LE(0)
-                        : undefined;
-                // CARTA EventType: OPEN_FILE=4, RESUME_SESSION=47, MOMENT_CALCULATION=1002.
-                if (event === 47) resumes++;
-                if (
-                    (event === 1002 && holdMoments) ||
-                    (event === 4 && holdOpenFile)
-                ) {
-                    held++;
-                    return;
-                }
-                server.send(message);
-            });
-        },
-    );
-    return {
-        disconnect() {
-            client.close({ code: 1012, reason: 'Injected connection loss' });
-            server.close();
-        },
-        block(value: boolean) {
-            blocked = value;
-        },
-        holdMoments(value: boolean) {
-            holdMoments = value;
-        },
-        holdOpenFile(value: boolean) {
-            holdOpenFile = value;
-        },
-        attempts: () => attempts,
-        resumes: () => resumes,
-        held: () => held,
-    };
-}
-
-const retryAlert = (page: Page) => page.getByRole('alertdialog');
-
-async function retry(page: Page) {
-    await expect(retryAlert(page)).toContainText(
-        'disconnected from the server',
-    );
-    await retryAlert(page)
-        .getByRole('button', { name: 'Retry', exact: true })
-        .click();
-}
-
-async function resumed(page: Page) {
-    await expect(retryAlert(page)).toBeHidden();
-    await expect
-        .poll(() =>
-            page.evaluate(() => {
-                const app = (window as any).app;
-                return (
-                    app.backendService.connectionStatus === 2 &&
-                    !app.isResumingSession
-                );
-            }),
-        )
-        .toBe(true);
-}
+import {
+    BackendLink,
+    freshValueAt,
+    isEvent,
+    restored,
+    retry,
+    retryAlert,
+} from './helpers/connection';
+import { icdEvent } from './helpers/icd';
 
 async function prepareImage(page: Page) {
     const carta = new PlaywrightDevPage(page);
@@ -166,7 +91,8 @@ test.describe('Backend Connection', () => {
     test('Retry restores the image, channel, region and profiler without reloading', async ({
         page,
     }) => {
-        const fault = await connectionFault(page);
+        const link = new BackendLink();
+        await link.install(page);
         await prepareImage(page);
         await page.getByTestId('rectangle-region-shortcut-button').click();
         const canvas = page
@@ -193,11 +119,12 @@ test.describe('Backend Connection', () => {
         page.on('framenavigated', (frame) => {
             if (frame === page.mainFrame()) navigations++;
         });
-        fault.disconnect();
-        await expect(retryAlert(page)).toContainText('temporary images');
+        link.disconnect();
+        await expect(retryAlert(page)).toContainText(
+            'moment images, PV images, and fitting model/residual images are made again',
+        );
         await retry(page);
-        await expect.poll(fault.resumes).toBe(1);
-        await resumed(page);
+        await restored(page, link);
         expect(navigations).toBe(0);
         await expect.poll(regions).toEqual(originalRegions);
         // Demand fresh channel data after resume instead of accepting cached pixels.
@@ -207,36 +134,39 @@ test.describe('Backend Connection', () => {
         await checkImageAndProfile(page, 'resumed-session');
     });
 
-    test('Retry clears interrupted generation and temporary maps and allows a new map', async ({
+    test('Retry makes a moment image again, forgets an interrupted one and allows a new one', async ({
         page,
     }) => {
-        const fault = await connectionFault(page);
+        const link = new BackendLink();
+        await link.install(page);
         await open(page);
         const [temporary] = await generate(page, ['0']);
         await activate(page, 'cube.fits');
-        fault.holdMoments(true);
+        // The new request leaves the image that is there.
+        await setSwitch(page, 'Keep previous moment image(s)', true);
+        link.hold(isEvent(icdEvent.momentCalculation));
         await clickGenerate(page);
-        await expect.poll(fault.held).toBe(1);
+        await expect.poll(() => link.held).toBe(1);
         const progress = page.getByRole('dialog', {
             name: /Generating moments/,
         });
         await expect(progress).toBeVisible();
-        fault.disconnect();
+        link.disconnect();
         await retry(page);
-        await expect.poll(fault.resumes).toBe(1);
-        await resumed(page);
+        await restored(page, link);
         await expect(progress).toBeHidden();
-        await expect
-            .poll(() => getFrames(page))
-            .toMatchObject([
-                { filename: 'cube.fits', requesting: false, moments: [] },
-            ]);
-        expect(await getFrames(page)).toHaveLength(1);
+        // The image that was there has its ID and its values. The one that was asked for is not there.
+        expect(await getFrames(page)).toMatchObject([
+            { filename: 'cube.fits', requesting: false },
+            { id: temporary.id, filename: temporary.filename },
+        ]);
+        expect(await getFrames(page)).toHaveLength(2);
         expect(
-            (await getFrames(page)).some((frame) => frame.id === temporary.id),
-        ).toBe(false);
+            await freshValueAt(page, link, temporary.filename, 8, 8),
+        ).toBeCloseTo(46.5, 3);
+        await activate(page, 'cube.fits');
         await expect(control(page, 'generate-button')).toBeEnabled();
-        fault.holdMoments(false);
+        await setSwitch(page, 'Keep previous moment image(s)', false);
         const [map] = await generate(page, ['0']);
         await checkMap(page, map, '0');
         const carta = new PlaywrightDevPage(page);
@@ -258,7 +188,8 @@ test.describe('Backend Connection', () => {
     test('The question to reconnect stays when a waiting request fails, and the session works after it', async ({
         page,
     }) => {
-        const fault = await connectionFault(page);
+        const link = new BackendLink();
+        await link.install(page);
         const carta = await prepareImage(page);
         await page.getByTestId('rectangle-region-shortcut-button').click();
         const canvas = page
@@ -287,12 +218,12 @@ test.describe('Backend Connection', () => {
         const meanOfChannel2 = await mean();
 
         // The new image never gets an answer from this connection.
-        fault.holdOpenFile(true);
+        link.hold(isEvent(icdEvent.openFile));
         // The File Browser stays open until the image is there, so do not wait for the end.
         const loading = carta.loadImage('iquv.fits', true).catch(() => {});
-        await expect.poll(fault.held).toBe(1);
+        await expect.poll(() => link.held).toBe(1);
         await loading;
-        fault.disconnect();
+        link.disconnect();
         const isLoading = () =>
             page.evaluate(() => (window as any).app.isFileLoading);
         await expect.poll(isLoading).toBe(false);
@@ -302,10 +233,8 @@ test.describe('Backend Connection', () => {
         );
         expect(await getFrames(page)).toHaveLength(1);
 
-        fault.holdOpenFile(false);
         await retry(page);
-        await expect.poll(fault.resumes).toBe(1);
-        await resumed(page);
+        await restored(page, link);
 
         // The image did not open, so the File Browser is still there.
         await page
@@ -333,7 +262,8 @@ test.describe('Backend Connection', () => {
     test('Statistics, histogram, spectral and line profiles come back after a reconnect', async ({
         page,
     }) => {
-        const fault = await connectionFault(page);
+        const link = new BackendLink();
+        await link.install(page);
         const carta = await prepareImage(page);
         const [box, line] = await page.evaluate(async () => {
             const { regionSet } = (window as any).app.activeFrame;
@@ -417,7 +347,7 @@ test.describe('Backend Connection', () => {
         });
         await expect.poll(results).toEqual(expected(2));
 
-        fault.disconnect();
+        link.disconnect();
         await expect(retryAlert(page)).toBeVisible();
         // Without the earlier results, only new ones can be shown.
         await page.evaluate(() => {
@@ -428,8 +358,7 @@ test.describe('Backend Connection', () => {
             app.spatialProfiles.clear();
         });
         await retry(page);
-        await expect.poll(fault.resumes).toBe(1);
-        await resumed(page);
+        await restored(page, link);
         await expect.poll(results).toEqual(expected(2));
         await page.getByTestId('animator-next-button').click();
         await expect.poll(results).toEqual(expected(3));
@@ -438,12 +367,13 @@ test.describe('Backend Connection', () => {
     test('An unavailable server keeps Retry usable and recovers when the connection returns', async ({
         page,
     }) => {
-        const fault = await connectionFault(page);
+        const link = new BackendLink();
+        await link.install(page);
         await prepareImage(page);
-        fault.block(true);
-        fault.disconnect();
+        link.block(true);
+        link.disconnect();
         await retry(page);
-        await expect.poll(fault.attempts).toBe(2);
+        await expect.poll(() => link.connections).toBe(2);
         await expect(retryAlert(page)).toContainText(
             'disconnected from the server',
         );
@@ -453,12 +383,10 @@ test.describe('Backend Connection', () => {
                 exact: true,
             }),
         ).toBeEnabled();
-        expect(fault.resumes()).toBe(0);
         expect(await getFrames(page)).toHaveLength(1);
-        fault.block(false);
+        link.block(false);
         await retry(page);
-        await expect.poll(fault.resumes).toBe(1);
-        await resumed(page);
+        await restored(page, link, 3);
         await page.getByTestId('animator-next-button').click();
         await expect.poll(() => pixel(page, 8, 8, true)).toBeCloseTo(12, 5);
         await page.getByTestId('animator-previous-button').click();

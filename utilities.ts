@@ -343,19 +343,26 @@ export async function generate(
 }
 
 export async function activate(page: Page, name: string) {
-    await page
+    const cell = page
         .locator('[data-testid^="image-list-"][data-testid$="-image-name"]')
         .filter({
             hasText: new RegExp(
                 `^${name.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}$`,
             ),
-        })
-        .click({ force: true });
-    await expect
-        .poll(() =>
-            page.evaluate(() => (window as any).app.activeFrame.filename),
-        )
-        .toBe(name);
+        });
+    // A click is lost when the table draws its rows again at that moment.
+    await expect(async () => {
+        await cell.click({ force: true });
+        await expect
+            .poll(
+                () =>
+                    page.evaluate(
+                        () => (window as any).app.activeFrame.filename,
+                    ),
+                { timeout: 1000 },
+            )
+            .toBe(name);
+    }).toPass({ timeout: 10_000 });
 }
 
 export async function pixel(page: Page, x: number, y: number, direct = false) {

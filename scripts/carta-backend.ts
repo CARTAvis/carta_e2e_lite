@@ -35,6 +35,7 @@ const backendArgumentsFor = (port: number) => [
     '--port',
     String(port),
     '--debug_no_auth',
+    '--enable_scripting',
     '--omp_threads',
     ompThreads,
 ];

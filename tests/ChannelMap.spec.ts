@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from '../fixtures';
 import { PlaywrightDevPage } from '../utilities';
+import { BackendLink, isEvent, reconnect } from './helpers/connection';
 import { icdEvent } from './helpers/icd';
 import { BackendGate } from './helpers/workspace';
 
@@ -604,6 +605,32 @@ test.describe('Panels of the channel map', () => {
             ),
         ).toBe(0);
     });
+});
+
+test('Goes on after a reconnect, with the page that is shown and the next one', async ({
+    page,
+}) => {
+    page.setDefaultTimeout(10_000);
+    const link = new BackendLink();
+    await link.install(page);
+    await openMap(page);
+    await waitForChannelTiles(page, [0, 1, 2, 3]);
+    await reconnect(page, link);
+    await expect(labels(page)).toHaveCount(4);
+    await expect
+        .poll(() => link.sentNow(isEvent(icdEvent.setChannelMapView)).length)
+        .toBeGreaterThan(0);
+    await waitForChannelTiles(page, [0, 1, 2, 3]);
+    // Channel 4 has never been asked for before.
+    await setNumber(startChannel(page), 1);
+    await waitForChannelTiles(page, [1, 2, 3, 4]);
+    await expect
+        .poll(() =>
+            page.evaluate(
+                () => (window as any).app.activeFrame.renderConfig.histChannel,
+            ),
+        )
+        .toBeGreaterThan(0);
 });
 
 test('Returning to the first page cancels a pending channel change', async ({
