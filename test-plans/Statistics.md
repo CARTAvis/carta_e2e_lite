@@ -1,6 +1,6 @@
 # Statistics test plan
 
-**Source:** [`tests/Statistics.spec.ts`](../tests/Statistics.spec.ts) · **Cases:** 9
+**Source:** [`tests/Statistics.spec.ts`](../tests/Statistics.spec.ts) · **Cases:** 11
 
 Statistics for regions across images and Stokes planes, computed polarization components, recomputation after animating other planes, and the optional extra quantities.
 
@@ -17,14 +17,20 @@ Statistics for regions across images and Stokes planes, computed polarization co
 
 | Test (source line)                                                               | Action                                                                                                             | Expected result                                                                                                                                |
 | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| [shows values for regions from multiple images](../tests/Statistics.spec.ts#L27) | Add full-frame rectangles at fixed pixel coordinates in cube.fits and iquv.fits; switch image/region and Stokes Q. | Ten-row statistics table shows independently expected pixel count, sum, mean, min and max for each choice.                                     |
-| [shows values for a non-full image region](../tests/Statistics.spec.ts#L84)      | Create a partial rectangle on cube.fits.                                                                           | Region selector shows Region 1; the statistics table reports 168 valid pixels, sum 210.375 K and mean 1.252232142857 K, plus expected min/max. |
+| [shows values for regions from multiple images](../tests/Statistics.spec.ts#L81) | Add full-frame rectangles at fixed pixel coordinates in cube.fits and iquv.fits; switch image/region and Stokes Q. | Ten-row statistics table shows independently expected pixel count, sum, mean, min and max for each choice.                                     |
+| [shows values for a non-full image region](../tests/Statistics.spec.ts#L142)     | Create a partial rectangle on cube.fits.                                                                           | Region selector shows Region 1; the statistics table reports 168 valid pixels, sum 210.375 K and mean 1.252232142857 K, plus expected min/max. |
 
 ## Run
 
 ```sh
 npm test -- --project=test-group3 tests/Statistics.spec.ts
 ```
+
+## Table borders
+
+| Test                                                        | Action                                                                                 | Expected result                                                                                                                                 |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Column dividers are visible in the light theme / dark theme | Open the Statistics widget on a full-image region of cube.fits with each color scheme. | In the header and the rows, the divider between the columns differs from the background color, and the right edge has the color of the divider. |
 
 ## Computed polarization components
 
