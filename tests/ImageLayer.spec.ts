@@ -589,3 +589,24 @@ test.describe('Image Layer Widget', () => {
         );
     });
 });
+
+test('Set rest frequency selects the clicked image below a color-blended image', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    await carta.loadImage('iquv.fits', true);
+    await page.evaluate(() => {
+        const config = (window as any).app.imageViewConfigStore;
+        config.createColorBlending();
+        config.reorderImage(config.imageNum - 1, 0, 1);
+    });
+    const name = page.getByTestId('image-list-1-image-name');
+    await expect(name).toHaveText('cube.fits');
+    await name.click({ button: 'right', force: true });
+    await page.getByRole('menuitem', { name: 'Set rest frequency' }).click();
+
+    // The panel puts the focus in the field of the selected image.
+    await expect(page.getByTestId('rest-freq-input-0')).toBeFocused();
+});
