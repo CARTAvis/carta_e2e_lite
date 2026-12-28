@@ -99,6 +99,15 @@ test.describe('Workspace full state', () => {
             first.applyContours();
             app.updateActiveImageByFrame(first);`,
         );
+        // Compare the session once the histogram of the new channel is there.
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () =>
+                        (window as any).app.frames[0].renderConfig.histChannel,
+                ),
+            )
+            .toBe(2);
     };
 
     test('Gives back two matched images with their render settings, view, contours and regions', async ({

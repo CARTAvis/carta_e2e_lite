@@ -189,8 +189,15 @@ const field = (panel: Locator, label: RegExp) =>
             }),
     });
 
-const turnOn = (panel: Locator, label: RegExp) =>
-    field(panel, label).getByRole('checkbox').setChecked(true, { force: true });
+// A click can get lost while the panel is laid out again after a text was typed, so it is repeated.
+const turnOn = async (panel: Locator, label: RegExp) => {
+    const checkbox = field(panel, label).getByRole('checkbox');
+    await expect(async () => {
+        if (!(await checkbox.isChecked()))
+            await checkbox.click({ force: true });
+        await expect(checkbox).toBeChecked({ timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
+};
 
 /**
  * Picks the swatch at `index` in a color list, as the tester does, and returns the color that the
