@@ -85,6 +85,94 @@ test.describe('Loading Files', () => {
         }
     });
 
+    test('Fits images of the address when the viewer gets its size late', async ({
+        page,
+    }) => {
+        await page.route('**/database/preferences', async (route) => {
+            await route.fulfill({
+                json: {
+                    success: true,
+                    preferences: {
+                        layout: 'Default',
+                        telemetryMode: 'none',
+                        telemetryConsentShown: true,
+                        imageMultiPanelEnabled: false,
+                    },
+                },
+            });
+        });
+        const files = ['cube.fits', 'M17_SWex.fits'];
+        const open = async () => {
+            await page.goto(
+                `/?folder=${fixtureBrowserPath}&files=${files.join(',')}`,
+            );
+            await expect
+                .poll(async () =>
+                    (await getFrames(page)).map((f) => f.filename),
+                )
+                .toEqual(files);
+        };
+        const zoomLevels = () =>
+            page.evaluate(() =>
+                (window as any).app.frames.map((f: any) => f.zoomLevel),
+            );
+        const viewerWithRegion = async () => {
+            await page.evaluate(() => {
+                const { activeFrame } = (window as any).app;
+                const { x, y } = activeFrame.center;
+                const size = activeFrame.frameInfo.fileInfoExtended.width / 4;
+                activeFrame.regionSet.addRectangularRegion(
+                    { x: x + size, y },
+                    size,
+                    size,
+                );
+            });
+            await page.mouse.move(0, 0);
+            await expect(page.locator('.image-ratio-popup')).toHaveCSS(
+                'opacity',
+                '0',
+            );
+            await expect
+                .poll(async () => (await renderedRgb(page))[3])
+                .toBe(255);
+            // The last tiles and the region
+            await page.waitForTimeout(1000);
+            return page.getByTestId('viewer-div').screenshot();
+        };
+
+        await open();
+        const expectedZoom = await zoomLevels();
+        const expectedViewer = await viewerWithRegion();
+
+        // A browser reports no sizes while the tab is in the background.
+        await page.addInitScript(() => {
+            const waiting: Array<() => void> = [];
+            let isShown = false;
+            const Original = window.ResizeObserver;
+            window.ResizeObserver = class extends Original {
+                constructor(callback: ResizeObserverCallback) {
+                    super((entries, observer) => {
+                        const report = () => callback(entries, observer);
+                        if (isShown) report();
+                        else waiting.push(report);
+                    });
+                }
+            };
+            (window as any).showTab = () => {
+                isShown = true;
+                waiting.forEach((report) => report());
+            };
+        });
+        await open();
+        expect(Math.max(...(await zoomLevels()))).toBeLessThan(0.1);
+        // Let the viewer draw again before it gets its size.
+        await page.waitForTimeout(1000);
+        await page.evaluate(() => (window as any).showTab());
+
+        await expect.poll(zoomLevels).toEqual(expectedZoom);
+        expect((await viewerWithRegion()).equals(expectedViewer)).toBe(true);
+    });
+
     test('Small mock images load into the viewer and profiler', async ({
         page,
     }) => {

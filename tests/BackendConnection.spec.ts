@@ -277,3 +277,28 @@ test.describe('Backend Connection', () => {
         await checkImageAndProfile(page, 'failed-retry-recovered');
     });
 });
+
+test('Starts, reloads and returns to the page without a permissions policy error', async ({
+    page,
+}) => {
+    const violations: string[] = [];
+    page.on('console', (message) => {
+        if (/permissions policy violation/i.test(message.text()))
+            violations.push(message.text());
+    });
+    const carta = new PlaywrightDevPage(page);
+    const isConnected = () =>
+        page.evaluate(
+            () =>
+                (window as any).app?.backendService?.connectionStatus === 2 &&
+                (window as any).app.backendService.endToEndPing > 0,
+        );
+    await carta.goto();
+    await page.reload();
+    // The ping timer runs every 5 s.
+    await expect.poll(isConnected, { timeout: 15_000 }).toBe(true);
+    await page.goto('about:blank');
+    await page.goBack();
+    await expect.poll(isConnected, { timeout: 15_000 }).toBe(true);
+    expect(violations).toEqual([]);
+});
