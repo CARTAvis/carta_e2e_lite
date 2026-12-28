@@ -1,0 +1,9 @@
+CUNIT1  = 'deg     '
+CUNIT2  = 'deg     '
+CUNIT3  = 'Hz      '
+FITS: Miriad fits: Revision 1.37, 2021/12/21 22:54:58 UTC
+FITS: Executed on: 2026-12-28T15:04:55.0
+FITS: Command line inputs follow:
+FITS:   in=moment-cube.fits
+FITS:   op=xyin
+FITS:   out=moment-cube.miriad

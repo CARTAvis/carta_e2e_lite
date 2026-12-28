@@ -502,6 +502,48 @@ test.describe('Regions and Spectral Settings', () => {
             }
         });
 
+    test('Adds a region after moments of a MIRIAD image', async ({
+        page,
+    }, testInfo) => {
+        // The value of a pixel is x + y / 2 + 10 * channel. The backend needs
+        // more open files for a large region, so it covers most of the image.
+        const source = 'moment-cube.miriad';
+        await open(page, source);
+        const [map] = await generate(page, ['0'], source);
+        await new PlaywrightDevPage(page).fillSnippetInput(
+            `const r=await app.frames[0].regionSet.addRegionAsync(3, [{x: 47.5, y: 47.5}, {x: 80, y: 80}], 0, 'After moments'); app.frames[0].regionSet.setFocusedRegion(r);`,
+        );
+        const alert = page.getByRole('alertdialog');
+        const spectrum = async () => {
+            if (await alert.isVisible()) return await alert.innerText();
+            return page.evaluate(() => {
+                const app = (window as any).app;
+                const mean = 4; // CARTA.StatsType.Mean
+                const region = app.frames[0].regionSet.regions.find(
+                    (r: any) => r.name === 'After moments',
+                );
+                const profile = app.spectralProfiles
+                    .get(app.frames[0].frameInfo.fileId)
+                    ?.get(region?.regionId)
+                    ?.getProfile('z', mean);
+                return profile?.progress === 1
+                    ? Array.from(profile.values as number[], (v) =>
+                          Number(v.toFixed(3)),
+                      )
+                    : undefined;
+            });
+        };
+        await expect.poll(spectrum).toEqual([71.25, 81.25, 91.25]);
+        await expect(alert).toHaveCount(0);
+
+        await activate(page, map.filename);
+        expect(Number.isFinite(await pixel(page, 48, 48))).toBe(true);
+        expect((await renderedRgb(page))[3]).toBeGreaterThan(0);
+        await page.screenshot({
+            path: testInfo.outputPath('region-after-miriad-moments.png'),
+        });
+    });
+
     test('Rejects invalid regions', async ({ page }) => {
         await open(page);
         await new PlaywrightDevPage(page).fillSnippetInput(`

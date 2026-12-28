@@ -11,6 +11,7 @@ Moment generator data, controls, lifecycle and failure recovery.
 - For viewer or profile changes, compare a stable PNG with a reviewed baseline; inspect overlay text and numeric readouts as well.
 - For rejected input or a failed operation, verify no unwanted image is created and the user can recover. Exercise every button relevant to the scenario.
 - Referenced FITS fixtures: `Gaussian_array_wide.fits`, `cube.fits`, `iquv.fits`, `no-rest.fits`, `single.fits`, `stokes.Q.fits`.
+- `moment-cube.miriad` (120 KB, 96×96×3) is a cube with the value `x + y / 2 + 10 * channel`, converted from FITS with `fits op=xyin` of MIRIAD. The header is that of `cube.fits`, with the reference pixel at 48.
 - The ellipse region case makes a unique temporary copy of `cube.fits` so repeated runs do not reuse the same generated-map source name; the test removes the copy afterward. Crop cases verify that a request with no partial result has settled before retrying once.
 - Shared viewport, timeout and page-default-timeout setup is defined once at the top of the source. Frame state is represented by the typed `FrameSnapshot` helper, and the spectral-coordinate case opens the Moments tab once per scenario.
 - `enables Generate after replacing an image with a pending cursor profile` uses `test.fail`: the spectral profiler keeps `isStreamingData` set when the image is replaced before its cursor profile arrives, so Generate stays disabled until the cursor moves over the new image. Keep it marked as an expected failure until the frontend clears the flag.
@@ -53,6 +54,7 @@ Moment generator data, controls, lifecycle and failure recovery.
 | [crops map to rectangle region](../tests/MomentMap.spec.ts)                                           | Generate with the named closed region shape.                                              | Output map is cropped/blanked to region geometry with expected dimensions and pixel data.                       |
 | [crops map to ellipse region](../tests/MomentMap.spec.ts)                                             | Generate with the named closed region shape.                                              | Output map is cropped/blanked to region geometry with expected dimensions and pixel data.                       |
 | [crops map to polygon region](../tests/MomentMap.spec.ts)                                             | Generate with the named closed region shape.                                              | Output map is cropped/blanked to region geometry with expected dimensions and pixel data.                       |
+| [adds a region after moments of a MIRIAD image](../tests/MomentMap.spec.ts)                           | Generate moment 0 of `moment-cube.miriad`, then add a region of 80×80 pixels.             | The region gets its spectrum; the connection and the map stay.                                                  |
 | [rejects invalid regions](../tests/MomentMap.spec.ts)                                                 | Try point, open or removed regions for generation.                                        | Invalid geometry cannot generate; returning to Image region restores availability.                              |
 | [keeps ranges finite across coordinates and systems](../tests/MomentMap.spec.ts)                      | Cycle supported spectral coordinates and reference systems.                               | Displayed ranges remain finite and units/conversions agree with the source/profile.                             |
 | [edits, converts, and resets rest frequency](../tests/MomentMap.spec.ts)                              | Edit rest frequency, switch units and reset.                                              | Equivalent units preserve frequency; reset restores source value and velocity range.                            |
@@ -69,6 +71,7 @@ Moment generator data, controls, lifecycle and failure recovery.
 
 ## Known status
 
+- `adds a region after moments of a MIRIAD image` fails with carta-backend 4baa50052, which ends with `Tree address table overflow` from MIRIAD's library. It passes with carta-engine.
 - `warns when generated map fails to load (injected)` uses `test.fail` for a known missing warning. Keep it marked as an expected failure until the product behavior is fixed.
 - The all-moments batch covers tags −1 and 0 through 11. The four channel-range and seven mask rows are separate Playwright cases.
 - This file indexes the implemented Moment Map suite and its expected outcomes.
