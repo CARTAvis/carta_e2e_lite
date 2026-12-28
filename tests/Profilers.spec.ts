@@ -1768,6 +1768,45 @@ test.describe('Spectral Profilers', () => {
         ).toBeDisabled();
     });
 
+    test('Fitting data source follows the active image after the first image is closed', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('cube.fits');
+        await carta.loadImage('matching-cube.fits', true);
+        await carta.loadImage('blend-red.fits', true);
+        await page.locator('#SpectralProfilerButton').click();
+        await page
+            .getByTestId('spectral-profiler-0-header-settings-button')
+            .click();
+        await page.getByRole('tab', { name: 'Fitting' }).click();
+        // The first list of the tab is Data source.
+        const source = page
+            .getByRole('tabpanel', { name: 'Fitting' })
+            .getByRole('combobox')
+            .first();
+        const activeImage = () =>
+            page.evaluate(() => (window as any).app.activeFrame?.filename);
+
+        // After the first image is closed, image IDs differ from list positions.
+        await page.evaluate(async () => {
+            const app = (window as any).app;
+            await app.closeFile(app.frames[0], false);
+            app.setActiveImageByIndex(1);
+        });
+        await expect.poll(activeImage).toBe('blend-red.fits');
+        await expect(source.locator('option:checked')).toHaveText(
+            /blend-red\.fits$/,
+        );
+
+        await source.selectOption({ label: '0: matching-cube.fits' });
+        await expect.poll(activeImage).toBe('matching-cube.fits');
+        await expect(source.locator('option:checked')).toHaveText(
+            '0: matching-cube.fits',
+        );
+    });
+
     test('Lorentzian fitting with linear continuum and residual toggle', async ({
         page,
     }) => {
