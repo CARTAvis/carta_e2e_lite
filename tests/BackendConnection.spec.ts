@@ -356,7 +356,16 @@ test.describe('Session restore', () => {
         await page.getByTestId('animator-next-button').click();
         await expect.poll(() => pixel(page, 8, 8, true)).toBeCloseTo(12, 5);
 
-        // The restored session is saved again, with the change made after the restore.
+        // A full local storage must not prevent the tab from saving channel 3.
+        await page.evaluate(() => {
+            const setItem = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (key, value) {
+                if (this === localStorage && key === 'autosavedSession') {
+                    throw new DOMException('full', 'QuotaExceededError');
+                }
+                setItem.call(this, key, value);
+            };
+        });
         await page.reload();
         await expect
             .poll(() => session(page))
