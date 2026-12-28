@@ -87,6 +87,12 @@ export function useFlowPage() {
     return context;
 }
 
+/**
+ * How many pixels of a crop may differ from its baseline. The anti-aliasing of text differs a little
+ * between the machines that record and run the tests, which can put a pixel over the threshold.
+ */
+const MAX_DIFF_PIXELS = 5;
+
 /** The recorder of each running test, so that a failed test can list the stages it passed. */
 const recorders = new WeakMap<TestInfo, FlowRecorder>();
 
@@ -167,6 +173,7 @@ export class FlowRecorder {
                     `${name} ${cropName} matches its baseline`,
                 ).toMatchSnapshot(
                     `${flow}-${this.path}-${name}-${cropName}.png`,
+                    { maxDiffPixels: MAX_DIFF_PIXELS },
                 );
         }
         this.stages.push(name);

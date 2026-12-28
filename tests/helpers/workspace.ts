@@ -1330,6 +1330,9 @@ export const UNKEPT_STATE: RegExp[] = [
     // Each session numbers its images from 0. A workspace names them by IDs of its own.
     /\.fileId$/,
     /\.selectedFileId$/,
+    // The last automatic fit of the zoom, which the app uses only until the viewer has a size. The
+    // zoom itself is compared.
+    /\.lastFit(\.|$)/,
 ];
 
 /**

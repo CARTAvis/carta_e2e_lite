@@ -45,3 +45,22 @@ writeFileSync(
         Buffer.alloc(Math.ceil(data.length / 2880) * 2880 - data.length),
     ]),
 );
+
+// Every row has a peak at x=7 with missing samples on both sides.
+const row = [1, 2, 3, 2, 1, NaN, NaN, 5, NaN, NaN, 2, 3, 4, 3, 2, 1];
+const peakHeader = [
+    card('SIMPLE', true),
+    card('BITPIX', -32),
+    card('NAXIS', 2),
+    card('NAXIS1', row.length),
+    card('NAXIS2', 16),
+    card('BUNIT', 'Jy/beam'),
+    'END'.padEnd(80),
+].join('');
+const peakData = Buffer.alloc(2880);
+for (let i = 0; i < 16 * row.length; i++)
+    peakData.writeFloatBE(row[i % row.length], 4 * i);
+writeFileSync(
+    new URL('isolated-peak.fits', import.meta.url),
+    Buffer.concat([Buffer.from(peakHeader.padEnd(2880)), peakData]),
+);

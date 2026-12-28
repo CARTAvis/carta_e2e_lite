@@ -237,6 +237,55 @@ async function expectStats(table: Locator, expected: Record<string, number>) {
     }
 }
 
+test.describe('Statistics table borders', () => {
+    for (const colorScheme of ['light', 'dark'] as const) {
+        test.describe(colorScheme, () => {
+            test.use({ colorScheme });
+
+            test(`Column dividers are visible in the ${colorScheme} theme`, async ({
+                page,
+            }, testInfo) => {
+                const carta = new PlaywrightDevPage(page);
+                await carta.goto();
+                await carta.loadImage('cube.fits');
+                await createFullImageRegion(page, 'cube.fits');
+                await carta.selectMenuItem('Widgets', 'Statistics Widget');
+                const table = page
+                    .getByTestId('stats-0-content')
+                    .getByTestId('statistics-table');
+                await expect(table.locator('tbody tr')).toHaveCount(10);
+                expect(
+                    await page.evaluate(() => (window as any).app.isDarkTheme),
+                ).toBe(colorScheme === 'dark');
+                await testInfo.attach(`statistics-table-${colorScheme}.png`, {
+                    body: await table.screenshot(),
+                    contentType: 'image/png',
+                });
+
+                for (const [section, cell] of [
+                    ['thead', 'th'],
+                    ['tbody', 'td'],
+                ]) {
+                    const colors = await table
+                        .locator(section)
+                        .evaluate((element, tag) => {
+                            const valueCell = element.querySelectorAll(tag)[1];
+                            const style = getComputedStyle(valueCell);
+                            return {
+                                background:
+                                    getComputedStyle(element).backgroundColor,
+                                divider: style.borderLeftColor,
+                                rightEdge: style.borderRightColor,
+                            };
+                        }, cell);
+                    expect(colors.divider).not.toBe(colors.background);
+                    expect(colors.rightEdge).toBe(colors.divider);
+                }
+            });
+        });
+    }
+});
+
 test.describe('Computed polarization statistics', () => {
     test.setTimeout(60_000);
 

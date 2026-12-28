@@ -30,6 +30,7 @@ const testGroups = [
             '**/Layout.spec.ts',
             '**/LoadingFiles.spec.ts',
             '**/OnlineDataQuery.spec.ts',
+            '**/OverlayTicks.spec.ts',
             '**/Workspace.spec.ts',
             '**/WorkspaceBackend.spec.ts',
             '**/WorkspaceCatalogFlow.spec.ts',
@@ -51,6 +52,7 @@ const testGroups = [
         testMatch: [
             '**/ColorBlending.spec.ts',
             '**/Matching.spec.ts',
+            '**/OutsideSky.spec.ts',
             '**/PVImage.spec.ts',
             '**/RegionFiles.spec.ts',
             '**/Regions.spec.ts',
