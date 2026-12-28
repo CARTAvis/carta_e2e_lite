@@ -51,13 +51,13 @@ const primary = (extra) =>
         card('NAXIS2', 16),
         card('NAXIS3', channels),
         ...(extra.extend ? [card('EXTEND', true)] : []),
-        card('CTYPE1', 'RA---SIN'),
-        card('CTYPE2', 'DEC--SIN'),
+        card('CTYPE1', extra.car ? 'RA---CAR' : 'RA---SIN'),
+        card('CTYPE2', extra.car ? 'DEC--CAR' : 'DEC--SIN'),
         card('CRPIX1', 8.0),
         card('CRPIX2', 8.0),
         card('CRVAL1', 180.0),
         card('CRVAL2', -30.0),
-        card('CDELT1', -0.001),
+        card('CDELT1', extra.car ? -0.00125 : -0.001),
         card('CDELT2', 0.001),
         card('CUNIT1', 'deg'),
         card('CUNIT2', 'deg'),
@@ -96,6 +96,15 @@ writeFileSync(
         }),
         cubeData(),
     ]),
+);
+
+// CAR with pixels 25% wider than tall. The bright off-center column
+// makes horizontal registration visible when resizing the viewer.
+const carData = cubeData();
+for (let y = 0; y < 16; y++) carData.writeFloatBE(3, 4 * (16 * y + 5));
+writeFileSync(
+    new URL('view-car.fits', import.meta.url),
+    Buffer.concat([primary({ car: true, cards: [] }), carData]),
 );
 
 // BEAMS binary table: BMAJ, BMIN, BPA (float32), CHAN, POL (int32); 20 bytes per row.
