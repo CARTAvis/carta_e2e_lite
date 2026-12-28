@@ -2,6 +2,17 @@ import { expect, test, type Locator, type Page } from './fixtures';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import dotenv from 'dotenv';
 import path from 'path';
+import {
+    answerTo,
+    decodeMessage,
+    eventOf,
+    field,
+    icdError,
+    icdEvent,
+    intField,
+    isCancelOf,
+    outcomeField,
+} from './tests/helpers/icd';
 dotenv.config({ path: path.resolve(__dirname, '.env') });
 const loggedPages = new WeakSet<Page>();
 
@@ -568,12 +579,24 @@ export async function checkMap(
     }
 }
 
+/**
+ * Fails the first moment or PV calculation of the page. The backend does not get this request.
+ *
+ * - `reject` answers with an error.
+ * - `cancel` waits for the CANCEL_REQUEST and then answers as the backend does.
+ * - `disconnect` closes the connection.
+ * - `partly` answers that the calculation worked, but that no moment has an image.
+ */
 export async function fault(
     page: Page,
-    mode: 'reject' | 'cancel' | 'disconnect' | 'load',
+    mode: 'reject' | 'cancel' | 'disconnect' | 'partly',
     baseURL: string,
     operation: 'moment' | 'pv' = 'moment',
 ) {
+    const [requestEvent, answerEvent] =
+        operation === 'pv'
+            ? [icdEvent.pvCalculation, icdEvent.pvCalculationAck]
+            : [icdEvent.momentCalculation, icdEvent.momentCalculationAck];
     let pending: Buffer | undefined;
     let intercepted = 0,
         cancelled = 0;
@@ -584,56 +607,58 @@ export async function fault(
             const bytes = Buffer.isBuffer(message)
                 ? message
                 : Buffer.from(message);
-            if (
-                bytes.length >= 8 &&
-                bytes.readUInt16LE(0) === (operation === 'pv' ? 75 : 61) &&
-                intercepted++ === 0
-            ) {
-                pending = Buffer.from(bytes.subarray(0, 8));
+            if (eventOf(bytes) === requestEvent && intercepted++ === 0) {
+                pending = bytes;
                 if (mode === 'disconnect') {
                     server.close();
                     ws.close();
-                    return;
-                }
-                if (mode === 'cancel') return;
-                pending.writeUInt16LE(operation === 'pv' ? 76 : 62, 0);
-                if (mode === 'load') {
+                } else if (mode === 'reject') {
                     ws.send(
-                        Buffer.concat([
-                            pending,
-                            Buffer.from([0x08, 1, 0x1a, 0]),
-                        ]),
+                        answerTo(
+                            bytes,
+                            answerEvent,
+                            outcomeField(
+                                1,
+                                icdError.internal,
+                                `Injected ${operation} failure`,
+                            ),
+                        ),
                     );
-                    return;
+                } else if (mode === 'partly') {
+                    const images = decodeMessage(bytes)
+                        .messages(2)
+                        .map((output) =>
+                            field(
+                                2,
+                                field(1, intField(1, output.int(1))),
+                                outcomeField(
+                                    2,
+                                    icdError.internal,
+                                    'Injected moment failure',
+                                ),
+                            ),
+                        );
+                    ws.send(
+                        answerTo(
+                            bytes,
+                            answerEvent,
+                            outcomeField(1),
+                            ...images,
+                        ),
+                    );
                 }
-                const message = Buffer.from(`Injected ${operation} failure`);
-                ws.send(
-                    Buffer.concat([
-                        pending,
-                        Buffer.from([0x12, message.length]),
-                        message,
-                    ]),
-                );
             } else if (
                 mode === 'cancel' &&
-                bytes.length >= 8 &&
-                // CANCEL_REQUEST, with the ID of the request as its only field
-                bytes.readUInt16LE(0) === 1000 &&
                 pending &&
-                bytes.readUInt32LE(9) === pending.readUInt32LE(4)
+                isCancelOf(bytes, pending)
             ) {
                 cancelled++;
-                pending.writeUInt16LE(operation === 'pv' ? 76 : 62, 0);
                 ws.send(
-                    Buffer.concat([
+                    answerTo(
                         pending,
-                        Buffer.from([
-                            0x08,
-                            1,
-                            operation === 'pv' ? 0x28 : 0x20,
-                            1,
-                        ]),
-                    ]),
+                        answerEvent,
+                        outcomeField(1, icdError.cancelled, 'Cancelled'),
+                    ),
                 );
             } else server.send(message);
         });

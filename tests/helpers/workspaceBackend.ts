@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, type Page, type Response } from '../../fixtures';
 import { PlaywrightDevPage } from '../../utilities';
@@ -194,4 +194,17 @@ export async function openFromBackend<T, S>(
         'the file on the disk after the open',
     ).toEqual(saved);
     return { ...opened, requests };
+}
+
+/** Rewrites a stored workspace file, as the data preparation of a test. Returns the new content. */
+export function rewriteStored(
+    home: string,
+    name: string,
+    change: (workspace: any) => void,
+) {
+    const file = path.join(workspaceFolder(home), `${name}.json`);
+    const workspace = JSON.parse(readFileSync(file, 'utf8'));
+    change(workspace);
+    writeFileSync(file, JSON.stringify(workspace));
+    return workspace;
 }

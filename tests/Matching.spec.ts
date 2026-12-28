@@ -1,7 +1,11 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import path from 'node:path';
 import { expect, test, type Page } from '../fixtures';
 import {
     control,
     fixtureBrowserPath,
+    fixtureFolder,
     generate,
     generateButton,
     generatorCloseBtn,
@@ -72,6 +76,30 @@ const widePattern = {
     ait: (x: number, y: number) => 16 * ((3 * x + 5 * y) % 16),
     tan: (x: number, y: number) => 16 * ((7 * x + 2 * y) % 16),
 };
+
+/** Reads the first plane of a FITS file with 32-bit floats. */
+function readFits(file: string) {
+    const bytes = readFileSync(file);
+    const cards = new Map<string, string>();
+    let at = 0;
+    for (let isEnd = false; !isEnd; at += 80) {
+        const card = bytes.toString('ascii', at, at + 80);
+        const key = card.slice(0, 8).trim();
+        if (!cards.has(key)) cards.set(key, card.slice(10).split('/')[0]);
+        isEnd = key === 'END';
+    }
+    const header = (key: string) => Number(cards.get(key));
+    expect(header('BITPIX')).toBe(-32);
+    const start = Math.ceil(at / 2880) * 2880;
+    const width = header('NAXIS1');
+    return {
+        header,
+        width,
+        height: header('NAXIS2'),
+        value: (x: number, y: number) =>
+            bytes.readFloatBE(start + 4 * (y * width + x)),
+    };
+}
 
 // SIN grids, optionally rotated by a PC matrix of angle `rot` (deg).
 type SinGrid = {
@@ -1268,6 +1296,232 @@ test.describe('Regions on Matched Images', () => {
         const list = page.getByTestId('region-list-table');
         await expect(list.getByTestId('region-list-table-row-7')).toBeVisible();
     });
+
+    const degrees = (angle: number) => angle * rad;
+    /** The corners of a rectangle, or the points of another region. */
+    function outline(region: {
+        type: number;
+        points: Point[];
+        rotation: number;
+    }): Point[] {
+        if (region.type !== 3) return region.points;
+        const [center, size] = region.points;
+        const [c, s] = [
+            Math.cos(degrees(region.rotation)),
+            Math.sin(degrees(region.rotation)),
+        ];
+        return [
+            [-1, -1],
+            [1, -1],
+            [1, 1],
+            [-1, 1],
+        ].map(([i, j]) => {
+            const [u, v] = [(i * size.x) / 2, (j * size.y) / 2];
+            return {
+                x: center.x + c * u - s * v,
+                y: center.y + s * u + c * v,
+            };
+        });
+    }
+
+    async function addRotatedRegions(page: Page) {
+        await page.evaluate(async () => {
+            const { regionSet } = (window as any).app.frames[0];
+            const add = (type: number, points: number[][], rotation: number) =>
+                regionSet.addRegionAsync(
+                    type,
+                    points.map(([x, y]) => ({ x, y })),
+                    rotation,
+                );
+            await add(3, [[9, 8], [6, 3]], 30); // prettier-ignore
+            await add(6, [[2, 2], [6, 3], [4, 6]], 0); // prettier-ignore
+            await add(1, [[3, 12], [10, 14]], 0); // prettier-ignore
+        });
+        const added = await regions(page, 0);
+        expect(added.map((r) => r.type)).toEqual([3, 6, 1]);
+        return added;
+    }
+
+    async function exportRegions(
+        page: Page,
+        carta: PlaywrightDevPage,
+        name: string,
+        format: 'CRTF' | 'DS9',
+        coordinates: 'World' | 'Pixel',
+    ) {
+        await carta.selectMenuItem('File', 'Export Regions');
+        const dialog = page.getByTestId('file-browser-dialog');
+        await dialog.locator('.edit-path-button').click();
+        const directory = dialog.getByPlaceholder(
+            'Input directory path with respect to the top level folder',
+        );
+        await directory.fill(fixtureBrowserPath);
+        await directory.press('Enter');
+        await dialog.getByTestId('export-region-file-type-dropdown').click();
+        await page
+            .getByRole('menuitem', { name: `${format} region file` })
+            .click();
+        await dialog.getByRole('button', { name: /^(World|Pixel)$/ }).click();
+        await page
+            .getByRole('menuitem', { name: `${coordinates} coordinates` })
+            .click();
+        await dialog.getByPlaceholder('Enter file name').fill(name);
+        await dialog
+            .getByRole('button', { name: 'Export regions', exact: true })
+            .click();
+        await expect(dialog).toBeHidden();
+        await expect
+            .poll(() => existsSync(path.join(fixtureFolder, name)))
+            .toBe(true);
+    }
+
+    for (const isMatched of [false, true])
+        test(`Rotated regions load back at the same place after an export from ${isMatched ? 'a matched image' : 'their own image'}`, async ({
+            page,
+        }) => {
+            const carta = await cubeAndRotated(page);
+            const original = await addRotatedRegions(page);
+            // The pixels in a file are those of the exported image, and an import reads them as those
+            // of the reference. So only world coordinates come back from a matched image.
+            const files = (['CRTF', 'DS9'] as const).flatMap((format) =>
+                (isMatched
+                    ? (['World'] as const)
+                    : (['World', 'Pixel'] as const)
+                ).map((coordinates) => ({
+                    format,
+                    coordinates,
+                    name: `e2e-regions-${randomUUID()}.${format === 'CRTF' ? 'crtf' : 'reg'}`,
+                })),
+            );
+            try {
+                await activateRow(page, isMatched ? 1 : 0);
+                for (const { name, format, coordinates } of files)
+                    await exportRegions(page, carta, name, format, coordinates);
+                for (const { name, format, coordinates } of files) {
+                    await page.evaluate(() => {
+                        const { regionSet } = (window as any).app.frames[0];
+                        for (const region of regionSet.regions.slice(1))
+                            regionSet.deleteRegion(region);
+                    });
+                    await expect.poll(() => regions(page, 0)).toEqual([]);
+                    await importRegionFile(page, carta, name);
+                    await expect
+                        .poll(() => regions(page, 0).then((r) => r.length))
+                        .toBe(original.length);
+                    const label = `${format} ${coordinates}`;
+                    for (const [i, got] of (await regions(page, 0)).entries()) {
+                        // A rectangle can come back as a polygon. Compare where the corners are.
+                        const corners = outline(got);
+                        const wanted = outline(original[i]);
+                        expect(corners, label).toHaveLength(wanted.length);
+                        for (const corner of wanted) {
+                            const distances = corners.map((c) =>
+                                Math.hypot(c.x - corner.x, c.y - corner.y),
+                            );
+                            expect(
+                                Math.min(...distances),
+                                `${label}, region ${i}, corner (${corner.x}, ${corner.y})`,
+                            ).toBeLessThan(0.03);
+                        }
+                    }
+                }
+            } finally {
+                for (const { name } of files)
+                    rmSync(path.join(fixtureFolder, name), { force: true });
+            }
+        });
+
+    for (const isMatched of [false, true])
+        test(`Saves the part of an image in a rotated region of ${isMatched ? 'its spatial reference' : 'its own'}`, async ({
+            page,
+        }) => {
+            const carta = new PlaywrightDevPage(page);
+            await carta.goto();
+            if (isMatched) {
+                await carta.loadImage('cube.fits');
+                await carta.loadImage('match-rotated.fits', true);
+                await toggleSpatialMatch(page, 1, true);
+                await activateRow(page, 1);
+            } else await carta.loadImage('match-rotated.fits');
+            // match-rotated.fits is itself turned by 30 degrees against cube.fits.
+            const rotation = isMatched ? -10 : 30;
+            await page.evaluate(
+                (rotation) =>
+                    (window as any).app.frames[0].regionSet.addRegionAsync(
+                        3,
+                        [
+                            { x: 8, y: 7 },
+                            { x: 7, y: 4 },
+                        ],
+                        rotation,
+                        'ROI',
+                    ),
+                rotation,
+            );
+            const name = `e2e-save-${randomUUID()}.fits`;
+            const file = path.join(fixtureFolder, name);
+            try {
+                await carta.selectMenuItem('File', 'Save Image');
+                const dialog = page.getByTestId('file-browser-dialog');
+                await dialog.locator('.edit-path-button').click();
+                const directory = dialog.getByPlaceholder(
+                    'Input directory path with respect to the top level folder',
+                );
+                await directory.fill(fixtureBrowserPath);
+                await directory.press('Enter');
+                await dialog
+                    .locator('.region-select select')
+                    .selectOption({ label: 'ROI (RECTANGLE)' });
+                await dialog.getByPlaceholder('Enter file name').fill(name);
+                await dialog
+                    .getByRole('button', { name: 'Save', exact: true })
+                    .click();
+                await expect(dialog).toBeHidden({ timeout: 30_000 });
+                await expect.poll(() => existsSync(file)).toBe(true);
+
+                const image = readFits(file);
+                // match-rotated.fits has CRPIX 8.5. The difference is where the part starts.
+                const start = {
+                    x: 8.5 - image.header('CRPIX1'),
+                    y: 8.5 - image.header('CRPIX2'),
+                };
+                const [c, s] = [
+                    Math.cos(degrees(rotation)),
+                    Math.sin(degrees(rotation)),
+                ];
+                let [inside, outside] = [0, 0];
+                for (let y = 0; y < image.height; y++)
+                    for (let x = 0; x < image.width; x++) {
+                        const pixel = { x: x + start.x, y: y + start.y };
+                        const p = isMatched
+                            ? between(pixel, rotatedGrid, cubeGrid)
+                            : pixel;
+                        const u = c * (p.x - 8) + s * (p.y - 7);
+                        const v = -s * (p.x - 8) + c * (p.y - 7);
+                        // How far the pixel is inside the rectangle of 7 by 4 pixels
+                        const depth = Math.min(
+                            3.5 - Math.abs(u),
+                            2 - Math.abs(v),
+                        );
+                        const label = `pixel (${pixel.x}, ${pixel.y})`;
+                        if (depth > 0.1) {
+                            inside++;
+                            expect(image.value(x, y), label).toBeCloseTo(
+                                20 + 4 * pixel.x,
+                                3,
+                            );
+                        } else if (depth < -0.8) {
+                            outside++;
+                            expect(image.value(x, y), label).toBeNaN();
+                        }
+                    }
+                // The rectangle has 28 pixels of the image that it is in.
+                expect(inside).toBeGreaterThan(20);
+                expect(outside).toBeGreaterThan(0);
+            } finally {
+                rmSync(file, { force: true });
+            }
+        });
 
     test('An appended image inherits shared regions and keeps them when unmatched', async ({
         page,

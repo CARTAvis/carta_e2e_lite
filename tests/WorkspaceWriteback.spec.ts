@@ -1,5 +1,3 @@
-import { readFileSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
 import {
     expect,
     test,
@@ -18,16 +16,17 @@ import {
     expectBackendStoresUserData,
     finishRestore,
     newSession,
+    openWorkspace,
     PreferenceStore,
     workspaceDialog,
     workspaceSaveButton,
 } from './helpers/workspace';
 import {
+    rewriteStored,
     SavedNames,
     saveToBackend,
     stored,
     storedNames,
-    workspaceFolder,
 } from './helpers/workspaceBackend';
 
 // W7a and W7b: the workspace that a read or a write-back reaches, with the worker's real backend.
@@ -135,15 +134,6 @@ async function saveImages(
 
 const imageNames = (workspace: any) =>
     workspace.files.map((file: any) => file.source.filename);
-
-/** Rewrites a stored workspace file, as the data preparation of a test. Returns the new content. */
-function rewriteStored(home: string, name: string, change: (w: any) => void) {
-    const file = path.join(workspaceFolder(home), `${name}.json`);
-    const workspace = JSON.parse(readFileSync(file, 'utf8'));
-    change(workspace);
-    writeFileSync(file, JSON.stringify(workspace));
-    return workspace;
-}
 
 /** Selects a workspace in File → Open Workspace and waits until its files are checked. */
 async function selectInOpenDialog(page: Page, name: string) {
@@ -885,4 +875,124 @@ test.describe('Workspace write-back', () => {
                 .getByTestId('workspace-restore-report-not-saved'),
         ).toHaveCount(0);
     });
+});
+
+/** Changes a workspace into one that an earlier version saved. */
+function asVersion(workspace: any, version: 1 | 2) {
+    workspace.workspaceVersion = version;
+    if (version === 2) return;
+    // Version 1 has only these fields, and the file is not under `source`.
+    const fields = [
+        'colorBlendingImages',
+        'date',
+        'description',
+        'files',
+        'frontendVersion',
+        'name',
+        'references',
+        'selectedFile',
+        'thumbnail',
+        'workspaceVersion',
+    ];
+    for (const key of Object.keys(workspace))
+        if (!fields.includes(key)) delete workspace[key];
+    for (const file of workspace.files) {
+        Object.assign(file, file.source);
+        delete file.source;
+        delete file.type;
+    }
+}
+
+test.describe('Workspaces of earlier versions', () => {
+    test.setTimeout(120_000);
+
+    for (const version of [1, 2] as const) {
+        test(`Opens a workspace of version ${version}, and saving it again gives version 100`, async ({
+            page,
+            cartaBackend,
+        }) => {
+            const images = ['blend-red.fits', 'blend-green.fits'];
+            const [name, again] = register(prefix(), `${prefix()}-again`);
+            await saveImages(page, name, images, cartaBackend.home);
+            const earlier = rewriteStored(cartaBackend.home, name, (w) =>
+                asVersion(w, version),
+            );
+
+            await newSession(page);
+            expect(await openWorkspace(page, name, { fresh: false })).toBe(0);
+            expect((await getFrames(page)).map((f) => f.filename)).toEqual(
+                images,
+            );
+            // Opening the workspace does not change the file.
+            expect(stored(cartaBackend.home, name)).toEqual(earlier);
+
+            // `saveToBackend` checks that the new file has version 100.
+            const { workspace } = await saveToBackend(
+                page,
+                again,
+                cartaBackend.home,
+            );
+            expect(imageNames(workspace)).toEqual(images);
+            await newSession(page);
+            expect(await openWorkspace(page, again, { fresh: false })).toBe(0);
+            expect((await getFrames(page)).map((f) => f.filename)).toEqual(
+                images,
+            );
+        });
+    }
+
+    for (const place of ['Open Workspace dialog', 'restore report'] as const) {
+        test(`The ${place} does not write new locations into a file of version 2, and says so`, async ({
+            page,
+            cartaBackend,
+        }) => {
+            const [name] = register(`${prefix()}-old`);
+            await saveWithMissing(page, cartaBackend, name, 1);
+            const earlier = rewriteStored(cartaBackend.home, name, (w) =>
+                asVersion(w, 2),
+            );
+            await newSession(page);
+            let button = workspaceDialog(page).getByTestId(
+                'workspace-info-save-button',
+            );
+            if (place === 'Open Workspace dialog') {
+                await selectInOpenDialog(page, name);
+                await locate(page, 'blend-red.fits', 'blend-red.fits');
+            } else {
+                await page.evaluate((name) => {
+                    void (window as any).app.loadWorkspace(name);
+                }, name);
+                const item = page
+                    .locator('.workspace-restore-dialog')
+                    .getByTestId('workspace-recovery-item')
+                    .filter({ hasText: 'blend-red.fits' });
+                await item
+                    .getByTestId('workspace-recovery-repoint-button')
+                    .click();
+                await chooseFixture(page, 'blend-red.fits');
+                await page
+                    .getByTestId('workspace-recovery-continue-button')
+                    .click();
+                await finishRestore(page);
+                button = page.getByTestId(
+                    'workspace-restore-report-write-back-button',
+                );
+            }
+
+            const database = recordDatabase(page);
+            await button.click();
+            await expect(
+                page.locator('.bp6-toast').filter({ hasText: name }),
+            ).toContainText(
+                `Workspace "${name}" was saved by an earlier version. Save the workspace to keep the new locations in it`,
+            );
+            await database.settle();
+            database.stop();
+            expect(
+                database.requests.filter(({ method }) => method === 'PUT'),
+                'the writes to the workspace',
+            ).toEqual([]);
+            expect(stored(cartaBackend.home, name)).toEqual(earlier);
+        });
+    }
 });

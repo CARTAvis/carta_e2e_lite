@@ -1,5 +1,19 @@
 import { test, expect, type Locator, type Page } from '../fixtures';
 import { PlaywrightDevPage } from '../utilities';
+import {
+    answerTo,
+    eventOf,
+    floatField,
+    icdError,
+    icdEvent,
+    isCancelOf,
+    outcomeField,
+} from './helpers/icd';
+import {
+    changeRegionOfHeldRequest,
+    type RegionChange,
+} from './helpers/heldRequest';
+import { BackendGate, frontendEvent } from './helpers/workspace';
 
 test('Auto-fits Gaussian_triple.fits', async ({ page }) => {
     test.setTimeout(90_000);
@@ -582,9 +596,52 @@ test.describe('Image fitting controls', () => {
         expectNear(resultNumbers(text, 'Amplitude')[0], 10, 0.15);
     });
 
-    // Hold the first FITTING_REQUEST (79). Optionally stream a REQUEST_PROGRESS
-    // (1001) like the backend does, and answer the CANCEL_REQUEST (1000) of this
-    // request with a failed FITTING_RESPONSE (80), as the backend does.
+    for (const change of [
+        {
+            kind: 'moved',
+            controlPoints: [
+                { x: 44, y: 42 },
+                { x: 16, y: 16 },
+            ],
+        },
+        { kind: 'deleted' },
+    ] as RegionChange[])
+        test(`Fits the requested region when the region is ${change.kind} during the fit`, async ({
+            page,
+        }) => {
+            page.setDefaultTimeout(10_000);
+            const gate = new BackendGate();
+            await gate.install(page);
+            await openFitting(page, new PlaywrightDevPage(page));
+            await addRectangle(page, 20, 20, 20, 24); // G1 only
+            await formGroup(page, 'Region')
+                .locator('select')
+                .selectOption({ label: 'Region 1' });
+            await setNumber(fittingDialog(page).getByPlaceholder('Offset'), 1);
+            await setComponents(page, 1);
+            gate.armSent(frontendEvent.fittingCalculation);
+            await fitButton(page).click();
+            await changeRegionOfHeldRequest(page, gate, change);
+
+            await expect(fittingResult(page)).toContainText('Component #1:', {
+                timeout: 30_000,
+            });
+            // The moved region holds G2, at (44, 42) with the amplitude 5. The whole image holds both.
+            const [component] = await fittedComponents(page);
+            expectNear(component.x, 20, 0.01);
+            expectNear(component.y, 20, 0.01);
+            expectNear(
+                resultNumbers(
+                    await fittingResult(page).innerText(),
+                    'Amplitude',
+                )[0],
+                10,
+                0.15,
+            );
+        });
+
+    // Holds the first FITTING_CALCULATION. Sends a REQUEST_PROGRESS for it if `sendProgress` is
+    // true, and answers its CANCEL_REQUEST as the backend does.
     async function holdFitting(
         page: Page,
         baseURL: string,
@@ -598,37 +655,32 @@ test.describe('Image fitting controls', () => {
                 const bytes = Buffer.isBuffer(message)
                     ? message
                     : Buffer.from(message);
-                const type = bytes.length >= 8 ? bytes.readUInt16LE(0) : -1;
-                if (type === 79 && !state.held) {
-                    state.held = Buffer.from(bytes.subarray(0, 8));
-                    if (sendProgress) {
-                        const header = Buffer.from(state.held);
-                        header.writeUInt16LE(1001, 0);
-                        // RequestProgress { progress: 0.25 (float) }
-                        const body = Buffer.alloc(5);
-                        body.writeUInt8(0x0d, 0);
-                        body.writeFloatLE(0.25, 1);
-                        ws.send(Buffer.concat([header, body]));
-                    }
+                if (
+                    eventOf(bytes) === icdEvent.fittingCalculation &&
+                    !state.held
+                ) {
+                    state.held = bytes;
+                    if (sendProgress)
+                        ws.send(
+                            answerTo(
+                                bytes,
+                                icdEvent.requestProgress,
+                                floatField(1, 0.25),
+                            ),
+                        );
                     return;
                 }
-                // CancelRequest { request_id (fixed32) }: the ID in the header of
-                // the request.
                 if (
-                    type === 1000 &&
                     state.held &&
-                    bytes.readUInt32LE(9) === state.held.readUInt32LE(4) &&
+                    isCancelOf(bytes, state.held) &&
                     state.stops++ === 0
                 ) {
-                    const header = Buffer.from(state.held);
-                    header.writeUInt16LE(80, 0);
-                    const text = Buffer.from('task cancelled');
                     ws.send(
-                        Buffer.concat([
-                            header,
-                            Buffer.from([0x12, text.length]),
-                            text,
-                        ]),
+                        answerTo(
+                            state.held,
+                            icdEvent.fittingCalculationAck,
+                            outcomeField(1, icdError.cancelled, 'Cancelled'),
+                        ),
                     );
                     return;
                 }
@@ -658,9 +710,15 @@ test.describe('Image fitting controls', () => {
         await progress.getByRole('button', { name: 'Cancel' }).click();
         await expect(progress).toBeHidden();
         expect(state.stops).toBe(1);
-        await expect(
-            page.locator('.bp6-toast').filter({ hasText: 'task cancelled' }),
-        ).toBeVisible();
+        // The user cancelled the fit, so CARTA does not report it as an error.
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () => (window as any).app.imageFittingStore.isFitting,
+                ),
+            )
+            .toBe(false);
+        await expect(page.locator('.bp6-toast')).toHaveCount(0);
         await expect(fittingResult(page)).not.toContainText('Component #1:');
         expect(await fittedComponents(page)).toEqual([]);
         expect(

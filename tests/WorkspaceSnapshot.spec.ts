@@ -1599,15 +1599,15 @@ test.describe('Workspace snapshot of generated images, panels and settings', () 
         page,
     }) => {
         const workspace = await save(page, database);
-        expect(workspace.workspaceVersion).toBe(2);
-        database.copy('roundtrip', 'newer').workspaceVersion = 3;
+        expect(workspace.workspaceVersion).toBe(100);
+        database.copy('roundtrip', 'newer').workspaceVersion = 101;
         Object.assign(database.copy('roundtrip', 'newer broken'), {
-            workspaceVersion: 3,
+            workspaceVersion: 101,
             files: 'not a list',
         });
         database.copy('roundtrip', 'broken').files = 'not a list';
         const newer =
-            'A newer version of CARTA saved this workspace, with workspace version 3. This version of CARTA reads workspace version 2, so it may not restore every setting.';
+            'A newer version of CARTA saved this workspace, with workspace version 101. This version of CARTA reads workspace version 100, so it may not restore every setting.';
 
         await new PlaywrightDevPage(page).selectMenuItem(
             'File',
@@ -1623,7 +1623,7 @@ test.describe('Workspace snapshot of generated images, panels and settings', () 
         await pick('newer broken');
         await expect(
             dialog.getByText(
-                'A newer version of CARTA saved this workspace, with workspace version 3. This version of CARTA cannot read it.',
+                'A newer version of CARTA saved this workspace, with workspace version 101. This version of CARTA cannot read it.',
             ),
         ).toBeVisible();
         await expect(info).toHaveCount(0);

@@ -24,6 +24,21 @@ import {
     spectralToInput,
     waitForPaint,
 } from '../utilities';
+import {
+    changeRegionOfHeldRequest,
+    recordedPoints,
+    type RegionChange,
+} from './helpers/heldRequest';
+import {
+    answerTo,
+    decodeMessage,
+    eventOf,
+    fixedIntField,
+    icdError,
+    icdEvent,
+    outcomeField,
+} from './helpers/icd';
+import { BackendGate, frontendEvent } from './helpers/workspace';
 
 type Point = {
     x: number;
@@ -139,6 +154,54 @@ test.describe('PV Backend Failures', () => {
             });
         });
     }
+});
+
+test.describe('PV Line of a Running Calculation', () => {
+    for (const change of [
+        {
+            kind: 'moved',
+            controlPoints: [
+                { x: 4, y: 2 },
+                { x: 12, y: 2 },
+            ],
+        },
+        { kind: 'deleted' },
+    ] as RegionChange[])
+        test(`Makes the image along the requested line when the line is ${change.kind} during the calculation`, async ({
+            page,
+        }) => {
+            const gate = new BackendGate();
+            await gate.install(page);
+            const carta = new PlaywrightDevPage(page);
+            await carta.goto();
+            await carta.loadImage('cube.fits');
+            const requested = [
+                { x: 4, y: 8 },
+                { x: 12, y: 8 },
+            ];
+            await page.evaluate(
+                (points) =>
+                    (window as any).app.activeFrame.regionSet.addRegionAsync(
+                        1,
+                        points,
+                    ),
+                requested,
+            );
+            await carta.selectMenuItem('Widgets', 'PV Generator');
+            await pvCutDropdown(page).selectOption({ label: 'Region 1' });
+            gate.armSent(frontendEvent.pvCalculation);
+            await generateButton(page).click();
+            await changeRegionOfHeldRequest(page, gate, change);
+
+            await expect(
+                page.getByTestId('image-view-header-title'),
+            ).toContainText('cube_pv.fits', { timeout: 30_000 });
+            // The last channel of cube.fits is 16 (1 + y / 16). At the moved line it is 18.
+            expect(await pixel(page, 4, 4, true)).toBeCloseTo(24, 3);
+            expect(await recordedPoints(page, 'cube_pv.fits')).toEqual(
+                requested,
+            );
+        });
 });
 
 test.describe('PV Generator Controls and Validation', () => {
@@ -880,6 +943,98 @@ test.describe('PV Image Generation', () => {
         await expect(modeDropdown).toBeHidden();
         await expect.poll(effectiveZ).toBe(0);
     });
+});
+
+test.describe('Failed PV Preview', () => {
+    /** Answers the preview requests with an error while `isFailing` is set. */
+    async function failPreviews(page: Page, baseURL: string) {
+        const state = { isFailing: false, failed: 0 };
+        await page.routeWebSocket(
+            new RegExp(`localhost:${new URL(baseURL).port}/`),
+            (ws) => {
+                const server = ws.connectToServer();
+                ws.onMessage((message) => {
+                    const bytes = Buffer.from(message as Buffer);
+                    if (
+                        !state.isFailing ||
+                        eventOf(bytes) !== icdEvent.pvPreviewRequest
+                    ) {
+                        server.send(message);
+                        return;
+                    }
+                    state.failed++;
+                    ws.send(
+                        answerTo(
+                            bytes,
+                            icdEvent.pvPreviewImage,
+                            fixedIntField(1, decodeMessage(bytes).int(1)),
+                            outcomeField(
+                                2,
+                                icdError.internal,
+                                'Injected preview failure',
+                            ),
+                        ),
+                    );
+                });
+            },
+        );
+        return state;
+    }
+
+    /** The pixels of the preview, or null when there is none. */
+    const previewPixels = (page: Page) =>
+        page.evaluate(() => {
+            const frame = [
+                ...(window as any).app.previewFrames.values(),
+            ][0] as any;
+            return frame?.previewPVRasterData
+                ? (Array.from(frame.previewPVRasterData) as number[])
+                : null;
+        });
+
+    for (const { action, repeat, message } of [
+        {
+            action: 'starting it again',
+            repeat: (page: Page) => previewButton(page).click(),
+            message:
+                /Could not make the PV preview: .*Injected preview failure/,
+        },
+        {
+            action: 'moving its line',
+            repeat: moveLineCut,
+            message:
+                /Could not update the PV preview: .*Injected preview failure/,
+        },
+    ])
+        test(`Keeps the earlier preview when ${action} fails, and follows the line after that`, async ({
+            page,
+            baseURL,
+        }) => {
+            const previews = await failPreviews(page, baseURL!);
+            const carta = new PlaywrightDevPage(page);
+            await carta.goto();
+            await carta.loadImage('HD163296_13CO_2-1_subimage.fits');
+            await createLineAndOpenGenerator(page);
+            await previewButton(page).click();
+            await expect(previewWidget(page)).toBeVisible({ timeout: 30_000 });
+            await expect.poll(() => previewPixels(page)).not.toBeNull();
+            const earlier = await previewPixels(page);
+
+            previews.isFailing = true;
+            await repeat(page);
+            await expect(
+                page.locator('.bp6-toast').filter({ hasText: message }),
+            ).toBeVisible();
+            expect(previews.failed).toBeGreaterThan(0);
+            await expect(previewWidget(page)).toBeVisible();
+            expect(await previewPixels(page)).toEqual(earlier);
+
+            previews.isFailing = false;
+            await moveLineCut(page);
+            await expect
+                .poll(() => previewPixels(page), { timeout: 30_000 })
+                .not.toEqual(earlier);
+        });
 });
 
 test.describe('PV Preview', () => {

@@ -812,7 +812,7 @@ test.describe('Workspace saved to the backend', () => {
         const onDisk = summarizeBlending(workspace);
         await recorder.stage('saved', { put, onDisk });
         expect(onDisk).toEqual({
-            version: 2,
+            version: 100,
             blendIndex: 3,
             selectedColorBlending: 3,
             spatial: images[0],

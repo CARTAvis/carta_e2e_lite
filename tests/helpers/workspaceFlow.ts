@@ -33,7 +33,7 @@ export type Crop = { name: string; locator: Locator };
  * The workspace version that the frontend under test writes. A restore path checks it, so that a
  * frontend that writes another version is noticed.
  */
-export const WORKSPACE_VERSION = 2;
+export const WORKSPACE_VERSION = 100;
 
 /**
  * Sets up the page for a flow test: in-memory preferences, the workspace proxy that checks each

@@ -28,7 +28,6 @@ import {
     closeGridSettings,
     evidence,
     frontendEvent,
-    type GateMessage,
     grid,
     gridState,
     imageViews,
@@ -48,6 +47,7 @@ import {
     expectBackendStoresUserData,
     PreferenceStore,
 } from './helpers/workspace';
+import { decodeMomentCalculation } from './helpers/icd';
 
 const graph = (page: Page, type: string) =>
     page.getByTestId(`catalog-${type}-plot`);
@@ -386,7 +386,7 @@ test.describe('Workspace', () => {
         const before = (await getFrames(page)).map(({ id, ...frame }) => frame);
         const screen = await settledScreen(page);
         const workspace = await save(page, database);
-        expect(workspace.workspaceVersion).toBe(2);
+        expect(workspace.workspaceVersion).toBe(100);
         expect(workspace.files.map((file: any) => file.source.type)).toEqual([
             'file',
             'file',
@@ -1963,7 +1963,7 @@ test.describe('Workspace', () => {
         await openWorkspace(page, 'legacy');
         expect((await getFrames(page))[0].filename).toBe('catalog-image.fits');
         database.entries.set('invalid', {
-            workspaceVersion: 2,
+            workspaceVersion: 100,
             frontendVersion: '6.0.0',
             files: [{ id: 0, source: { type: 'unknown' } }],
         });
@@ -7231,6 +7231,8 @@ blend.addSelectedFrame(app.frames[1]);
                 mask: 0,
                 pixelRange: { min: 0, max: 1 },
                 plane: cubePlane,
+                // RESTFRQ of cube.fits, in Hz.
+                restFreq: 1e9,
             };
             expect(
                 workspace.generatedImages.map(({ request }: any) => request),
@@ -7257,6 +7259,7 @@ blend.addSelectedFrame(app.frames[1]);
 
             await clearSession(page);
             const restoreStart = gate.mark();
+            gate.keepBodies(frontendEvent.momentCalculation);
             await openWorkspace(page);
             await expect.poll(() => shown(page)).toEqual(before);
             // The image saved in front is in front again.
@@ -7268,68 +7271,44 @@ blend.addSelectedFrame(app.frames[1]);
                 .poll(() => centreRgb(page, maximum), { timeout: 30_000 })
                 .toEqual(value);
             expect(await workspaceWarnings(page)).toEqual([]);
-            // Before each request over the region, the backend is asked for a statistic of it, answers
-            // with it, and is then asked for none: that is what gets it ready to make moments there.
-            const { fileId, regionId: restoredRegionId } = await page.evaluate(
-                () => {
-                    const frame = (window as any).app.frames[0];
-                    return {
-                        fileId: frame.frameInfo.fileId,
-                        regionId: frame.regionSet.regions.find(
-                            (r: any) => r.name === 'Moment ROI',
-                        ).regionId,
-                    };
-                },
+            // Each request names the image and the shape of the region. The region does not need to
+            // be known to the backend, so nothing is asked about it first.
+            const fileId = await page.evaluate(
+                () => (window as any).app.frames[0].frameInfo.fileId,
             );
             const traffic = gate.trafficSince(restoreStart);
-            const aboutRegion = (message: GateMessage) =>
-                message.fileId === fileId &&
-                message.regionId === restoredRegionId;
-            const momentRequests = traffic.flatMap((message, index) =>
-                message.direction === 'sent' &&
-                message.event === frontendEvent.momentRequest
-                    ? [index]
-                    : [],
+            const momentRequests = traffic.filter(
+                ({ direction, event }) =>
+                    direction === 'sent' &&
+                    event === frontendEvent.momentCalculation,
             );
-            expect(momentRequests).toHaveLength(2);
-            for (const index of momentRequests) {
-                const handshake = traffic
-                    .slice(0, index)
-                    .filter(
-                        (message) =>
-                            aboutRegion(message) &&
-                            ((message.direction === 'sent' &&
-                                message.event ===
-                                    frontendEvent.setStatsRequirements) ||
-                                (message.direction === 'received' &&
-                                    message.event ===
-                                        backendEvent.regionStats)),
-                    )
-                    .slice(-3);
-                expect(
-                    handshake.map(({ direction, event, statsConfigs }) => ({
-                        direction,
-                        event,
-                        statsConfigs,
-                    })),
-                ).toEqual([
-                    {
-                        direction: 'sent',
-                        event: frontendEvent.setStatsRequirements,
-                        statsConfigs: 1,
+            expect(
+                momentRequests.map(({ body }) => {
+                    const { region, restFreq, moments, ...request } =
+                        decodeMomentCalculation(body!);
+                    return {
+                        fileId: request.fileId,
+                        region,
+                        restFreq,
+                        moments,
+                    };
+                }),
+            ).toEqual(
+                [[INTEGRATED, MAXIMUM], [MAXIMUM]].map((moments) => ({
+                    fileId,
+                    region: {
+                        regionType: 3,
+                        controlPoints: [
+                            { x: 8, y: 8 },
+                            { x: 6, y: 6 },
+                        ],
+                        rotation: 0,
+                        referenceFileId: fileId,
                     },
-                    {
-                        direction: 'received',
-                        event: backendEvent.regionStats,
-                        statsConfigs: undefined,
-                    },
-                    {
-                        direction: 'sent',
-                        event: frontendEvent.setStatsRequirements,
-                        statsConfigs: 0,
-                    },
-                ]);
-            }
+                    restFreq: 1e9,
+                    moments,
+                })),
+            );
 
             await expectSameScreen(page, info, screen);
             // With the region gone, its requests are still saved with the shape that the region had.
@@ -7375,7 +7354,7 @@ blend.addSelectedFrame(app.frames[1]);
             await clearSession(page);
 
             // Hold the backend's answer, so the restore waits on it.
-            gate.arm(backendEvent.momentResponse);
+            gate.arm(backendEvent.momentCalculationAck);
             await new PlaywrightDevPage(page).selectMenuItem(
                 'File',
                 'Open Workspace',

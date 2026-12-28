@@ -27,6 +27,12 @@ import {
     setSwitch,
     tags,
 } from '../utilities';
+import {
+    changeRegionOfHeldRequest,
+    recordedPoints,
+    type RegionChange,
+} from './helpers/heldRequest';
+import { BackendGate, frontendEvent } from './helpers/workspace';
 
 const MOMENT_TIMEOUT_MS = 90_000;
 test.setTimeout(MOMENT_TIMEOUT_MS);
@@ -762,6 +768,92 @@ test.describe('Regions and Spectral Settings', () => {
     });
 });
 
+test.describe('Region and Result of Each Moment', () => {
+    for (const change of [
+        {
+            kind: 'moved',
+            controlPoints: [
+                { x: 4, y: 4 },
+                { x: 4, y: 4 },
+            ],
+        },
+        { kind: 'deleted' },
+    ] as RegionChange[])
+        test(`Makes the map over the requested region when the region is ${change.kind} during the calculation`, async ({
+            page,
+        }) => {
+            const gate = new BackendGate();
+            await gate.install(page);
+            await open(page);
+            const requested = [
+                { x: 8, y: 8 },
+                { x: 6, y: 6 },
+            ];
+            await page.evaluate(
+                (points) =>
+                    (window as any).app.activeFrame.regionSet.addRegionAsync(
+                        3,
+                        points,
+                        0,
+                        'ROI',
+                    ),
+                requested,
+            );
+            await control(page, 'region-dropdown').selectOption({
+                label: 'ROI',
+            });
+            await selectMoments(page, ['8']);
+            gate.armSent(frontendEvent.momentCalculation);
+            await clickGenerate(page);
+            await changeRegionOfHeldRequest(page, gate, change);
+
+            await expect
+                .poll(async () => (await getFrames(page)).length, {
+                    timeout: 30_000,
+                })
+                .toBe(2);
+            const map = (await getFrames(page))[1];
+            // The rectangle takes the pixels 5 to 11. The moved one would take 2 to 6.
+            expect([map.width, map.height]).toEqual([7, 7]);
+            await activate(page, map.filename);
+            // The maximum of cube.fits at (8, 8)
+            expect(await pixel(page, 3, 3, true)).toBeCloseTo(16 * 1.5, 3);
+            expect(await recordedPoints(page, map.filename)).toEqual(requested);
+        });
+
+    test('Says which moment cannot be made and why, and opens the others', async ({
+        page,
+    }) => {
+        await open(page, 'iquv.fits');
+        // The angle of linear polarization
+        const PANGLE = 17;
+        await page.evaluate((stokes) => {
+            const frame = (window as any).app.activeFrame;
+            frame.setChannels(frame.channel, stokes, true);
+        }, PANGLE);
+        await selectMoments(page, ['-1', '5', '8']);
+        await clickGenerate(page);
+        await expect(page.locator('.bp6-toast')).toContainText(
+            'Standard deviation about the mean of the spectrum: The standard deviation of polarization angles cannot be made.',
+            { timeout: 30_000 },
+        );
+        await expect
+            .poll(async () => (await getFrames(page)).map((f) => f.filename))
+            .toEqual([
+                'iquv.fits',
+                expect.stringMatching(/\.moment\.average$/),
+                expect.stringMatching(/\.moment\.maximum$/),
+            ]);
+        expect((await getFrames(page))[0].requesting).toBe(false);
+        // Q is 2 I and U is 3 I at this pixel, in each channel.
+        const angle = (Math.atan2(3, 2) / 2) * (180 / Math.PI);
+        for (const { filename } of (await getFrames(page)).slice(1)) {
+            await activate(page, filename);
+            expect(await pixel(page, 8, 8, true)).toBeCloseTo(angle, 3);
+        }
+    });
+});
+
 test.describe('Injected Failures', () => {
     test('Clears rejected request and retries', async ({ page, baseURL }) => {
         const injected = await fault(page, 'reject', baseURL!);
@@ -776,26 +868,21 @@ test.describe('Injected Failures', () => {
         const [map] = await generate(page, ['0']);
         await checkMap(page, map, '0');
     });
-    test('Recovers after a generated map fails to load', async ({
+    test('Names a moment without an image, and retries', async ({
         page,
         baseURL,
     }) => {
-        const injected = await fault(page, 'load', baseURL!);
+        await fault(page, 'partly', baseURL!);
         await open(page);
+        await selectMoments(page, ['0']);
         await clickGenerate(page);
-        await expect.poll(injected.requests).toBe(1);
+        await expect(page.locator('.bp6-toast')).toContainText(
+            'Integrated value of the spectrum: Injected moment failure',
+        );
         await expect
             .poll(async () => (await getFrames(page))[0].requesting)
             .toBe(false);
         expect(await getFrames(page)).toHaveLength(1);
-        // The malformed acknowledgment leaves the active image unset.
-        // Reopen the source through the normal file workflow before retrying.
-        await load(page);
-        // A cursor update pending when the failed load cleared the image can
-        // leave Generate disabled (see 'Enables Generate after replacing an
-        // image with a pending cursor profile'). Hover the new image so its
-        // cursor profile arrives, as a user would.
-        await page.getByTestId('viewer-div').hover();
         const [map] = await generate(page, ['0']);
         await checkMap(page, map, '0');
     });
@@ -877,7 +964,7 @@ test.describe('Injected Failures', () => {
     });
 });
 
-test.describe('Backend Cancellation and Load Failure', () => {
+test.describe('Backend Cancellation', () => {
     test.setTimeout(120000);
     test('Cancels backend calculation and retries', async ({ page }) => {
         const source = 'Gaussian_array_wide.fits';
@@ -902,25 +989,5 @@ test.describe('Backend Cancellation and Load Failure', () => {
         const [map] = await generate(page, ['0'], source);
         expect(map.width).toBeGreaterThan(16);
         expect(map.height).toBeGreaterThan(16);
-    });
-    test('Warns when generated map fails to load (injected)', async ({
-        page,
-        baseURL,
-    }) => {
-        test.fail(
-            true,
-            'Known defect: malformed generated-image acknowledgments are silently ignored instead of showing the Load file failed warning.',
-        );
-        await fault(page, 'load', baseURL!);
-        await open(page);
-        await clickGenerate(page);
-        await expect(
-            page.getByText('Load file failed.', { exact: true }),
-        ).toBeVisible();
-        await expect
-            .poll(async () => (await getFrames(page))[0].requesting)
-            .toBe(false);
-        expect(await getFrames(page)).toHaveLength(1);
-        await generate(page, ['0']);
     });
 });

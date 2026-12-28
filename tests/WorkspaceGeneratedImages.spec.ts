@@ -16,15 +16,19 @@ import {
     expectBackendStoresUserData,
     newSession,
     openWorkspace,
+    workspaceWarnings,
 } from './helpers/workspace';
-import { SavedNames, saveToBackend } from './helpers/workspaceBackend';
+import {
+    rewriteStored,
+    SavedNames,
+    saveToBackend,
+} from './helpers/workspaceBackend';
 
 // W7e: the channel and the Stokes that an image generation used, after a save and a restore.
-// A moment, PV or fitting request uses the channel and the Stokes that its source image shows when
-// the request is sent. The workspace saves neither, so a restore makes the image again from the
-// plane that the source image shows when it was saved. The fixture names each plane by the
-// amplitude of its Gaussian (see test_data/create-generation-planes.mjs). The expected failures are
-// CARTAvis/carta-frontend#3150.
+// A moment, PV or fitting request names the channel and the Stokes that it uses, and the workspace
+// saves them with the request. So a restore makes the image again from the same plane, also when the
+// source image shows another one. The fixture names each plane by the amplitude of its Gaussian (see
+// test_data/create-generation-planes.mjs).
 
 /** The fixture, as test_data/create-generation-planes.mjs writes it. */
 const generationPlanes = {
@@ -346,19 +350,6 @@ test.describe('Workspace generated images', () => {
                     },
                     expected,
                 });
-                if (!isControl) {
-                    // CARTA defect (CARTAvis/carta-frontend#3150): MomentRequest, PvRequest and
-                    // FittingRequest carry no Stokes, and FittingRequest no channel. The backend
-                    // uses the plane that the source shows, and the workspace saves neither, so a
-                    // restore makes the image from the plane of the saved source. Check that known
-                    // wrong value first, so that another failure is not taken for this defect.
-                    // Remove both when the requests carry the plane.
-                    expect(
-                        after,
-                        `the known wrong value: ${image} is made from ${label(generation.switchTo)}`,
-                    ).toBeCloseTo(generation.expected(generation.switchTo), 0);
-                    test.fail();
-                }
                 expect(
                     after,
                     `the value of ${image} after the restore (${planeOf(after, generation)})`,
@@ -369,10 +360,9 @@ test.describe('Workspace generated images', () => {
 });
 
 // W7e: the source is the middle of three images, and it still shows the plane of the moment when
-// the workspace is saved. The restore sets the plane of each image in the frontend. The frontend
-// sends the plane of an image to the backend only while the image is shown. In a single panel the
-// source is not shown after the restore, so the backend makes the moment from the plane it opened
-// the source at (CARTAvis/carta-frontend#3150).
+// the workspace is saved. The frontend sends the plane that an image shows to the backend only
+// while the image is on the screen. In a single panel the source is not on the screen after the
+// restore, so only the request itself tells the backend the plane.
 
 const middleCases = [
     {
@@ -464,19 +454,6 @@ test.describe('Workspace generated images of an image between others', () => {
                 restored: after,
                 expected,
             });
-            if (!multiPanel) {
-                // CARTA defect (CARTAvis/carta-frontend#3150): the backend makes the moment again from
-                // Stokes I, because the frontend does not send the plane of a source that is not shown.
-                // Check that known wrong value first. Remove both when the request carries the plane.
-                expect(
-                    after,
-                    `the known wrong value: ${moment} is made from Stokes I`,
-                ).toBeCloseTo(peak({ channel: 2, stokes: 0 }), 0);
-                test.fail();
-            }
-            // With multiple panels the value is right only because the plane of the shown source
-            // reaches the backend before the moment request. The backend does not keep that order, so
-            // this control is not evidence that a restore is right.
             expect(
                 after,
                 `the value of ${moment} after the restore`,
@@ -611,14 +588,6 @@ test.describe('Workspace PV preview', () => {
             restored: after,
             plane: label(from),
         });
-        // CARTA defect (CARTAvis/carta-frontend#3150): PvRequest carries no Stokes, so the backend
-        // makes the preview from the plane that the source shows. Check that known wrong value
-        // first. Remove both when the preview request carries the plane.
-        expect(
-            stokesOf(after),
-            `the known wrong value: the peak ${after} of the preview is from ${label(switchTo)}`,
-        ).toBe(switchTo.stokes);
-        test.fail();
         expect(
             stokesOf(after),
             `the Stokes of the peak ${after} of the preview after the restore`,
@@ -848,5 +817,349 @@ test.describe('Workspace moment as the spatial reference', () => {
                 ],
             });
         await saveAndRestore(page, cartaBackend.home, info, moment, FILE);
+    });
+});
+
+// Images whose source was closed before the save. The workspace names the closed images, and a
+// restore opens them only while it makes the shown images again.
+
+/** Closes images, as the user does. */
+async function closeImages(page: Page, ...names: string[]) {
+    for (const name of names)
+        await page.evaluate(async (name) => {
+            const app = (window as any).app;
+            await app.closeFile(
+                app.frames.find((f: any) => f.filename === name),
+                false,
+            );
+        }, name);
+}
+
+const openNames = async (page: Page) =>
+    (await getFrames(page)).map((f) => f.filename);
+
+/** What a workspace says of the closed images and of the requests. IDs become names. */
+function closedImagesOf(workspace: any) {
+    const names = new Map<number, string>();
+    for (const file of workspace.files)
+        names.set(file.id, file.source.filename);
+    for (const { images } of workspace.generatedImages)
+        for (const image of images) names.set(image.id, image.name);
+    return {
+        files: workspace.files.map((f: any) => ({
+            name: f.source.filename,
+            isClosed: f.closed === true,
+        })),
+        generated: workspace.generatedImages.map(
+            ({ request, images }: any) => ({
+                type: request.type,
+                source: names.get(request.sourceImageId),
+                ...(request.regionShape
+                    ? { regionOf: names.get(request.regionShape.imageId) }
+                    : {}),
+                images: images.map((i: any) => ({
+                    name: i.name,
+                    isClosed: i.closed === true,
+                })),
+            }),
+        ),
+    };
+}
+
+/**
+ * Saves the session, opens it in a new session, and checks that only the images `shown` are open.
+ * The restored session must save the same closed images again.
+ *
+ * @returns what the workspace says of the closed images.
+ */
+async function reopenWithClosedImages(
+    page: Page,
+    home: string,
+    info: TestInfo,
+    shown: string[],
+) {
+    expect(await openNames(page), 'the images before the save').toEqual(shown);
+    const name = saved.newName();
+    const { workspace } = await saveToBackend(page, name, home);
+    await attachJson(info, 'saved', {
+        files: workspace.files,
+        generatedImages: workspace.generatedImages,
+    });
+    await newSession(page);
+    expect(await openWorkspace(page, name, { fresh: false })).toBe(0);
+    expect(await openNames(page), 'the images after the restore').toEqual(
+        shown,
+    );
+    expect(await workspaceWarnings(page)).toEqual([]);
+    const again = await saveToBackend(page, saved.newName(), home);
+    expect(
+        closedImagesOf(again.workspace),
+        'the closed images that the restored session saves',
+    ).toEqual(closedImagesOf(workspace));
+    return closedImagesOf(workspace);
+}
+
+test.describe('Workspace images of closed sources', () => {
+    test.setTimeout(180_000);
+
+    for (const generation of GENERATIONS.slice(1))
+        test(`${generation.kind} is saved and made again after its source was closed`, async ({
+            page,
+            cartaBackend,
+        }, info) => {
+            await openMoments(page, FILE);
+            await showPlane(page, generation.from);
+            const image = await generation.make(page);
+            await closeImages(page, FILE);
+            const { x, y } = generation.at;
+            const made = await valueAt(page, image, x, y);
+            expect(made).toBeCloseTo(generation.expected(generation.from), 0);
+            const workspace = await reopenWithClosedImages(
+                page,
+                cartaBackend.home,
+                info,
+                [image],
+            );
+            expect(workspace).toMatchObject({
+                files: [{ name: FILE, isClosed: true }],
+                generated: [
+                    {
+                        source: FILE,
+                        images: [{ name: image, isClosed: false }],
+                    },
+                ],
+            });
+            expect(await valueAt(page, image, x, y)).toBeCloseTo(made, 2);
+        });
+
+    test('The fit of a moment image is made again after the moment image and its cube were closed', async ({
+        page,
+        cartaBackend,
+    }, info) => {
+        await openMoments(page, FILE);
+        await showPlane(page, { channel: 0, stokes: 1 });
+        const map = await moment(page);
+        await valueAt(page, map, center.x, center.y);
+        const model = await fit(page);
+        await closeImages(page, map, FILE);
+        const made = await valueAt(page, model, center.x, center.y);
+        expect(made).toBeCloseTo(peak({ channel: 2, stokes: 1 }), 0);
+        const workspace = await reopenWithClosedImages(
+            page,
+            cartaBackend.home,
+            info,
+            [model],
+        );
+        expect(workspace).toEqual({
+            files: [{ name: FILE, isClosed: true }],
+            generated: [
+                {
+                    type: 'moment',
+                    source: FILE,
+                    images: [{ name: map, isClosed: true }],
+                },
+                {
+                    type: 'fitting',
+                    source: map,
+                    images: [{ name: model, isClosed: false }],
+                },
+            ],
+        });
+        expect(await valueAt(page, model, center.x, center.y)).toBeCloseTo(
+            made,
+            2,
+        );
+    });
+
+    test('A moment image over a region of another image is made again after both images were closed', async ({
+        page,
+        cartaBackend,
+    }, info) => {
+        const [reference, source] = ['cube.fits', 'matching-cube.fits'];
+        await openMoments(page, reference);
+        await load(page, source, true);
+        await waitForTiles(page);
+        await page.evaluate(
+            async ({ reference, source }) => {
+                const app = (window as any).app;
+                const find = (name: string) =>
+                    app.frames.find((f: any) => f.filename === name);
+                await app.setSpatialReference(find(reference), false);
+                await app.setSpatialMatchingEnabled(find(source), true);
+                const region = await find(reference).regionSet.addRegionAsync(
+                    3,
+                    [
+                        { x: 9, y: 8 },
+                        { x: 6, y: 4 },
+                    ],
+                    30,
+                    'ROI',
+                );
+                await app.requestMoment(
+                    {
+                        fileId: find(source).frameInfo.fileId,
+                        // CARTA.Moment.MAX_VALUE
+                        moments: [9],
+                        regionId: region.regionId,
+                        spectralRange: { min: 0, max: 4 },
+                        mask: 0,
+                        pixelRange: { min: 0, max: 1 },
+                        keep: false,
+                        restFreq: 1e9,
+                    },
+                    find(source),
+                );
+            },
+            { reference, source },
+        );
+        const map = `${source}.moment.maximum`;
+        await expect
+            .poll(() => openNames(page), { timeout: 30_000 })
+            .toEqual([reference, source, map]);
+        await closeImages(page, reference, source);
+        const read = async () => {
+            const [{ width, height, headers }] = await getFrames(page);
+            const middle = [Math.floor(width / 2), Math.floor(height / 2)];
+            return {
+                width,
+                height,
+                place: ['CRPIX1', 'CRPIX2'].map((key) =>
+                    Number(headers.find((h) => h.name === key)?.value),
+                ),
+                value: await valueAt(page, map, middle[0], middle[1]),
+            };
+        };
+        const made = await read();
+        // The region covers a part of the 16 by 16 pixels.
+        expect(made.width).toBeLessThan(10);
+        expect(made.height).toBeLessThan(10);
+        // The last channel of the source is 32 (1 + y / 16), so the value tells the row.
+        const row = Math.floor(made.height / 2) + Math.round(8 - made.place[1]);
+        expect(made.value).toBeCloseTo(32 * (1 + row / 16), 3);
+
+        const workspace = await reopenWithClosedImages(
+            page,
+            cartaBackend.home,
+            info,
+            [map],
+        );
+        workspace.files.sort((a: any, b: any) => a.name.localeCompare(b.name));
+        expect(workspace).toEqual({
+            files: [
+                { name: reference, isClosed: true },
+                { name: source, isClosed: true },
+            ],
+            generated: [
+                {
+                    type: 'moment',
+                    source,
+                    regionOf: reference,
+                    images: [{ name: map, isClosed: false }],
+                },
+            ],
+        });
+        const restored = await read();
+        expect(restored).toEqual({
+            ...made,
+            place: made.place.map((pixel) => expect.closeTo(pixel, 6)),
+            value: expect.closeTo(made.value, 3),
+        });
+    });
+});
+
+// The coordinate moments depend on the rest frequency. A request records the one that it used.
+
+test.describe('Workspace rest frequency of moment images', () => {
+    test.setTimeout(180_000);
+
+    /** In km/s, as RADIO velocities */
+    const LIGHT = 299792.458;
+    const REQUESTED = 1.0001e9;
+    /** Moment 1 of cube.fits at a pixel: channel z is at 1e9 (1 - z / LIGHT) Hz and has the value 2^z. */
+    const meanVelocity = (restFreq: number) =>
+        [0, 1, 2, 3, 4].reduce(
+            (sum, z) =>
+                sum +
+                (2 ** z / 31) *
+                    LIGHT *
+                    (1 - (1e9 * (1 - z / LIGHT)) / restFreq),
+            0,
+        );
+
+    async function makeVelocityMap(page: Page) {
+        await openMoments(page, 'cube.fits');
+        await setRestFrequency(page, REQUESTED);
+        const [map] = await generate(page, ['1']);
+        expect(await valueAt(page, map.filename, 8, 8)).toBeCloseTo(
+            meanVelocity(REQUESTED),
+            2,
+        );
+        return map.filename;
+    }
+
+    const setRestFrequency = (page: Page, restFreq: number) =>
+        page.evaluate((restFreq) => {
+            const store = (window as any).app.frames[0].restFreqStore;
+            store.setCustomUnit('GHz');
+            store.setCustomVal(restFreq / 1e9);
+        }, restFreq);
+    const shownRestFrequency = (page: Page) =>
+        page.evaluate(
+            () => (window as any).app.frames[0].restFreqStore.restFreqInHz,
+        );
+
+    test('A moment image keeps the rest frequency of its request, after the source got another one', async ({
+        page,
+        cartaBackend,
+    }) => {
+        const map = await makeVelocityMap(page);
+        await setRestFrequency(page, 1.0005e9);
+        const name = saved.newName();
+        const { workspace } = await saveToBackend(
+            page,
+            name,
+            cartaBackend.home,
+        );
+        expect(workspace.generatedImages[0].request.restFreq).toBeCloseTo(
+            REQUESTED,
+            0,
+        );
+        await newSession(page);
+        expect(await openWorkspace(page, name, { fresh: false })).toBe(0);
+        expect(await shownRestFrequency(page)).toBeCloseTo(1.0005e9, 0);
+        expect(await valueAt(page, map, 8, 8)).toBeCloseTo(
+            meanVelocity(REQUESTED),
+            2,
+        );
+    });
+
+    test('A moment image of a workspace of version 2 uses the rest frequency of its source', async ({
+        page,
+        cartaBackend,
+    }) => {
+        const map = await makeVelocityMap(page);
+        const name = saved.newName();
+        await saveToBackend(page, name, cartaBackend.home);
+        // Version 2 does not record the rest frequency of a request.
+        rewriteStored(cartaBackend.home, name, (workspace) => {
+            workspace.workspaceVersion = 2;
+            delete workspace.generatedImages[0].request.restFreq;
+        });
+        await newSession(page);
+        expect(await openWorkspace(page, name, { fresh: false })).toBe(0);
+        expect(await valueAt(page, map, 8, 8)).toBeCloseTo(
+            meanVelocity(REQUESTED),
+            2,
+        );
+        // The next save records it.
+        const { workspace } = await saveToBackend(
+            page,
+            saved.newName(),
+            cartaBackend.home,
+        );
+        expect(workspace.generatedImages[0].request.restFreq).toBeCloseTo(
+            REQUESTED,
+            0,
+        );
     });
 });

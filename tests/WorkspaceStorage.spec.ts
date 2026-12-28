@@ -254,16 +254,16 @@ test.describe('Workspace storage', () => {
             request.put('/api/database/workspace', {
                 data: { workspaceName: 'e2e-schema', workspace },
             });
-        // A file of workspace version 2 needs its source.
+        // A file of workspace version 100 needs its source.
         const refused = await put({
-            workspaceVersion: 2,
+            workspaceVersion: 100,
             frontendVersion: '6.1.0',
             files: [{ id: 0 }],
         });
         expect(refused.status()).toBe(400);
 
         const accepted = await put({
-            workspaceVersion: 2,
+            workspaceVersion: 100,
             frontendVersion: '6.1.0',
             files: [],
         });

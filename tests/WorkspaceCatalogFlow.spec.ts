@@ -2077,7 +2077,7 @@ test.describe('Workspace Catalog Flow saved to the backend', () => {
         const onDisk = summarizeCatalogs(workspace);
         await recorder.stage('saved', { put, onDisk });
         expect(onDisk).toEqual({
-            version: 2,
+            version: 100,
             catalogs: [OTHER, LINKED],
             linked: {
                 image: 'catalog-image.fits',

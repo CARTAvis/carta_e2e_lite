@@ -8,6 +8,7 @@ import {
     renderedPixelRgb,
 } from '../../utilities';
 import path from 'node:path';
+import { icdEvent } from './icd';
 
 /** The workspace database of each page, so that `openWorkspace` can check the save of a restored session. */
 const databases = new WeakMap<Page, WorkspaceDatabase>();
@@ -542,13 +543,16 @@ export const backendEvent = {
     regionStats: 27,
     catalog: 55,
     rows: 58,
-    momentResponse: 62,
+    momentCalculationAck: icdEvent.momentCalculationAck,
 } as const;
 // What the frontend sends the backend.
 export const frontendEvent = {
+    removeRegion: 12,
     closeFile: 13,
     setStatsRequirements: 10,
-    momentRequest: 61,
+    momentCalculation: icdEvent.momentCalculation,
+    pvCalculation: icdEvent.pvCalculation,
+    fittingCalculation: icdEvent.fittingCalculation,
 } as const;
 
 /** One message through the gate, with the fields the tests read from it. */
@@ -626,6 +630,7 @@ function describeMessage(
 
 export class BackendGate {
     private event: number | undefined;
+    private sentEvent: number | undefined;
     private held: Array<() => void> = [];
     private kept = new Set<number>();
     private connections = 0;
@@ -658,11 +663,16 @@ export class BackendGate {
     arm(event: number) {
         this.event = event;
     }
+    /** Holds what the page sends with this event, so that the page can change before the backend gets it. */
+    armSent(event: number) {
+        this.sentEvent = event;
+    }
     disarm() {
         this.event = undefined;
+        this.sentEvent = undefined;
     }
     release() {
-        this.event = undefined;
+        this.disarm();
         this.held.splice(0).forEach((send) => send());
     }
     async install(page: Page) {
@@ -670,11 +680,16 @@ export class BackendGate {
             const server = socket.connectToServer();
             const connection = ++this.connections;
             socket.onMessage((message) => {
-                if (Buffer.isBuffer(message) && message.length >= 8)
+                const isMessage =
+                    Buffer.isBuffer(message) && message.length >= 8;
+                if (isMessage)
                     this.traffic.push(
                         this.describe('sent', message, connection),
                     );
-                server.send(message);
+                const send = () => server.send(message);
+                if (isMessage && message.readUInt16LE(0) === this.sentEvent)
+                    this.held.push(send);
+                else send();
             });
             server.onMessage((message) => {
                 const isMessage =

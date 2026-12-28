@@ -39,10 +39,10 @@ async function connectionFault(page: Page) {
                     Buffer.isBuffer(message) && message.length >= 8
                         ? message.readUInt16LE(0)
                         : undefined;
-                // CARTA EventType: OPEN_FILE=4, RESUME_SESSION=47, MOMENT_REQUEST=61.
+                // CARTA EventType: OPEN_FILE=4, RESUME_SESSION=47, MOMENT_CALCULATION=1002.
                 if (event === 47) resumes++;
                 if (
-                    (event === 61 && holdMoments) ||
+                    (event === 1002 && holdMoments) ||
                     (event === 4 && holdOpenFile)
                 ) {
                     held++;
