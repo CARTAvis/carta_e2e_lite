@@ -51,6 +51,7 @@ const testGroups = [
         testMatch: [
             '**/ColorBlending.spec.ts',
             '**/Matching.spec.ts',
+            '**/OutsideSky.spec.ts',
             '**/PVImage.spec.ts',
             '**/RegionFiles.spec.ts',
             '**/Regions.spec.ts',
