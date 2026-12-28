@@ -43,6 +43,7 @@ async function pickFile(
                 ({ list, directory, name }) => {
                     const files = (window as any).app?.fileBrowserStore?.[list];
                     return (
+                        !(window as any).app.fileBrowserStore.isLoadingList &&
                         files?.directory === directory &&
                         files.files?.some((file: any) => file.name === name)
                     );
@@ -54,9 +55,13 @@ async function pickFile(
     const filter = dialog.getByRole('textbox', {
         name: 'Filter by filename with fuzzy',
     });
-    await filter.fill(name);
-    await filter.press('Enter');
-    await dialog.getByText(name, { exact: true }).first().click();
+    const target = dialog.getByText(name, { exact: true }).first();
+    // A breadcrumb refresh can clear the input after the store lists the file.
+    await expect(async () => {
+        await filter.fill(name);
+        await expect(target).toBeVisible({ timeout: 1500 });
+    }).toPass({ timeout: 6000 });
+    await target.click();
     await dialog.getByRole('button', { name: action, exact: true }).click();
     if (closesDialog) await expect(dialog).toBeHidden();
 }
@@ -1569,4 +1574,24 @@ test.describe('Catalog coordinate formats', () => {
         await carta.closeWidget('catalog-overlay');
         await checkViewerAndProfiler(page, testInfo, 'streamed-coordinates');
     });
+});
+
+test('Malformed numeric comparisons cannot be applied to a catalog', async ({
+    page,
+}) => {
+    await openImage(page);
+    const catalog = await openCatalog(page, 'catalog-sky.vot');
+    const input = catalog
+        .getByTestId('filterable-table-filter-input-3')
+        .first();
+    const apply = catalog.getByTestId('catalog-filter-button');
+    for (const filter of ['1>2', '> 1 2', '>1e999']) {
+        await input.fill('>=30');
+        await expect(apply).toBeEnabled();
+        await input.fill(filter);
+        await expect(apply).toBeDisabled();
+    }
+    await input.fill('>=3e1');
+    await apply.click();
+    await expectCatalogInfo(catalog, '3 filtered entries');
 });
