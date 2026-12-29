@@ -1944,7 +1944,7 @@ test('An exported image has the selected regions, but not their handles', async 
             .locator('.region-stage canvas')
             .first()
             .evaluate((canvas) => (canvas as HTMLCanvasElement).toDataURL());
-    // A point, a line, a rectangle, an ellipse and a polygon
+    // A point, a line, a rectangle, an ellipse, a polygon and an annulus
     await page.evaluate(async () => {
         const { regionSet } = (window as any).app.activeFrame;
         const p = (x: number, y: number) => ({ x, y });
@@ -1953,12 +1953,13 @@ test('An exported image has the selected regions, but not their handles', async 
         await regionSet.addRegionAsync(3, [p(10, 4), p(4, 3)]);
         await regionSet.addRegionAsync(4, [p(11, 11), p(2, 3)]);
         await regionSet.addRegionAsync(6, [p(3, 6), p(6, 6), p(5, 9)]);
+        await regionSet.addRegionAsync(5, [p(13, 13), p(2, 2), p(1, 1)]);
     });
     // The first region is the cursor. With it no region has handles.
     await select(0);
     const without = await exported();
     const plain = await screen();
-    for (const index of [1, 2, 3, 4, 5]) {
+    for (const index of [1, 2, 3, 4, 5, 6]) {
         await select(index);
         await expect.poll(screen).not.toBe(plain);
         const withHandles = await screen();

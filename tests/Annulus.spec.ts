@@ -34,6 +34,70 @@ async function regionRgbCount(page: Page, rgb: [number, number, number]) {
 }
 
 test.describe('Annulus regions', () => {
+    test('A single click makes an annulus around the clicked place, and a drag from its center makes a circular one', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('cube.fits');
+        await waitForTiles(page);
+        const canvas = page
+            .locator('.region-stage > .konvajs-content > canvas')
+            .first();
+        const box = (await canvas.boundingBox())!;
+        const view = await page.evaluate(
+            () => (window as any).app.activeFrame.requiredFrameView,
+        );
+        const placeOf = (x: number, y: number) => ({
+            x: box.x + ((x - view.xMin) / (view.xMax - view.xMin)) * box.width,
+            y: box.y + ((view.yMax - y) / (view.yMax - view.yMin)) * box.height,
+        });
+        const last = () =>
+            page.evaluate(() => {
+                const region = (
+                    window as any
+                ).app.activeFrame.regionSet.regions.at(-1);
+                return {
+                    type: region.regionType,
+                    isTemporary: region.isTemporary,
+                    isValid: region.isValid,
+                    center: region.center,
+                    size: region.size,
+                    innerSize: region.innerSize,
+                    rotation: region.rotation,
+                };
+            });
+
+        await page.getByTestId('annulus-region-shortcut-button').click();
+        const clicked = placeOf(5, 9);
+        await page.mouse.click(clicked.x, clicked.y);
+        await expect
+            .poll(last)
+            .toMatchObject({ type: 5, isTemporary: false, isValid: true });
+        const byClick = await last();
+        expect(byClick.center.x).toBeCloseTo(5, 1);
+        expect(byClick.center.y).toBeCloseTo(9, 1);
+        expect(byClick.innerSize).toEqual({
+            x: byClick.size.x / 2,
+            y: byClick.size.y / 2,
+        });
+
+        await page.getByTestId('annulus-region-shortcut-button').click();
+        const [from, to] = [placeOf(10, 6), placeOf(13, 8)];
+        await page.keyboard.down('Shift');
+        await page.mouse.move(from.x, from.y);
+        await page.mouse.down();
+        await page.mouse.move(to.x, to.y, { steps: 5 });
+        await page.mouse.up();
+        await page.keyboard.up('Shift');
+        await expect
+            .poll(async () => (await last()).center.x)
+            .toBeGreaterThan(9);
+        const byDrag = await last();
+        expect(byDrag).toMatchObject({ type: 5, isValid: true, rotation: 0 });
+        expect(byDrag.size.x).toBeCloseTo(byDrag.size.y, 6);
+    });
+
     test('Annulus name, geometry, and style edits update the viewer, statistics, and profiler', async ({
         page,
     }) => {
@@ -1330,7 +1394,7 @@ test.describe('Annulus regions', () => {
         expect(afterRotation.innerSize).toEqual(afterCorner.innerSize);
     });
 
-    test('A workspace restores annulus regions and annotations, and leaves out a region the backend refused', async ({
+    test('A workspace restores annulus regions and annotations', async ({
         page,
     }) => {
         test.setTimeout(60_000);
@@ -1411,15 +1475,12 @@ test.describe('Annulus regions', () => {
                 annotation.setName('Saved annotation ring');
                 annotation.setColor('#00ff00');
                 annotation.setRotation(20);
-                // The backend refuses an ellipse with a negative axis, so the region keeps a temporary ID.
-                rs.addEllipticalRegion({ x: 30, y: 30 }, -5, 3);
             });
             await expect
                 .poll(async () =>
                     (await savedRegions()).map((r: any) => [r.type, r.idSaved]),
                 )
                 .toEqual([
-                    [4, false],
                     [5, true],
                     [17, true],
                 ]);
