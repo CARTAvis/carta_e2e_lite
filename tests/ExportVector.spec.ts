@@ -1435,7 +1435,8 @@ test.describe('Vector export matches the screen', () => {
             page,
             testInfo,
             'channel-map-lines',
-            () => [wholeView()],
+            // Many edges of lines on a black image, with other smoothing. Lines that are half a pixel off have a share above 0.009.
+            () => [{ ...wholeView(), maxRatio: 0.007 }],
         );
         const svg = scenes[0].exported.other.toString('utf8');
         const cells = (name: string) =>
