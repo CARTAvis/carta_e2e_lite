@@ -606,8 +606,13 @@ test('Exports an online catalog to a VOTable that opens as the same catalog with
                     { name: 'dec', datatype: 'DOUBLE', unit: 'deg' },
                     { name: 'main_id', datatype: 'CHAR' },
                     { name: 'nbref', datatype: 'INT' },
+                    { name: 'source_id', datatype: 'LONG' },
                 ],
-                data: rows,
+                // The largest signed 64-bit integer rounds up to 2^63 in JSON.
+                data: rows.map((row) => [
+                    ...row,
+                    Number('9223372036854775807'),
+                ]),
             }),
         });
     });
@@ -663,9 +668,13 @@ test('Exports an online catalog to a VOTable that opens as the same catalog with
             'dec',
             'main_id',
             'nbref',
+            'source_id',
             'RA_HMS',
             'DEC_DMS',
         ]);
+        const xml = await readFile((await all.file.path())!, 'utf8');
+        expect(xml).toContain('<FIELD name="source_id" datatype="char"');
+        expect(xml).toContain('<TD>9223372036854775808</TD>');
         expect(all.ras).toEqual(rows.map((row) => row[0]));
         await all.file.saveAs(path.join(root, 'exported.vot'));
 
@@ -706,7 +715,7 @@ test('Exports an online catalog to a VOTable that opens as the same catalog with
         await page.evaluate(() => {
             const store = (window as any).app.catalogStore;
             const id = store.activeCatalogFiles[0];
-            for (const name of ['main_id', 'nbref'])
+            for (const name of ['main_id', 'nbref', 'source_id'])
                 store.getCatalogDisplayStore(id).setColumnDisplayed(name, true);
         });
         const imported = () =>
@@ -734,6 +743,7 @@ test('Exports an online catalog to a VOTable that opens as the same catalog with
                     dec: column('dec').data,
                     main_id: column('main_id').data,
                     nbref: column('nbref').data,
+                    source_id: column('source_id').data,
                 };
             });
         await expect.poll(imported).toEqual({
@@ -746,6 +756,7 @@ test('Exports an online catalog to a VOTable that opens as the same catalog with
             dec: rows.map((row) => row[1]),
             main_id: rows.map((row) => row[2]),
             nbref: rows.map((row) => row[3] ?? 'missing'),
+            source_id: rows.map(() => '9223372036854775808'),
         });
 
         await expect(
