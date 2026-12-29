@@ -1,6 +1,6 @@
 # Workspace snapshot test plan
 
-**Source:** [`tests/WorkspaceSnapshot.spec.ts`](../tests/WorkspaceSnapshot.spec.ts) · **Cases:** 39 · **Project:** `test-group2`
+**Source:** [`tests/WorkspaceSnapshot.spec.ts`](../tests/WorkspaceSnapshot.spec.ts) · **Cases:** 40 · **Project:** `test-group2`
 
 Session state that a workspace keeps besides images, regions and catalogs: widget, dialog, toolbar and panel settings, online query forms and generated previews.
 
@@ -55,3 +55,9 @@ Session state that a workspace keeps besides images, regions and catalogs: widge
 |   36 | Workspace of version 1                       | Change a saved workspace to version 1 by keeping only the fields that version 1 has. Change the session: the WCS title, the numbers, the layout, the log level, the frozen cursor, the spectral matching type, the settings tab, a floating Log widget, the frame rate, the toolbar and the Contour dialog. Open the old workspace over this session. Each of these goes back to its preference or default value, such as no title, the Pan and Zoom tab and frame rate 5, and the images are the saved ones. |
 |   37 | Workspace in the URL                         | Set the frozen cursor and the spectral matching type unlike the preferences, and save. Start CARTA again with the workspace in the URL. Both settings are the saved ones.                                                                                                                                                                                                                                                                                                                                     |
 |   38 | Save Workspace list follows the session      | Add a region and give it an ID below 0, as a region has while the user draws it, then open Save Workspace: the dialog lists one item it cannot save. Delete the region while the dialog stays open. The list is empty and the button reads Save.                                                                                                                                                                                                                                                              |
+
+## Fixes of reported bugs
+
+| Case                                                                          | Action                                                                      | Expected result                                                                             |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Restores a changed rest frequency, and the channels of the velocities with it | Change the rest frequency of `conv-vrad.fits`, save and open the workspace. | The rest frequency is back, and each velocity belongs to its channel (carta-frontend#3147). |

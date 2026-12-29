@@ -1,6 +1,6 @@
 # Matching test plan
 
-**Source:** [`tests/Matching.spec.ts`](../tests/Matching.spec.ts) · **Cases:** 17
+**Source:** [`tests/Matching.spec.ts`](../tests/Matching.spec.ts) · **Cases:** 18
 
 Spatial matching of wide-field and rotated images, and what follows a matched image: cursor info, catalog and vector overlays, region rendering, region files, region inheritance, moments and PV images.
 
@@ -50,3 +50,9 @@ npm test -- --project=test-group3 tests/Matching.spec.ts
 - Pixel-coordinate region files are always read in the reference image's grid, even with a matched image active. Confirm that this is intended.
 - New moment maps are matched automatically only when the source is the spatial reference.
 - Slanted PV cuts and widths above 1 average along the wrong axis; this is the `LineBoxRegions.cc:118` defect tracked in LineProfiles, so these PV tests use axis-aligned cuts (or check only geometry) with width 1.
+
+## Fixes of reported bugs
+
+| Case                                                                         | Action                                                  | Expected result                                                                                    |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| An image whose pixels are not square is not matched, and the message says so | Match a copy of `cube.fits` whose pixels are 1 % wider. | The image is not matched, and the message names the image whose pixels are not square (carta#170). |

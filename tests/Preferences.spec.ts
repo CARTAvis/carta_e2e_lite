@@ -1781,3 +1781,48 @@ preferencesTest.describe('Preferences', () => {
         },
     );
 });
+
+preferencesTest(
+    'The new stable release and the new beta release are shown until the user has seen them',
+    async ({ page, saved }) => {
+        const release = (tag: string, day: number) => ({
+            tag_name: tag,
+            published_at: new Date(Date.UTC(2099, 0, day)).toISOString(),
+        });
+        const releases = [release('v99.1.0-beta.1', 2), release('v99.0.0', 1)];
+        await page.route('https://api.github.com/**', (route) =>
+            route.fulfill({
+                json: releases,
+                headers: { 'access-control-allow-origin': '*' },
+            }),
+        );
+        Object.assign(saved, {
+            telemetryMode: 'none',
+            telemetryConsentShown: true,
+            checkNewRelease: true,
+        });
+        const message = page.locator('.new-release');
+        const openMessage = async () => {
+            await page.goto('/');
+            await page
+                .locator('.root-menu button')
+                .filter({ has: page.locator('[data-icon="envelope"]') })
+                .click();
+        };
+        await openMessage();
+        await expect(message).toContainText(
+            'A new release and a new beta release are available!',
+        );
+        await expect(message).toContainText('New release: v99.0.0');
+        await expect(message).toContainText('New beta release: v99.1.0-beta.1');
+        await message.getByRole('button', { name: 'OK' }).click();
+        await expect.poll(() => saved.latestRelease).toBe('v99.1.0-beta.1');
+
+        // A stable release with a lower number than the beta release that the user knows
+        releases.unshift(release('v99.0.1', 3));
+        await openMessage();
+        await expect(message).toContainText('A new release is available!');
+        await expect(message).toContainText('New release: v99.0.1');
+        await expect(message).not.toContainText('beta');
+    },
+);
