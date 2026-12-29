@@ -515,6 +515,87 @@ test.describe('Panels of the channel map', () => {
         expect((await panels(page)).length).toBeGreaterThan(0);
     }
 
+    test('Shows every nth channel, asks for no channel between them, and goes from panel to panel', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('iquv.fits');
+        await page.evaluate(() => {
+            const { app } = window as any;
+            app.preferenceStore.preferences.set('pixelGridVisible', false);
+            const { renderConfig } = app.activeFrame;
+            renderConfig.setColorMap('gray');
+            renderConfig.setScaling(0);
+            renderConfig.setCustomScale(0, 128);
+            app.channelMapStore.setNumRows(1);
+        });
+        await carta.selectMenuItem('Widgets', 'Channel Map Control');
+        await toggle(page, 'Enable channel map mode');
+        await toggle(page, 'Show channel string');
+        const step = widget(page).getByRole('spinbutton', {
+            name: 'Channel step',
+        });
+        await expect(step).toHaveValue('1');
+        await expect(labels(page)).toHaveText(['0', '1']);
+        await expectPanels(page, 'of consecutive channels');
+
+        await setNumber(step, 3);
+        await expect(labels(page)).toHaveText(['0', '3']);
+        await expectPanels(page, 'of every third channel');
+        await waitForChannelTiles(page, [0, 3]);
+        expect(
+            (await channelTiles(page, [2])).map(({ cached }) => cached),
+        ).toEqual([false]);
+
+        // The image goes to the channel of the next panel, and the map stays where it is.
+        await page.getByText('Animator', { exact: true }).first().click();
+        const channel = () =>
+            page.evaluate(
+                () => (window as any).app.activeFrame.requiredChannel,
+            );
+        await page.getByTestId('animator-next-button').click();
+        await expect.poll(channel).toBe(3);
+        await page.getByTestId('animator-previous-button').click();
+        await expect.poll(channel).toBe(0);
+        const modifier = await page.evaluate(() =>
+            (window as any).app.modifierString.replace(/[\s+]/g, ''),
+        );
+        const key = { alt: 'Alt', ctrl: 'Control', cmd: 'Meta' }[
+            modifier as string
+        ];
+        await page.keyboard.press(`${key ?? 'Alt'}+ArrowUp`);
+        await expect.poll(channel).toBe(3);
+        await expect(labels(page)).toHaveText(['0', '3']);
+
+        // The image has channels 0 to 4.
+        await setNumber(step, 9);
+        await expect(labels(page)).toHaveText(['0', '3']);
+        await setNumber(step, 2);
+        await expect(labels(page)).toHaveText(['0', '2']);
+        const buttons = widget(page).locator(
+            '.channel-map-channel-control-buttons button',
+        );
+        await buttons.nth(3).click(); // next page
+        await expect(labels(page)).toHaveText(['4']);
+        await expectPanels(page, 'of the last page');
+        await buttons.nth(1).click(); // previous channel
+        await expect(labels(page)).toHaveText(['2', '4']);
+        await buttons.nth(0).click(); // previous page
+        await expect(labels(page)).toHaveText(['0', '2']);
+        await expectPanels(page, 'of the first page');
+
+        // A step is only for the map.
+        expect(
+            await page.evaluate(() => (window as any).app.animatorStore.step),
+        ).toBe(1);
+        await toggle(page, 'Enable channel map mode');
+        await expect(labels(page)).toHaveCount(0);
+        const before = await channel();
+        await page.getByTestId('animator-next-button').click();
+        await expect.poll(channel).toBe(before + 1);
+    });
+
     test('No panel stays empty after scrolling, zooming, another channel, another Stokes, and closing and opening the map', async ({
         page,
     }) => {
