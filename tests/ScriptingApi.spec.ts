@@ -16,16 +16,23 @@ const call = (page: Page, method: string, ...args: unknown[]) =>
         { method, args },
     );
 
-async function openImage(page: Page) {
+async function openImage(
+    page: Page,
+    file = 'catalog-image.fits',
+    directory = catalogs,
+) {
     await new PlaywrightDevPage(page).goto();
     await page.waitForFunction(
         () => (window as any).app?.backendService.connectionStatus === 2,
     );
-    return page.evaluate(async (directory) => {
-        const app = (window as any).app;
-        const frame = await app.openFile(directory, 'catalog-image.fits');
-        return frame.frameInfo.fileId as number;
-    }, catalogs);
+    return page.evaluate(
+        async ({ directory, file }) => {
+            const app = (window as any).app;
+            const frame = await app.openFile(directory, file);
+            return frame.frameInfo.fileId as number;
+        },
+        { directory, file },
+    );
 }
 
 /** Counts the pixels of the image viewer that are about the color. */
@@ -197,5 +204,112 @@ test.describe('Scripting API', () => {
             expect.objectContaining({ type: 'stats', place: 'floating' }),
         );
         await expect(page.getByText('NumPixels')).toBeVisible();
+    });
+
+    test('Makes a PV image along a line that the script draws, and removes the line', async ({
+        page,
+    }) => {
+        // The color of a new region.
+        const regionColor = [46, 230, 214];
+        const fileId = await openImage(
+            page,
+            'pv-matched-cube.fits',
+            fixtureBrowserPath,
+        );
+        expect(await countPixels(page, regionColor)).toBe(0);
+        const line = {
+            type: 'line',
+            name: 'cut',
+            points: [
+                { x: 10, y: 20 },
+                { x: 90, y: 80 },
+            ],
+        };
+        const region = await call(page, 'addRegion', fileId, line);
+        expect(region).toEqual({
+            ...line,
+            fileId,
+            regionId: expect.any(Number),
+        });
+        const job = await call(
+            page,
+            'startPv',
+            fileId,
+            { regionId: region.regionId },
+            { waitMs: 10000 },
+        );
+        expect(job).toMatchObject({ status: 'done' });
+        expect(job.result.images).toHaveLength(1);
+
+        await page.evaluate((fileId) => {
+            const app = (window as any).app;
+            app.updateActiveImageByFrame(app.getFrame(fileId));
+        }, fileId);
+        await expect
+            .poll(() => countPixels(page, regionColor))
+            .toBeGreaterThan(50);
+        // The coordinate is too large for the message to the backend, which refuses the region.
+        expect(
+            await call(page, 'addRegion', fileId, {
+                type: 'point',
+                center: { x: 1e300, y: 1 },
+            }),
+        ).toContain('[request_failed]');
+        expect(await call(page, 'listRegions', fileId)).toEqual([region]);
+
+        await call(page, 'removeRegion', fileId, region.regionId);
+        await expect.poll(() => countPixels(page, regionColor)).toBe(0);
+        expect(await call(page, 'listRegions', fileId)).toEqual([]);
+        expect(
+            await call(page, 'startPv', fileId, { regionId: region.regionId }),
+        ).toContain('[unsupported_region]');
+    });
+
+    test('Draws an ellipse on the spatial reference of a matched cube', async ({
+        page,
+    }) => {
+        const cubeId = await openImage(
+            page,
+            'pv-matched-cube.fits',
+            fixtureBrowserPath,
+        );
+        const referenceId = await page.evaluate(
+            async ({ directory, cubeId }) => {
+                const app = (window as any).app;
+                const reference = await app.appendFile(
+                    directory,
+                    'pv-matched-reference.fits',
+                );
+                await app.setSpatialReference(reference, false);
+                await app.setSpatialMatchingEnabled(app.getFrame(cubeId), true);
+                return reference.frameInfo.fileId as number;
+            },
+            { directory: fixtureBrowserPath, cubeId },
+        );
+        const ellipse = {
+            type: 'ellipse',
+            name: '',
+            center: { x: 325, y: 325 },
+            semiAxes: { x: 20, y: 4 },
+            rotation: 0,
+        };
+        const region = await call(page, 'addRegion', cubeId, ellipse);
+        expect(region).toMatchObject({ ...ellipse, fileId: referenceId });
+        for (const fileId of [cubeId, referenceId])
+            expect(await call(page, 'listRegions', fileId)).toEqual([region]);
+
+        // Pixel x of the cube is pixel 300 + x / 2 of the reference, and has the value x. The
+        // ellipse covers x 10 to 90. With the semi-axes swapped, it would cover 42 to 58.
+        const job = await call(
+            page,
+            'startRegionStatistics',
+            cubeId,
+            region.regionId,
+            {},
+            { waitMs: 10000 },
+        );
+        expect(job).toMatchObject({ status: 'done' });
+        expect(Math.abs(job.result.values.Min - 10)).toBeLessThan(4);
+        expect(Math.abs(job.result.values.Max - 90)).toBeLessThan(4);
     });
 });
