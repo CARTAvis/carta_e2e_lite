@@ -1,5 +1,10 @@
 import { expect, test, type Locator, type Page } from '../fixtures';
-import { LayoutName, PlaywrightDevPage, pixel } from '../utilities';
+import {
+    clickClearOfTooltip,
+    LayoutName,
+    PlaywrightDevPage,
+    pixel,
+} from '../utilities';
 
 test.describe.configure({ mode: 'default' });
 
@@ -674,7 +679,9 @@ test.describe('Layout', () => {
             const saveRow = layoutTable.getByRole('row').first();
             await saveRow.getByPlaceholder('New layout name').fill(name);
             await saveRow.locator('.bp6-control-indicator').click();
-            await saveRow.getByRole('button', { name: 'Save' }).click();
+            await clickClearOfTooltip(
+                saveRow.getByRole('button', { name: 'Save' }),
+            );
             await expect
                 .poll(() =>
                     page.evaluate(
@@ -902,7 +909,9 @@ test.describe('Layout', () => {
         const saveRow = table.getByRole('row').first();
         await saveRow.getByPlaceholder('New layout name').fill(name);
         await saveRow.locator('.bp6-control-indicator').click();
-        await saveRow.getByRole('button', { name: 'Save' }).click();
+        await clickClearOfTooltip(
+            saveRow.getByRole('button', { name: 'Save' }),
+        );
         const row = table.getByRole('row').filter({ hasText: name });
         await expect(row).toBeVisible();
         await dynamicTab.click();
@@ -959,7 +968,9 @@ test.describe('Layout', () => {
         const saveDynamicLayout = async (layoutName: string) => {
             await name.fill(layoutName);
             await saveRow.locator('.bp6-control-indicator').click();
-            await saveRow.getByRole('button', { name: 'Save' }).click();
+            await clickClearOfTooltip(
+                saveRow.getByRole('button', { name: 'Save' }),
+            );
         };
         const alert = page.getByRole('alertdialog');
         const closeSaveError = async () => {

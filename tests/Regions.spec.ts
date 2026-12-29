@@ -2,6 +2,7 @@ import { expect, test, type Page } from '../fixtures';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import {
+    clickClearOfTooltip,
     expectSettledScreenshot,
     fixtureBrowserPath,
     PlaywrightDevPage,
@@ -535,7 +536,7 @@ test.describe('Regions', () => {
         await expect.poll(() => state(1)).toMatchObject({ opacity: 0 });
         await first.locator('.cell').nth(1).click();
         await expect.poll(() => state(1)).toMatchObject({ opacity: 1 });
-        await second.locator('.cell').nth(0).click();
+        await clickClearOfTooltip(second.locator('.cell').nth(0));
         await expect.poll(() => state(2)).toMatchObject({ locked: true });
         await second.locator('.cell').nth(0).click();
         await expect.poll(() => state(2)).toMatchObject({ locked: false });

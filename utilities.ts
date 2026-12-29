@@ -1383,6 +1383,14 @@ export async function waitForOverlayOpen(overlay: Locator) {
     await expect(overlay).toHaveClass(/bp6-overlay-(appear|enter)-done/);
 }
 
+/** Clicks what the tooltip of the last clicked element can cover. */
+export async function clickClearOfTooltip(target: Locator) {
+    const page = target.page();
+    await page.mouse.move(0, 0);
+    await expect(page.locator('.bp6-tooltip')).toHaveCount(0);
+    await target.click();
+}
+
 /**
  * Filters the files of the file browser by the start of their names, and waits for the filtered
  * list. The file browser drops a selection that was made before.

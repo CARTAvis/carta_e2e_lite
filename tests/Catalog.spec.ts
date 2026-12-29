@@ -7,6 +7,7 @@ import {
     type TestInfo,
 } from '../fixtures';
 import {
+    clickClearOfTooltip,
     fixtureBrowserPath,
     LayoutName,
     PlaywrightDevPage,
@@ -275,7 +276,7 @@ async function plotChart(
     catalog: Locator,
     type: 'histogram' | 'scatter',
 ) {
-    await catalog.getByTestId('catalog-plot-button').click();
+    await clickClearOfTooltip(catalog.getByTestId('catalog-plot-button'));
     await expect(
         page.getByTestId(`catalog-${type}-plot`).locator('canvas').first(),
     ).toBeVisible();
@@ -301,15 +302,16 @@ async function checkPlotToolbar(
     if (type === 'scatter') {
         for (const name of ['Lasso select', 'Zoom', 'Box select']) {
             const button = toolbar.getByRole('button', { name, exact: true });
-            await button.click();
+            await clickClearOfTooltip(button);
             await expect(button).toHaveClass(/bp6-active/);
         }
     }
     const imageDownload = page.waitForEvent('download');
-    await toolbar
-        .locator('a')
-        .filter({ has: page.locator('[data-icon="floppy-disk"]') })
-        .click();
+    await clickClearOfTooltip(
+        toolbar
+            .locator('a')
+            .filter({ has: page.locator('[data-icon="floppy-disk"]') }),
+    );
     const image = await imageDownload;
     const content =
         type === 'histogram' ? 'histogram-Flux' : 'scatter-Flux-Size';

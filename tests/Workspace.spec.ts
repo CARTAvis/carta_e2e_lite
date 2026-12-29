@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '../fixtures';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
+    clickClearOfTooltip,
     activate,
     control as momentControl,
     generate,
@@ -6099,7 +6100,7 @@ blend.addSelectedFrame(app.frames[1]);
                     );
                 await hide(2).click();
                 await hide(2).click();
-                await hide(3).click();
+                await clickClearOfTooltip(hide(3));
                 await expect
                     .poll(async () => (await imageSettings(page))[0].regions)
                     .toEqual([0, 0.5, 1]);

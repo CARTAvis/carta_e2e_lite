@@ -6,7 +6,7 @@ import {
     type Locator,
     type Page,
 } from '../fixtures';
-import { pixel, PlaywrightDevPage } from '../utilities';
+import { clickClearOfTooltip, pixel, PlaywrightDevPage } from '../utilities';
 
 const stokesFiles = [
     'stokes.I.fits',
@@ -516,14 +516,12 @@ test.describe('Stokes Hypercube', () => {
             .locator('.plot-type-selector .bp6-button')
             .nth(0)
             .click();
-        await linePanel
-            .locator('.plot-type-selector .bp6-button')
-            .nth(1)
-            .click();
-        await linePanel
-            .locator('.plot-type-selector .bp6-button')
-            .nth(2)
-            .click();
+        await clickClearOfTooltip(
+            linePanel.locator('.plot-type-selector .bp6-button').nth(1),
+        );
+        await clickClearOfTooltip(
+            linePanel.locator('.plot-type-selector .bp6-button').nth(2),
+        );
         await linePanel.getByPlaceholder('Point size').fill('3');
 
         // Scatter plot styling: colormap, inversion, symbols, transparency, and axes.

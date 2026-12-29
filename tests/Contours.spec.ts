@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import type { TestInfo } from '@playwright/test';
 import { expect, test, type Page } from '../fixtures';
-import { PlaywrightDevPage } from '../utilities';
+import { clickClearOfTooltip, PlaywrightDevPage } from '../utilities';
 
 const dialog = (page: Page) => page.getByTestId('contour-dialog');
 const tags = (page: Page) =>
@@ -714,9 +714,9 @@ test.describe('Contours', () => {
             active: 'cube.fits',
             source: 'matching-cube.fits',
         });
-        await dialog(page)
-            .getByTestId('contour-dailog-styling-tab-title')
-            .click();
+        await clickClearOfTooltip(
+            dialog(page).getByTestId('contour-dailog-styling-tab-title'),
+        );
         await dialog(page).locator('.color-swatch-button').click();
         await page.getByTitle('#FFFFFF').click();
         await page.keyboard.press('Escape');
