@@ -773,7 +773,7 @@ test.describe('Popout Viewer', () => {
         await popup.mouse.move(hover.x, hover.y);
         // cubeValue(8, 8, 1) = 3.
         await expect(popup.getByTestId('viewer-cursor-info-bar')).toContainText(
-            /Image:\s\(8,\s8\);\sValue:\s+3\.0\sK\s.*Velocity:\s1\.0000\skm\/s/,
+            /Image:\s\(8,\s8\);\sValue:\s+3\sK\s.*Velocity:\s1\.0000\skm\/s/,
         );
 
         // A workspace cannot be saved while the viewer is popped out.

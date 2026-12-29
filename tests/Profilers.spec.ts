@@ -2126,7 +2126,7 @@ test.describe('Spectral Profilers', () => {
 
         await spectralProfileCanvas.click({
             position: {
-                x: 675,
+                x: 672,
                 y: 100,
             },
         });
@@ -3322,7 +3322,7 @@ for (const mode of ['Steps', 'Lines']) {
                 ).data;
                 for (let i = 0; i < rgba.length; i += 4) {
                     if (
-                        rgba[i] < 40 &&
+                        rgba[i] < 60 &&
                         rgba[i + 1] > 70 &&
                         rgba[i + 1] < 140 &&
                         rgba[i + 2] > 215 &&

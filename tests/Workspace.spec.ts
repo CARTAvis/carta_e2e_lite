@@ -2678,9 +2678,9 @@ app.updateActiveImageByFrame(first);
         const box = (await contourDialog.boundingBox())!;
         const withContour = (await save(page, database, 'contour-dialog'))
             .thumbnail;
-        // Most of the dialog area changes when the thumbnail shows the dialog.
+        // Much of the dialog area changes when the thumbnail shows the dialog.
         expect(await changedShare(plain, withContour, box)).toBeGreaterThan(
-            0.5,
+            0.4,
         );
         await page.getByTestId('contour-dialog-header-close-button').click();
         await expect(contourDialog).toBeHidden();

@@ -1402,8 +1402,11 @@ test.describe('Image Viewer', () => {
         );
 
         await page.getByTestId('overlay-coordinate-button').click();
-        await expect(page.getByText('WCSFK5FK4GALECLICRSIMGOffset'))
-            .toMatchAriaSnapshot(`
+        await expect(
+            page.getByText(
+                'WCSFK5FK4GALECLICRSIMGFormatDegreesSexagesimalOffset',
+            ),
+        ).toMatchAriaSnapshot(`
           - menu:
             - menuitem "WCS"
             - menuitem "FK5"
@@ -1412,6 +1415,10 @@ test.describe('Image Viewer', () => {
             - menuitem "ECL"
             - menuitem "ICRS"
             - menuitem "IMG"
+            - separator:
+              - heading "Format" [level=6]
+            - menuitem "Degrees"
+            - menuitem "Sexagesimal"
             - checkbox "Offset"
             - text: Offset
         `);
