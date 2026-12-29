@@ -250,6 +250,7 @@ await import('./create-profiles.mjs');
 await import('./create-generation-planes.mjs');
 await import('./create-polarization-means.mjs');
 await import('./create-broken-channel.mjs');
+await import('./create-clip-rules.mjs');
 await import('./create-pv-matched.mjs');
 await import('./create-contour-dashes.mjs');
 await import('./create-64bit.mjs');
