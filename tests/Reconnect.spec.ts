@@ -131,6 +131,30 @@ async function closeImage(page: Page, name: string) {
     await expect.poll(() => names(page)).not.toContain(name);
 }
 
+/** The question about what a reconnect could not restore. */
+const recoveryDialog = (page: Page) =>
+    page.locator('.workspace-restore-dialog');
+
+/** Chooses a file for the item of the question after a reconnect. */
+async function chooseInBrowser(page: Page, name: string, folder: string) {
+    await recoveryDialog(page)
+        .getByTestId('workspace-recovery-repoint-button')
+        .click();
+    // The question would cover the file browser.
+    await expect(recoveryDialog(page)).toBeHidden();
+    const browser = page.getByTestId('file-browser-dialog');
+    await browser.locator('.edit-path-button').click();
+    const directory = browser.getByPlaceholder(
+        'Input directory path with respect to the top level folder',
+    );
+    await directory.fill(folder);
+    await directory.press('Enter');
+    await browser.getByText(name, { exact: true }).first().click();
+    await browser.getByTestId('file-browser-choose-button').click();
+    await expect(browser).toBeHidden();
+    await expect(recoveryDialog(page)).toBeVisible();
+}
+
 /** What the log says of the network, such as what a reconnect could not restore. */
 const networkWarnings = (page: Page) =>
     page.evaluate(() =>
@@ -440,11 +464,24 @@ test.describe('Restore of the session after a reconnect', () => {
         }
     });
 
-    test('A file that is gone takes only the images that were made from it', async ({
-        page,
-    }) => {
-        const folder = mkdtempSync(path.join(fixtureFolder, 'reconnect-'));
-        try {
+    test.describe('A file that is gone', () => {
+        let folder: string;
+        test.beforeEach(() => {
+            folder = mkdtempSync(path.join(fixtureFolder, 'reconnect-'));
+        });
+        test.afterEach(() => rmSync(folder, { recursive: true, force: true }));
+
+        const map = 'iquv.fits.moment.maximum';
+        const goneMap = 'gone.fits.moment.maximum';
+        const recoveryItem = (page: Page) =>
+            recoveryDialog(page).getByTestId('workspace-recovery-item');
+        const continueButton = (page: Page) =>
+            recoveryDialog(page).getByTestId(
+                'workspace-recovery-continue-button',
+            );
+
+        /** Opens two files with a moment image of each, and deletes one file while the connection is lost. */
+        async function loseFile(page: Page) {
             copyFileSync(
                 path.join(fixtureFolder, 'cube.fits'),
                 path.join(folder, 'gone.fits'),
@@ -453,42 +490,99 @@ test.describe('Restore of the session after a reconnect', () => {
             await load(page, 'gone.fits', true, folder);
             await makeMoments(page, 'gone.fits', [MAXIMUM]);
             await makeMoments(page, 'iquv.fits', [MAXIMUM]);
-            const gone = (await idsAndNames(page))[1];
-            const map = 'iquv.fits.moment.maximum';
-            const value = await freshValueAt(page, link, map, 8, 8);
-
             link.disconnect();
             await expect(retryAlert(page)).toBeVisible();
             rmSync(path.join(folder, 'gone.fits'));
             await retry(page);
-            await restored(page, link);
-            // One message for all, which names the image and the one that was made from it
-            await expect(retryAlert(page)).toHaveCount(1);
-            await expect(retryAlert(page)).toContainText(
-                /Could not restore after the reconnect: gone\.fits \([^)]+\), gone\.fits\.moment\.maximum \(gone\.fits is missing\)\. Images that were made from others are closed\./,
+            await expect(recoveryItem(page)).toHaveCount(1);
+            await expect(recoveryItem(page)).toContainText(
+                'The image gone.fits',
             );
-            await retryAlert(page)
-                .getByRole('button', { name: 'OK', exact: true })
-                .click();
-            await expect(retryAlert(page)).toHaveCount(0);
-            expect(await networkWarnings(page)).toHaveLength(1);
-            // The image itself stays
-            expect(await names(page)).toEqual(['iquv.fits', 'gone.fits', map]);
-            expect((await idsAndNames(page))[1]).toEqual(gone);
+            await expect(continueButton(page)).toHaveAttribute(
+                'aria-disabled',
+                'true',
+            );
+        }
 
-            // All others work, and no request names the image that is missing.
+        test('closes with the image that was made from it when the user skips it', async ({
+            page,
+        }) => {
+            await loseFile(page);
+            await recoveryItem(page)
+                .getByTestId('workspace-recovery-skip-button')
+                .click();
+            await expect(
+                recoveryItem(page).getByTestId('workspace-recovery-dependents'),
+            ).toHaveText(`Skipping it also closes ${goneMap}.`);
+            await continueButton(page).click();
+            await restored(page, link);
+            await expect(recoveryDialog(page)).toBeHidden();
+            await expect(retryAlert(page)).toHaveCount(0);
+            expect(await networkWarnings(page)).toEqual([]);
+            expect(await names(page)).toEqual(['iquv.fits', map]);
+
             await setChannel(page, 2);
             expect(await freshValueAt(page, link, 'iquv.fits', 8, 8)).toBe(6);
-            expect(await freshValueAt(page, link, map, 8, 8)).toBe(value);
-            const planes = link
-                .sentNow(isEvent(icdEvent.setImageView))
-                .map((message) => decodeMessage(message).int(1));
-            expect(planes.length).toBeGreaterThan(0);
-            expect(planes).not.toContain(gone.id);
-            await closeImage(page, 'gone.fits');
-        } finally {
-            rmSync(folder, { recursive: true, force: true });
-        }
+            expect(await freshValueAt(page, link, map, 8, 8)).toBe(24);
+        });
+
+        test('can be opened again, or from a new place, with what was made from it', async ({
+            page,
+        }) => {
+            await loseFile(page);
+            const before = await idsAndNames(page);
+            // The file is still not there, so the same question comes again.
+            await recoveryItem(page)
+                .getByTestId('workspace-recovery-retry-button')
+                .click();
+            await continueButton(page).click();
+            await expect(continueButton(page)).toHaveAttribute(
+                'aria-disabled',
+                'true',
+            );
+
+            // A file of another size is refused.
+            const newFolder = `${fixtureBrowserPath}/${path.basename(folder)}`;
+            for (const [source, name] of [
+                ['blend-red.fits', 'small.fits'],
+                ['cube.fits', 'moved.fits'],
+            ])
+                copyFileSync(
+                    path.join(fixtureFolder, source),
+                    path.join(folder, name),
+                );
+            await chooseInBrowser(page, 'small.fits', newFolder);
+            await continueButton(page).click();
+            await expect(recoveryItem(page)).toContainText(
+                'small.fits has another size',
+            );
+
+            await chooseInBrowser(page, 'moved.fits', newFolder);
+            await expect(
+                recoveryItem(page).getByTestId('workspace-recovery-location'),
+            ).toContainText('Opens moved.fits');
+            await continueButton(page).click();
+            await restored(page, link);
+            await expect(recoveryDialog(page)).toBeHidden();
+            // The image keeps its ID and takes the name of its file.
+            expect(await idsAndNames(page)).toEqual(
+                before.map(({ id, filename }) => ({
+                    id,
+                    filename:
+                        filename === 'gone.fits' ? 'moved.fits' : filename,
+                })),
+            );
+            expect(await freshValueAt(page, link, 'moved.fits', 8, 8)).toBe(
+                1.5,
+            );
+            expect(await freshValueAt(page, link, goneMap, 8, 8)).toBe(24);
+
+            // The next reconnect opens the new file without a question.
+            await reconnect(page, link);
+            expect(await freshValueAt(page, link, 'moved.fits', 8, 8)).toBe(
+                1.5,
+            );
+        });
     });
 
     test('A cancel keeps what is there, and stops and closes the rest', async ({
