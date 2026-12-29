@@ -9,6 +9,10 @@ const files = (page: Page) =>
 /** Opens an image, changes the session, and waits until the browser has a copy with the changes. */
 async function makeSession(page: Page, name: string, channel: number) {
     await open(page, name);
+    // The other tests do not want the last session.
+    await page.evaluate(() =>
+        (window as any).app.preferenceStore.setPreference('lastSession', 'ask'),
+    );
     await page.evaluate((channel) => {
         const { activeFrame } = (window as any).app;
         activeFrame.setChannels(channel, 0, true);
@@ -71,6 +75,9 @@ async function openWindow(context: BrowserContext, url: string) {
 const dialog = (page: Page) => page.getByTestId('last-session-dialog');
 
 test.describe('The last session', () => {
+    // A copy of a session comes every 5 s, and some tests open several windows.
+    test.setTimeout(90_000);
+
     test('A page that is loaded again starts empty, and its notice brings the session back', async ({
         page,
     }) => {

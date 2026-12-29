@@ -1181,6 +1181,8 @@ export class PlaywrightDevPage {
                 ['imagePanelRows', 2],
                 ['pixelGridVisible', false],
                 ['imageMultiPanelEnabled', true],
+                // As in goto()
+                ['lastSession', 'never'],
             ];
             for (const [key, value] of preferences) {
                 if (!(await app.preferenceStore.setPreference(key, value))) {
