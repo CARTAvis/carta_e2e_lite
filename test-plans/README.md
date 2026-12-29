@@ -1,6 +1,6 @@
 # CARTA E2E test plans
 
-This directory maps every currently collected Playwright test to its action and expected result. The collector reports **688 cases in 48 spec files**. The Playwright configuration splits Chromium specs into five projects, `test-group1` through `test-group5`. These are plans derived from the current source, not execution results.
+This directory maps every currently collected Playwright test to its action and expected result. The collector reports **693 cases in 49 spec files**. The Playwright configuration splits Chromium specs into five projects, `test-group1` through `test-group5`. These are plans derived from the current source, not execution results.
 
 ## Shared execution plan
 
@@ -67,6 +67,7 @@ Use concise Title Case names for `test.describe()` groups. Write individual test
 | [RegionFiles](./RegionFiles.md)                           |     9 | CASA-viewer, hand-written and ds9 region dialects, region-dialog sky systems, keyboard point editing (two expected failures).                                                                                                                                                                                                                     |
 | [Regions](./Regions.md)                                   |    14 | All regions and annotations, group styling, CRTF/DS9 files, matching, Region List and profiler interactions.                                                                                                                                                                                                                                      |
 | [RegionsAndCatalogs](./RegionsAndCatalogs.md)             |     7 | Exported CRTF/ds9 file text in world and pixel coordinates, multi-region editing, FITS catalogs, catalog columns and marker sizes, TXT exports.                                                                                                                                                                                                   |
+| [ScriptingApi](./ScriptingApi.md)                         |     5 | The scripting API: code, contours, catalog overlays and widgets.                                                                                                                                                                                                                                                                                  |
 | [Snippets](./Snippets.md)                                 |     6 | Code Snippets workflows that create or modify image products.                                                                                                                                                                                                                                                                                     |
 | [Statistics](./Statistics.md)                             |    11 | Statistics for regions across images and Stokes planes, computed polarization components, recomputation and optional extra quantities.                                                                                                                                                                                                            |
 | [Stokes](./Stokes.md)                                     |    13 | Stokes cube assembly and analysis widget controls.                                                                                                                                                                                                                                                                                                |
@@ -89,7 +90,7 @@ Use concise Title Case names for `test.describe()` groups. Write individual test
 
 ## Coverage notes
 
-- The 688-case count is collection output, not a passing-test count. Chromium is the only enabled browser in `playwright.config.mjs`.
+- The 693-case count is collection output, not a passing-test count. Chromium is the only enabled browser in `playwright.config.mjs`.
 - Coverage targets selected functional workflows and recovery paths described in the linked plans. It does not establish exhaustive coverage of every CARTA widget or dialog control, and it does not measure performance.
 - Visual checks are targeted: selected viewer and profiler outputs use reviewed PNG snapshots or direct pixel/RGB assertions. Other cases rely on UI state or data assertions, so a snapshot does not imply that every visible property is compared.
 - Three Moment Map cases are annotated with `test.fail()` to track known defects: generation with no selected moments, the rest-frequency reset control remaining enabled, and a missing warning for malformed generated-image acknowledgments. Check the Playwright report to see how those cases behave in a given run.
