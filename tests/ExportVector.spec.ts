@@ -3513,3 +3513,155 @@ test.describe('Exports leave the screen and the selection alone', () => {
         ).toHaveCount(0);
     });
 });
+
+test.describe('Overlays of the image view are in the exports', () => {
+    test('annulus regions, the scale bar and a beam at another corner', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        await carta.loadImage('M17_SWex.fits');
+        await page.evaluate(async () => {
+            const frame = (window as any).app.activeFrame;
+            const { width, height } = frame.frameInfo.fileInfoExtended;
+            // An annulus region (5) and an annulus annotation (17): the
+            // center, the outer axes and the inner axes.
+            for (const [type, x, rotation] of [
+                [5, 0.3, 0],
+                [17, 0.6, 30],
+            ])
+                await frame.regionSet.addRegionAsync(
+                    type,
+                    [
+                        { x: x * width, y: 0.6 * height },
+                        { x: 0.12 * width, y: 0.08 * width },
+                        { x: 0.06 * width, y: 0.04 * width },
+                    ],
+                    rotation,
+                    '',
+                );
+            frame.overlayBeamSettings.setCorner('top-left');
+            frame.overlayScaleBarSettings.setVisible(true);
+        });
+        await settle(page);
+        const { scenes } = await compareScene(
+            page,
+            testInfo,
+            'overlays',
+            (view) => [rasterArea(view, 0.001), wholeView()],
+        );
+        const svg = scenes[0].exported.other.toString('utf8');
+        expect(svg).toMatch(/id="[^"]*scale-bar/);
+        // Two outlines of each annulus.
+        expect(svg.match(/<ellipse/g)?.length).toBeGreaterThanOrEqual(4);
+    });
+
+    test('the scale bar in a channel map', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        await carta.loadImage('cube.fits');
+        await page.evaluate(() => {
+            const app = (window as any).app;
+            app.activeFrame.overlayScaleBarSettings.setVisible(true);
+            app.channelMapStore.setChannelMapEnabled(true);
+        });
+        await expect(page.locator('.channel-map-label-span')).toHaveCount(4);
+        await expect(page.locator('.scale-bar-stage')).not.toHaveCount(0);
+        await settle(page);
+        await compareScene(page, testInfo, 'channel-map-scale-bar', () => [
+            wholeView(),
+        ]);
+    });
+
+    for (const position of ['right', 'bottom'])
+        test(`steps of a colormap stay sharp in a colorbar on the ${position}`, async ({
+            page,
+            carta,
+        }, testInfo) => {
+            await carta.loadImage('M17_SWex.fits');
+            await page.evaluate((position) => {
+                const app = (window as any).app;
+                app.activeFrame.renderConfig.setColorMap('viridis');
+                app.activeFrame.renderConfig.setNumColors(6);
+                app.overlaySettings.colorbar.setPosition(position);
+            }, position);
+            await settle(page);
+            await compareScene(
+                page,
+                testInfo,
+                `colormap-steps-${position}`,
+                (view) => [colorbarArea(view, 0.005)],
+            );
+        });
+});
+
+test.describe('Letters that the base fonts of a PDF lack', () => {
+    const exportText = async (
+        page: Page,
+        carta: PlaywrightDevPage,
+        testInfo: TestInfo,
+        text: string,
+    ) => {
+        const fonts: string[] = [];
+        page.on('request', (request) => {
+            if (request.url().endsWith('.ttf')) fonts.push(request.url());
+        });
+        await carta.loadImage('M17_SWex.fits');
+        await page.evaluate(async (text) => {
+            const frame = (window as any).app.activeFrame;
+            const { width, height } = frame.frameInfo.fileInfoExtended;
+            await frame.regionSet.addRegionAsync(
+                15,
+                [
+                    { x: width / 2, y: height / 2 },
+                    { x: width, y: height / 5 },
+                ],
+                0,
+                '',
+            );
+            frame.regionSet.regions
+                .find((region: any) => region.regionType === 15)
+                .setText(text);
+        }, text);
+        await settle(page);
+        await setVectorFormat(page, 'pdf');
+        const path = testInfo.outputPath('letters.pdf');
+        await download(page, 'PDF', path);
+        const list = execFileSync('pdfimages', ['-list', path]).toString();
+        return {
+            fonts,
+            text: execFileSync('pdftotext', [path, '-']).toString(),
+            // The transparency of a picture is listed as "smask".
+            pictures: list
+                .split('\n')
+                .filter((line) => /^ +\d+ +\d+ image /.test(line)).length,
+        };
+    };
+
+    test('Greek letters and superscripts are text, in a font loaded for the export', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        const text = 'α Cen 10⁻³ Jy 0.5′';
+        const result = await exportText(page, carta, testInfo, text);
+        expect(result.text).toContain(text);
+        // Only the raster is a picture, and only one weight is loaded.
+        expect(result.pictures).toBe(1);
+        expect(result.fonts).toHaveLength(1);
+    });
+
+    test('other letters become a picture of their layer', async ({
+        page,
+        carta,
+    }, testInfo) => {
+        const result = await exportText(page, carta, testInfo, '星系 α');
+        expect(result.pictures).toBe(2);
+        expect(result.fonts).toHaveLength(0);
+    });
+
+    test('Latin text loads no font', async ({ page, carta }, testInfo) => {
+        const result = await exportText(page, carta, testInfo, 'Outflow 30°');
+        expect(result.text).toContain('Outflow 30°');
+        expect(result.fonts).toHaveLength(0);
+    });
+});
