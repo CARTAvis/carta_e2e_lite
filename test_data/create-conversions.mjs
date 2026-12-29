@@ -298,6 +298,25 @@ const beamsTable = Buffer.concat([
     ]),
     pad(beamRows),
 ]);
+// At zero frequency the Jy/beam to K factor is undefined.
+image('conv-zero-frequency.fits', {
+    nz: 3,
+    header: {
+        ...spatial,
+        CTYPE3: 'FREQ',
+        CUNIT3: 'Hz',
+        CRPIX3: 1,
+        CRVAL3: 2e9,
+        CDELT3: -1e9,
+        SPECSYS: 'LSRK',
+        BUNIT: 'Jy/beam',
+        BMAJ: 4 / 3600,
+        BMIN: 3 / 3600,
+        BPA: 0,
+    },
+    value: cubeValue,
+});
+
 image('conv-perplane-beam.fits', {
     nx: 32,
     ny: 32,

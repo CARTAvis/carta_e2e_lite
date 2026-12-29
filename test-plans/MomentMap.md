@@ -1,6 +1,6 @@
 # MomentMap test plan
 
-**Source:** [`tests/MomentMap.spec.ts`](../tests/MomentMap.spec.ts) · **Scenarios:** 45 Playwright tests
+**Source:** [`tests/MomentMap.spec.ts`](../tests/MomentMap.spec.ts) · **Scenarios:** 46 Playwright tests
 
 Moment generator data, controls, lifecycle and failure recovery.
 
@@ -10,7 +10,7 @@ Moment generator data, controls, lifecycle and failure recovery.
 - Check the requested widget/dialog state, data or store values, and the effect in the image viewer and applicable profiler. Treat a visible canvas alone as insufficient for a numerical result.
 - For viewer or profile changes, compare a stable PNG with a reviewed baseline; inspect overlay text and numeric readouts as well.
 - For rejected input or a failed operation, verify no unwanted image is created and the user can recover. Exercise every button relevant to the scenario.
-- Referenced FITS fixtures: `Gaussian_array_wide.fits`, `conv-perplane-beam.fits`, `cube.fits`, `iquv.fits`, `no-rest.fits`, `single.fits`, `stokes.Q.fits`.
+- Referenced FITS fixtures: `Gaussian_array_wide.fits`, `conv-perplane-beam.fits`, `conv-zero-frequency.fits`, `cube.fits`, `iquv.fits`, `no-rest.fits`, `single.fits`, `stokes.Q.fits`.
 - The ellipse region case makes a unique temporary copy of `cube.fits` so repeated runs do not reuse the same generated-map source name; the test removes the copy afterward. Crop cases verify that a request with no partial result has settled before retrying once.
 - Shared viewport, timeout and page-default-timeout setup is defined once at the top of the source. Frame state is represented by the typed `FrameSnapshot` helper, and the spectral-coordinate case opens the Moments tab once per scenario.
 - `enables Generate after replacing an image with a pending cursor profile` uses `test.fail`: the spectral profiler keeps `isStreamingData` set when the image is replaced before its cursor profile arrives, so Generate stays disabled until the cursor moves over the new image. Keep it marked as an expected failure until the frontend clears the flag.
@@ -57,6 +57,7 @@ Moment generator data, controls, lifecycle and failure recovery.
 | [keeps ranges finite across coordinates and systems](../tests/MomentMap.spec.ts)                      | Cycle supported spectral coordinates and reference systems.                                                        | Displayed ranges remain finite and units/conversions agree with the source/profile.                                                                              |
 | [edits, converts, and resets rest frequency](../tests/MomentMap.spec.ts)                              | Edit rest frequency, switch units and reset.                                                                       | Equivalent units preserve frequency; reset restores source value and velocity range.                                                                             |
 | [supplies missing rest frequency](../tests/MomentMap.spec.ts)                                         | Use a source without rest frequency and supply one.                                                                | Conversion becomes usable after a valid entry.                                                                                                                   |
+| [warns when the middle channel cannot convert the mask](../tests/MomentMap.spec.ts)                   | Select channels 1–2 of conv-zero-frequency.fits with an Include mask in K, then select only channel 1.             | The warning explains that the limits are used without conversion and clears on the valid channel.                                                                |
 | [warns when the mask unit conversion varies across channels](../tests/MomentMap.spec.ts)              | Show a cube with a beam per channel in Jy/arcsec², select a mask, change the channel range, the unit and the mask. | The warning gives the ratios computed from the beam areas, and appears only with a mask, another unit than the image and a factor that varies over the channels. |
 | [toggles cursor modes and exits on typing](../tests/MomentMap.spec.ts)                                | Toggle channel-range and mask cursor modes; then type an endpoint.                                                 | Modes are mutually exclusive, drag updates correct bounds, and typing exits selection mode.                                                                      |
 | [preserves Keep setting across tabs](../tests/MomentMap.spec.ts)                                      | Toggle Keep, leave the tab and return.                                                                             | Rendered switch state agrees with stored setting after remount.                                                                                                  |
