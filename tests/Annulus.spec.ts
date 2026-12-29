@@ -476,7 +476,7 @@ test.describe('Annulus regions', () => {
         ).toHaveCount(0);
     });
 
-    test('Annulus CRTF and DS9 export/import preserves WCS angle, circular zero rotation, and reports invalid files', async ({
+    test('Annulus regions come back from CRTF and DS9 files with their axes and angle, a circular one without an angle', async ({
         page,
     }) => {
         test.setTimeout(60_000);
@@ -542,7 +542,8 @@ test.describe('Annulus regions', () => {
                         { x: 10, y: 10 },
                         { x: 4, y: 4 },
                     ],
-                    0,
+                    // A circle has no angle, so it must not come back.
+                    45,
                 );
                 circAnn.setName('CircRing');
             });
@@ -703,20 +704,20 @@ test.describe('Annulus regions', () => {
                 'annulus-ds9-world-reloaded.png',
             );
 
-            // CRTF export warns and skips elliptical annulus, while circular annulus roundtrips cleanly.
+            // CASA has no elliptical annulus, so it is a comment that CARTA reads, and the user is told.
             await exportFile(crtfRoundtrip.name, 'CRTF region file');
             await expect(
                 page
                     .locator('.bp6-toast')
                     .filter({
-                        hasText: 'Ellipse annulus is not supported in CRTF',
+                        hasText: 'Only CARTA can read this shape in CRTF files',
                     })
                     .first(),
             ).toBeVisible();
             await expect.poll(() => existsSync(crtfRoundtrip.path)).toBe(true);
             const crtfText = readFileSync(crtfRoundtrip.path, 'utf8');
-            expect(crtfText).toContain('CircRing');
-            expect(crtfText).not.toContain('EllipRing');
+            expect(crtfText).toMatch(/^annulus ?\[\[.*CircRing/m);
+            expect(crtfText).toMatch(/^# ellipseannulus ?\[\[.*EllipRing/m);
 
             await deleteAll();
             await importFile(crtfRoundtrip.name);
@@ -734,7 +735,7 @@ test.describe('Annulus regions', () => {
                             })),
                     ),
                 )
-                .toHaveLength(2);
+                .toHaveLength(3);
             const crtfImported = await page.evaluate(() =>
                 (window as any).app.activeFrame.regionSet.regions
                     .filter((item: any) => item.regionId > 0)
@@ -746,9 +747,15 @@ test.describe('Annulus regions', () => {
                         rotation: r.rotation,
                     })),
             );
-            expect(crtfImported.some((r: any) => r.name === 'EllipRing')).toBe(
-                false,
+            const crtfEllip = crtfImported.find(
+                (r: any) => r.name === 'EllipRing',
             );
+            expect(crtfEllip.type).toBe(5);
+            expect(crtfEllip.size.x).toBeCloseTo(20, 2);
+            expect(crtfEllip.size.y).toBeCloseTo(12, 2);
+            expect(crtfEllip.innerSize.x).toBeCloseTo(10, 2);
+            expect(crtfEllip.innerSize.y).toBeCloseTo(6, 2);
+            expect(crtfEllip.rotation).toBeCloseTo(35, 1);
             const crtfCirc = crtfImported.find(
                 (r: any) => r.name === 'CircRing',
             );
@@ -758,7 +765,7 @@ test.describe('Annulus regions', () => {
             expect(crtfCirc.innerSize.x).toBeCloseTo(4, 2);
             expect(crtfCirc.rotation).toBe(0);
 
-            // Partial invalid DS9 import loads valid annulus and shows specific warning toast without duplicate generic syntax error.
+            // Several rings of one line become regions of their own. A shape that CARTA does not have gives a message, and the others still come.
             writeFileSync(
                 invalidPartial.path,
                 [
@@ -766,7 +773,8 @@ test.describe('Annulus regions', () => {
                     'image',
                     'annulus(45,45,5,15) # text={ValidRing}',
                     'annulus(45,45,5,10,15) # text={MultiRing}',
-                    'ellipse(45,45,5,10,15,20,35) # text={MismatchedRatio}',
+                    'panda(45,45,0,90,1,5,15,1) # text={Panda}',
+                    'ellipse(45,45,5,10,15,20,35) # text={DifferentShapes}',
                     '',
                 ].join('\n'),
             );
@@ -777,35 +785,30 @@ test.describe('Annulus regions', () => {
                     page.evaluate(() =>
                         (window as any).app.activeFrame.regionSet.regions
                             .filter((r: any) => r.regionId > 0)
-                            .map((r: any) => ({
-                                type: r.regionType,
-                                name: r.nameString,
-                                center: r.center,
-                                size: r.size,
-                                innerSize: r.innerSize,
-                            })),
+                            .map((r: any) => [
+                                r.regionType,
+                                r.center.x,
+                                r.center.y,
+                                r.innerSize.x,
+                                r.size.x,
+                            ]),
                     ),
                 )
                 .toEqual([
-                    {
-                        type: 5,
-                        name: 'ValidRing',
-                        center: { x: 44, y: 44 },
-                        size: { x: 15, y: 15 },
-                        innerSize: { x: 5, y: 5 },
-                    },
+                    [5, 44, 44, 5, 15],
+                    [5, 44, 44, 5, 10],
+                    [5, 44, 44, 10, 15],
                 ]);
-            const warningToast = page
-                .locator('.bp6-toast')
-                .filter({ hasText: 'multiple rings' })
-                .first();
-            await expect(warningToast).toBeVisible();
-            await expect(warningToast).toContainText(
-                'different inner/outer axis ratios',
-            );
-            await expect(warningToast).not.toContainText(
-                'Invalid DS9 region syntax',
-            );
+            for (const message of [
+                'panda is not supported',
+                'two ellipses of different shapes is not supported',
+            ])
+                await expect(
+                    page
+                        .locator('.bp6-toast')
+                        .filter({ hasText: message })
+                        .first(),
+                ).toBeVisible();
         } finally {
             for (const filePath of cleanupFiles)
                 rmSync(filePath, { force: true });
