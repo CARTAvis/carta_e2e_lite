@@ -470,3 +470,155 @@ test.describe('Color Blending', () => {
         }
     });
 });
+
+test.describe('A color blending in the channel map', () => {
+    test.setTimeout(90_000);
+    const app = (page: Page, code: string) =>
+        page.evaluate(
+            (code) =>
+                new Function('app', `return ${code}`)((window as any).app),
+            code,
+        );
+    /** The red, green and blue in the middle of each panel, as fractions of the full color */
+    const panels = (page: Page): Promise<number[][]> =>
+        page.evaluate(() => {
+            const { channelMapStore: map } = (window as any).app;
+            const canvas = document.querySelector(
+                '#raster-canvas',
+            ) as HTMLCanvasElement;
+            const context = canvas.getContext('2d')!;
+            return map.channelArray.map((_: number, i: number) => {
+                const x = ((i % map.numColumns) + 0.5) / map.numColumns;
+                const y = (Math.floor(i / map.numColumns) + 0.5) / map.numRows;
+                const [r, g, b] = context.getImageData(
+                    Math.round(x * canvas.width),
+                    Math.round(y * canvas.height),
+                    1,
+                    1,
+                ).data;
+                return [r, g, b].map((v) => Math.round((v / 255) * 20) / 20);
+            });
+        });
+    /** What create-map-layers.mjs says for each channel of map-base.fits. The scale goes from 0 to 10. */
+    const BASE = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
+    const WIDE = [0, 0.4, 0.4, 0.8, 0.8, 0];
+    const FLAT = 0.5;
+
+    async function openBlending(page: Page) {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        for (const [i, file] of [
+            'map-base.fits',
+            'map-wide.fits',
+            'map-flat.fits',
+        ].entries())
+            await carta.loadImage(file, i > 0);
+        await page.evaluate(async () => {
+            const { app } = window as any;
+            app.preferenceStore.preferences.set('pixelGridVisible', false);
+            for (const frame of app.frames.slice(1))
+                await app.setSpatialMatchingEnabled(frame, true);
+            app.setSpectralMatchingEnabled(app.frames[1], true);
+            app.frames.forEach((frame: any, i: number) => {
+                const { renderConfig } = frame;
+                renderConfig.setColorMap(['Red', 'Green', 'Blue'][i]);
+                renderConfig.setScaling(0);
+                renderConfig.setCustomScale(0, 10);
+            });
+            app.imageViewConfigStore.createColorBlending();
+            app.channelMapStore.setNumColumns(3);
+            app.channelMapStore.setNumRows(2);
+        });
+        await page.getByTestId('image-view-header-channel-map-button').click();
+        return carta;
+    }
+
+    test('Each panel has all layers: the nearest channel of a matched one, and the one of any other', async ({
+        page,
+    }) => {
+        await openBlending(page);
+        const expectPanels = (
+            channels: number[],
+            { wide = true, flat = 1 } = {},
+        ) =>
+            expect
+                .poll(() => panels(page))
+                .toEqual(
+                    channels.map((channel) => [
+                        BASE[channel],
+                        wide ? WIDE[channel] : 0,
+                        FLAT * flat,
+                    ]),
+                );
+        await expectPanels([0, 1, 2, 3, 4, 5]);
+        await expect(page.getByTestId('viewer-cursor-info-bar')).toHaveCount(0);
+        await page.mouse.move(0, 0);
+        await expect(page.getByTestId('viewer-div')).toHaveScreenshot(
+            'blended-channel-map.png',
+        );
+
+        // Hidden layers go from all panels, and come back.
+        const wide = 'app.frames[1].renderConfig';
+        await app(page, `${wide}.setVisible(false)`);
+        await expectPanels([0, 1, 2, 3, 4, 5], { wide: false });
+        await app(page, `${wide}.setVisible(true)`);
+        await expectPanels([0, 1, 2, 3, 4, 5]);
+        await app(page, 'app.activeImage.store.setAlpha(2, 0.5)');
+        await expect
+            .poll(async () => (await panels(page)).map(([, , b]) => b))
+            .toEqual(BASE.map(() => 0.25));
+        await app(page, 'app.activeImage.store.setAlpha(2, 1)');
+
+        // Another start channel, every second channel, and the last page
+        await app(page, 'app.channelMapStore.setNumRows(1)');
+        await expectPanels([0, 1, 2]);
+        await app(page, 'app.channelMapStore.setStartChannel(4)');
+        await expectPanels([4, 5]);
+        await app(page, 'app.channelMapStore.setStartChannel(1)');
+        await app(page, 'app.channelMapStore.setChannelStep(2)');
+        await expectPanels([1, 3, 5]);
+
+        // Not matched any more, the layer shows its own channel in all panels.
+        await app(page, 'app.setSpectralMatchingEnabled(app.frames[1], false)');
+        await app(page, 'app.frames[1].setChannels(1, 0, false)');
+        await expect
+            .poll(async () => (await panels(page)).map(([, g]) => g))
+            .toEqual([0.8, 0.8, 0.8]);
+    });
+
+    test('The map of one image and the normal view are right after a blending, and none waits for tiles', async ({
+        page,
+    }) => {
+        await openBlending(page);
+        const reds = async () => (await panels(page)).map(([r]) => r);
+        await expect.poll(reds).toEqual(BASE);
+        const remaining = () => app(page, 'app.tileService.remainingTiles');
+        await expect.poll(remaining).toBe(0);
+
+        await app(
+            page,
+            'app.setActiveImage(app.imageViewConfigStore.imageList[0])',
+        );
+        await expect
+            .poll(() => panels(page))
+            .toEqual(BASE.map((red) => [red, 0, 0]));
+        await app(
+            page,
+            'app.setActiveImage(app.imageViewConfigStore.imageList.at(-1))',
+        );
+        await expect
+            .poll(async () => (await panels(page)).map(([, g]) => g))
+            .toEqual(WIDE);
+
+        await app(page, 'app.frames[0].setChannels(3, 0, true)');
+        await page.getByTestId('image-view-header-channel-map-button').click();
+        await app(
+            page,
+            '(app.channelMapStore.setNumColumns(1), app.channelMapStore.setNumRows(1), app.imageViewConfigStore.setMultiPanelEnabled(false))',
+        );
+        await expect
+            .poll(async () => (await panels(page))[0])
+            .toEqual([BASE[3], WIDE[3], FLAT]);
+        await expect.poll(remaining).toBe(0);
+    });
+});
