@@ -1383,6 +1383,29 @@ export async function waitForOverlayOpen(overlay: Locator) {
     await expect(overlay).toHaveClass(/bp6-overlay-(appear|enter)-done/);
 }
 
+/**
+ * Filters the files of the file browser by the start of their names, and waits for the filtered
+ * list. The file browser drops a selection that was made before.
+ */
+export async function filterFiles(dialog: Locator, start: string) {
+    const filter = dialog.getByPlaceholder(
+        'Filter by filename with fuzzy search',
+    );
+    await filter.fill(start);
+    await filter.press('Enter');
+    await expect
+        .poll(async () => {
+            const names = await dialog
+                .locator('.filename-cell .cell-text')
+                .allTextContents();
+            return (
+                names.length > 0 &&
+                names.every((name) => name.startsWith(start))
+            );
+        })
+        .toBe(true);
+}
+
 /** Takes a screenshot once tiles are loaded and the page has painted. */
 export async function expectSettledScreenshot(
     page: Page,

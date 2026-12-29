@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '../fixtures';
 import {
+    filterFiles,
     fixtureBrowserPath,
     getFrames,
     LayoutName,
@@ -42,11 +43,7 @@ async function loadBlend(page: Page, names: string[], button: string) {
     );
     await directory.fill(fixtureBrowserPath);
     await directory.press('Enter');
-    const filter = dialog.getByPlaceholder(
-        'Filter by filename with fuzzy search',
-    );
-    await filter.fill('blend-');
-    await filter.press('Enter');
+    await filterFiles(dialog, 'blend-');
     for (const [index, name] of names.entries())
         await dialog
             .locator('.filename-cell .cell-text')
