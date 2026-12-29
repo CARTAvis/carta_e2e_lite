@@ -533,8 +533,7 @@ test.describe('Stokes Hypercube', () => {
         await page
             .locator('.colormap-select-popover')
             .getByRole('menuitem')
-            .filter({ has: page.locator('.colormap-block') })
-            .nth(1)
+            .filter({ hasText: /^Blues$/ })
             .click();
         await scatterPanel
             .getByTestId('scatter-plot-invert-colormap-toggle')
