@@ -2649,6 +2649,17 @@ test.describe('Spectral profile overlays', () => {
         page,
     }, testInfo) => {
         const carta = new PlaywrightDevPage(page);
+        // An Escape can come before the menu takes the focus back, so press it until the menu closes.
+        const closeMenu = () =>
+            expect(async () => {
+                await page.keyboard.press('Escape');
+                await expect(
+                    page.getByRole('menuitem', {
+                        name: 'Region 1',
+                        exact: true,
+                    }),
+                ).toBeHidden({ timeout: 1000 });
+            }).toPass({ timeout: 10_000 });
         await carta.goto();
         await carta.loadImage('cube.fits');
         await page.evaluate(async () => {
@@ -2708,13 +2719,7 @@ test.describe('Spectral profile overlays', () => {
         await page
             .getByRole('menuitem', { name: 'Mean', exact: true })
             .press('Enter');
-        // An Escape can come before the menu takes the focus back, so press it until the menu closes.
-        await expect(async () => {
-            await page.keyboard.press('Escape');
-            await expect(
-                page.getByRole('menuitem', { name: 'Region 1', exact: true }),
-            ).toBeHidden({ timeout: 1000 });
-        }).toPass({ timeout: 10_000 });
+        await closeMenu();
         await page.mouse.move(0, 0);
         await expect(statistic).toHaveText('Mean');
         await expect
@@ -2733,7 +2738,7 @@ test.describe('Spectral profile overlays', () => {
         await page
             .getByRole('menuitem', { name: 'Cursor', exact: true })
             .press('Enter');
-        await page.keyboard.press('Escape');
+        await closeMenu();
         await expect(statistic).toBeDisabled();
         await expect
             .poll(async () => (await spectralOverlay(page)).labels)
@@ -2747,7 +2752,7 @@ test.describe('Spectral profile overlays', () => {
         await page
             .getByRole('menuitem', { name: 'Region 1', exact: true })
             .press('Enter');
-        await page.keyboard.press('Escape');
+        await closeMenu();
         await page.mouse.move(0, 0);
         await expect(statistic).toBeEnabled();
         await expect(statistic).toHaveText('Mean');

@@ -1838,9 +1838,15 @@ test.describe('Image Viewer', () => {
         await page
             .getByRole('textbox', { name: 'Enter title text' })
             .fill('I am Title');
-        await settingsField(title, /^Custom color$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+        // A click can get lost while the panel is still laid out again after the text was typed.
+        const customColor = settingsField(title, /^Custom color$/).getByRole(
+            'checkbox',
+        );
+        await expect(async () => {
+            if (!(await customColor.isChecked()))
+                await customColor.click({ force: true });
+            await expect(customColor).toBeChecked({ timeout: 1000 });
+        }).toPass({ timeout: 10_000 });
         await settingsField(title, /^Color$/)
             .getByRole('button')
             .click();
