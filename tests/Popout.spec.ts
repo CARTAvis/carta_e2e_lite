@@ -216,6 +216,15 @@ async function checkPopout(
     await check(page);
 }
 
+/**
+ * Stops the animation frames of the main window, as a browser does when the window is hidden. Playwright keeps a
+ * minimized window visible.
+ */
+const stopFrames = (page: Page) =>
+    page.evaluate(() => {
+        window.requestAnimationFrame = () => 0;
+    });
+
 test.describe('Widgets in their own window', () => {
     test('Every widget pops out from floating and returns when its window closes', async ({
         page,
@@ -829,6 +838,89 @@ test.describe('Widgets in their own window', () => {
                     .first(),
             ).toBeVisible(),
         );
+    });
+
+    test('The bias and contrast control follows a drag while the main window is hidden', async ({
+        page,
+    }) => {
+        await start(page);
+        const { popup } = await popOutDocked(page, 'render-config');
+        await popup.getByRole('button', { name: 'Bias / Contrast' }).click();
+        const stage = popup.locator('.bias-contrast-stage');
+        await expect(stage).toBeInViewport({ ratio: 1 });
+        await stopFrames(page);
+
+        // The point starts at the center: bias 0, contrast 1.
+        const box = (await stage.locator('canvas').first().boundingBox())!;
+        const [x, y] = [box.x + 65, box.y + 65];
+        await popup.mouse.move(x, y);
+        await popup.mouse.down();
+        await popup.mouse.move(x + 26, y - 13, { steps: 5 });
+        const biasContrast = () =>
+            page.evaluate(() => {
+                const { bias, contrast } = (window as any).app.activeFrame
+                    .renderConfig;
+                return Math.max(
+                    Math.abs(bias - 26 / 65),
+                    Math.abs(contrast - 1 - 13 / 65),
+                );
+            });
+        // The board is 130 px wide for a range of 2, so 2 px is 0.03.
+        await expect.poll(biasContrast).toBeLessThan(0.04);
+        await popup.mouse.up();
+        expect(await biasContrast()).toBeLessThan(0.04);
+    });
+
+    test('A catalog scatter plot follows the cursor while the main window is hidden', async ({
+        page,
+    }) => {
+        await start(page, 'catalogs/catalog-image.fits');
+        await page.evaluate(
+            (directory) =>
+                (window as any).app.appendCatalog(
+                    directory,
+                    'catalog-sky.vot',
+                    50,
+                ),
+            `${fixtureBrowserPath}/catalogs`,
+        );
+        const catalog = page.locator('.catalog-overlay');
+        for (const [dropdown, item] of [
+            ['catalog-rendering-type-dropdown', '2D scatter'],
+            ['catalog-rendering-column-x-dropdown', 'Flux'],
+            ['catalog-rendering-column-y-dropdown', 'Size'],
+        ]) {
+            await catalog.getByTestId(dropdown).click();
+            await page
+                .getByRole('menuitem', { name: item, exact: true })
+                .last()
+                .click();
+        }
+        await catalog.getByTestId('catalog-plot-button').click();
+        await expect
+            .poll(() => floatingIds(page, 'catalog-plot'))
+            .toHaveLength(1);
+        const [id] = await floatingIds(page, 'catalog-plot');
+        const popup = await openPopout(page, id);
+        const plot = popup.getByTestId('catalog-scatter-plot');
+        await expect(plot.locator('canvas').first()).toBeVisible();
+        await stopFrames(page);
+
+        const info = popup.getByTestId('catalog-plot-info');
+        const box = (await plot.boundingBox())!;
+        const infoAt = async (fraction: number) => {
+            await popup.mouse.move(
+                box.x + box.width * fraction,
+                box.y + box.height * (1 - fraction),
+                { steps: 3 },
+            );
+            await expect(info).toContainText('Flux');
+            return info.innerText();
+        };
+        // The info shows the source nearest to the cursor.
+        const lower = await infoAt(0.2);
+        await infoAt(0.8);
+        await expect(info).not.toHaveText(lower);
     });
 
     test('A PV preview pops out and returns with its image', async ({
