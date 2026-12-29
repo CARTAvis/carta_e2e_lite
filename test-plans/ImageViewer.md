@@ -1,6 +1,6 @@
 # ImageViewer test plan
 
-**Source:** [`tests/ImageViewer.spec.ts`](../tests/ImageViewer.spec.ts) · **Cases:** 41
+**Source:** [`tests/ImageViewer.spec.ts`](../tests/ImageViewer.spec.ts) · **Cases:** 43
 
 Viewer controls, settings, layouts and raster appearance.
 

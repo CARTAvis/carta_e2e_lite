@@ -300,6 +300,11 @@ test.describe('Annulus regions', () => {
             })
             .toMatchObject({ dx: 0, dy: 0 });
 
+        // The tooltip of the button can cover the next one.
+        await page.mouse.move(0, 0);
+        await expect(
+            page.locator('.bp6-tooltip').filter({ hasText: 'Focus' }),
+        ).toHaveCount(0);
         await dialog.getByTestId('region-dialog-lock-button').click();
         await expect.poll(region).toMatchObject({ locked: true });
         await expect(

@@ -77,6 +77,7 @@ const testGroups = [
         name: 'test-group5',
         testMatch: [
             '**/ChannelMap.spec.ts',
+            '**/ScaleBar.spec.ts',
             '**/Conversions.spec.ts',
             '**/BackendConnection.spec.ts',
             '**/Reconnect.spec.ts',
