@@ -16,6 +16,10 @@ import {
 
 // fmt-ramp.fits (and its .gz/.fz copies), fmt-sci-*.fits: pixel (x, y, z) =
 // (z + 1) * (x + 16 * y + 1) / 16, see test_data/create-formats.mjs.
+// The first pixel of a FITS header is 1, and that of CARTA is 0.
+const fromZero = (pixel: number | string) =>
+    Number((Number(pixel) - 1).toFixed(6));
+
 const rampValue = (x: number, y: number, z: number) =>
     ((z + 1) * (x + 16 * y + 1)) / 16;
 // fmt-complex.image (test_data/create-casa-formats.py): amplitude 1 + x/4,
@@ -190,7 +194,7 @@ function expectRampInfo(info: Record<string, string>) {
         'Number of channels': String(ramp.channels),
         'Coordinate type': 'Right Ascension, Declination',
         Projection: 'SIN',
-        'Image reference pixels': '[8, 8]',
+        'Image reference pixels': '[7, 7] (from 0)',
         'Image reference coords': '[12:00:00.0000, -030.00.00.0000]',
         'Image ref coords (deg)': '[180 deg, -30 deg]',
         'Pixel increment': `-${increment}", ${increment}"`,
@@ -631,7 +635,7 @@ test.describe('CASA Images', () => {
             Shape: '[12, 5] (OFFSET, FREQ)',
             'Number of channels': '5',
             'Coordinate type': 'Offset, Frequency',
-            'Image reference pixels': '[6, 1]',
+            'Image reference pixels': '[5, 0] (from 0)',
             'Pixel unit': 'K',
         });
         expect(numbers(info['Pixel increment'])[0]).toBeCloseTo(3.6, 4);
@@ -688,7 +692,7 @@ test.describe('CASA Images', () => {
         expect(info).toMatchObject({
             Shape: '[16, 16] (UU, VV)',
             'Coordinate type': 'UU, VV',
-            'Image reference pixels': '[9, 9]',
+            'Image reference pixels': '[8, 8] (from 0)',
             'Image reference coords': '[0 lambda, 0 lambda]',
         });
         const [du, dv] = numbers(info['Pixel increment']);
@@ -766,7 +770,7 @@ test.describe('MIRIAD', () => {
             'Number of channels': String(h.naxis3),
             'Number of polarizations': String(h.naxis4),
             Projection: String(h.ctype1).slice(-3),
-            'Image reference pixels': `[${h.crpix1}, ${h.crpix2}]`,
+            'Image reference pixels': `[${fromZero(h.crpix1)}, ${fromZero(h.crpix2)}] (from 0)`,
             'Pixel unit': h.bunit,
             'Celestial frame': `FK5, J${Number(h.epoch).toFixed(0)}`,
             'Stokes coverage': '[I]',
@@ -827,7 +831,7 @@ test.describe('File Information', () => {
             Shape: `[${c.NAXIS1}, ${c.NAXIS2}] (${c.CTYPE1}, ${c.CTYPE2})`,
             'Number of channels': String(c.NAXIS2),
             'Coordinate type': `${c.CTYPE1}, ${c.CTYPE2}`,
-            'Image reference pixels': `[${c.CRPIX1}, ${c.CRPIX2}]`,
+            'Image reference pixels': `[${fromZero(c.CRPIX1)}, ${fromZero(c.CRPIX2)}] (from 0)`,
             'Pixel unit': c.BUNIT,
             'Spectral frame': c.SPECSYS,
         });
@@ -890,7 +894,7 @@ test.describe('File Information', () => {
             Shape: `[${c.NAXIS1}, ${c.NAXIS2}, ${c.NAXIS3}] (FREQ, RA, DEC)`,
             'Number of channels': String(c.NAXIS1),
             'Coordinate type': 'FREQ, Right Ascension',
-            'Image reference pixels': `[${c.CRPIX1}, ${c.CRPIX2}]`,
+            'Image reference pixels': `[${fromZero(c.CRPIX1)}, ${fromZero(c.CRPIX2)}] (from 0)`,
         });
         const [df, dra] = numbers(info['Pixel increment']);
         expect(df).toBeCloseTo(Number(c.CDELT1), 2);
