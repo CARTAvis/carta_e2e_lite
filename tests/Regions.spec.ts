@@ -1322,10 +1322,11 @@ test.describe('Regions', () => {
         ];
         const files = formats.map((format) => ({
             ...format,
-            name: `annotations-roundtrip-e2e.${format.extension}`,
+            // Each run of the test has files of its own.
+            name: `annotations-roundtrip-e2e-${test.info().workerIndex}.${format.extension}`,
             path: path.resolve(
                 __dirname,
-                `../test_data/annotations-roundtrip-e2e.${format.extension}`,
+                `../test_data/annotations-roundtrip-e2e-${test.info().workerIndex}.${format.extension}`,
             ),
         }));
         try {

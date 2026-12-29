@@ -482,27 +482,17 @@ test.describe('Annulus regions', () => {
         test.setTimeout(60_000);
         page.setDefaultTimeout(10_000);
         const carta = new PlaywrightDevPage(page);
-        const ds9Roundtrip = {
-            name: 'annulus-roundtrip-world.reg',
-            path: path.resolve(
-                __dirname,
-                '../test_data/annulus-roundtrip-world.reg',
-            ),
+        // Each run of the test has files of its own.
+        const fileOf = (name: string) => {
+            const unique = name.replace('.', `-${test.info().workerIndex}.`);
+            return {
+                name: unique,
+                path: path.resolve(__dirname, `../test_data/${unique}`),
+            };
         };
-        const crtfRoundtrip = {
-            name: 'annulus-roundtrip-world.crtf',
-            path: path.resolve(
-                __dirname,
-                '../test_data/annulus-roundtrip-world.crtf',
-            ),
-        };
-        const invalidPartial = {
-            name: 'annulus-invalid-partial.reg',
-            path: path.resolve(
-                __dirname,
-                '../test_data/annulus-invalid-partial.reg',
-            ),
-        };
+        const ds9Roundtrip = fileOf('annulus-roundtrip-world.reg');
+        const crtfRoundtrip = fileOf('annulus-roundtrip-world.crtf');
+        const invalidPartial = fileOf('annulus-invalid-partial.reg');
         const cleanupFiles = [
             ds9Roundtrip.path,
             crtfRoundtrip.path,
