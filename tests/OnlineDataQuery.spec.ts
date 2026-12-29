@@ -546,7 +546,10 @@ test('Shows, filters and sorts 64-bit integer IDs of a VizieR catalog exactly', 
     await catalog.getByTestId('catalog-filter-button').click();
     await expect(info).toContainText('of top 2 entries. Total 4 entries');
     await expect.poll(() => shown(2, 2)).toEqual([ids[0], ids[3]]);
-    await filter.fill(`== ${ids[3]}`);
+    await filter.fill(`== ${ids[1]}`);
+    await catalog.getByTestId('catalog-filter-button').click();
+    await expect.poll(() => shown(2, 1)).toEqual([ids[1]]);
+    await filter.fill(`== ${ids[3]}.0`);
     await catalog.getByTestId('catalog-filter-button').click();
     await expect(info).toContainText('of top 1 entries. Total 4 entries');
     await expect.poll(() => shown(2, 1)).toEqual([ids[3]]);
