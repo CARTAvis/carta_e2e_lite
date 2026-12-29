@@ -6,6 +6,26 @@ const files = (page: Page) =>
         (window as any).app.frames.map((frame: any) => frame.filename),
     );
 
+/** The copy of the session of this page that the browser has */
+const savedSession = (page: Page): Promise<any> =>
+    page.evaluate(
+        () =>
+            new Promise((resolve) => {
+                const request = indexedDB.open('carta-sessions');
+                request.onsuccess = () => {
+                    const all = request.result
+                        .transaction('sessions')
+                        .objectStore('sessions')
+                        .getAll();
+                    all.onsuccess = () => {
+                        const id = sessionStorage.getItem('cartaSessionId');
+                        resolve(all.result.find((s) => s.id === id));
+                        request.result.close();
+                    };
+                };
+            }),
+    );
+
 /** Opens an image, changes the session, and waits until the browser has a copy with the changes. */
 async function makeSession(page: Page, name: string, channel: number) {
     await open(page, name);
@@ -19,33 +39,9 @@ async function makeSession(page: Page, name: string, channel: number) {
         activeFrame.regionSet.addRectangularRegion({ x: 5, y: 5 }, 4, 4);
     }, channel);
     await expect
-        .poll(
-            () =>
-                page.evaluate(
-                    () =>
-                        new Promise((resolve) => {
-                            const request = indexedDB.open('carta-sessions');
-                            request.onsuccess = () => {
-                                const all = request.result
-                                    .transaction('sessions')
-                                    .objectStore('sessions')
-                                    .getAll();
-                                all.onsuccess = () => {
-                                    const id =
-                                        sessionStorage.getItem(
-                                            'cartaSessionId',
-                                        );
-                                    resolve(
-                                        all.result.find((s) => s.id === id)
-                                            ?.numRegions,
-                                    );
-                                    request.result.close();
-                                };
-                            };
-                        }),
-                ),
-            { timeout: 15000 },
-        )
+        .poll(async () => (await savedSession(page))?.numRegions, {
+            timeout: 15000,
+        })
         .toBe(1);
 }
 
@@ -104,6 +100,44 @@ test.describe('The last session', () => {
             .getByRole('menuitem', { name: 'Restore Previous Session' })
             .click();
         await expectSession(page, 'cube.fits', 2);
+    });
+
+    test('The session comes back with its channel map', async ({ page }) => {
+        const map = () =>
+            page.evaluate(() => {
+                const { channelMapStore } = (window as any).app;
+                return [
+                    channelMapStore.isChannelMapEnabled,
+                    channelMapStore.channelArray,
+                ];
+            });
+        await makeSession(page, 'cube.fits', 2);
+        await page.evaluate(() => {
+            const { channelMapStore } = (window as any).app;
+            channelMapStore.setNumRows(1);
+            channelMapStore.setChannelMapEnabled(true);
+            channelMapStore.setStartChannel(1);
+        });
+        expect(await map()).toEqual([true, [1, 2]]);
+        await expect
+            .poll(() => savedSession(page), { timeout: 15000 })
+            .toMatchObject({
+                workspace: { channelMap: { enabled: true, startChannel: 1 } },
+            });
+
+        await page.reload();
+        await expect(
+            page.getByText('Your previous session is still available.'),
+        ).toBeVisible();
+        await page.evaluate(() =>
+            (window as any).app.fileBrowserStore.hideFileBrowser(),
+        );
+        await page.getByText('File', { exact: true }).first().click();
+        await page
+            .getByRole('menuitem', { name: 'Restore Previous Session' })
+            .click();
+        await expectSession(page, 'cube.fits', 2);
+        expect(await map()).toEqual([true, [1, 2]]);
     });
 
     test('A new window asks, and lists the sessions that were open', async ({

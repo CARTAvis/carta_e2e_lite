@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '../fixtures';
 import { PlaywrightDevPage } from '../utilities';
 import { BackendLink, reconnect } from './helpers/connection';
+import { expectSameScreen, settledScreen } from './helpers/workspace';
 
 const app = <T>(page: Page, code: string) =>
     page.evaluate(
@@ -366,4 +367,127 @@ test('An exported picture has the lines of all panels', async ({ page }) => {
         });
     }, png);
     expect(columns).toEqual([3, 3]);
+});
+
+const mapState = (page: Page) =>
+    app(
+        page,
+        `(({channelMapStore: map, activeFrame}) => ({
+            isOn: map.isChannelMapEnabled, channels: map.channelArray, grid: [map.numColumns, map.numRows], step: map.channelStep,
+            labels: [map.shouldShowChannelString, map.shouldShowFrequencyString, map.shouldShowVelocityString],
+            units: [map.shouldShowFrequencyStringUnit, map.shouldShowVelocityStringUnit],
+            text: [map.font, map.fontSize, map.hasCustomColor, map.color],
+            channel: activeFrame?.requiredChannel
+        }))(app)`,
+    );
+
+test('A workspace restores the channel map with its lines, and one without a map has the normal view', async ({
+    page,
+}) => {
+    const id = `${test.info().workerIndex}-${Date.now()}`;
+    const [name, plain] = [`e2e-map-${id}`, `e2e-no-map-${id}`];
+    const carta = await openMap(page, ['map-steps.fits']);
+    await draw(page, 0, RED);
+    const normal = await mapState(page);
+    try {
+        await app(page, 'app.channelMapStore.setNumColumns(2)');
+        await app(page, 'app.channelMapStore.setNumRows(2)');
+        expect(await app(page, `app.saveWorkspace('${plain}')`)).toBe(true);
+
+        await page.evaluate(() => {
+            const { channelMapStore: map } = (window as any).app;
+            map.setNumColumns(3);
+            map.setNumRows(1);
+            map.setChannelStep(2);
+            map.setShowChannelString(true);
+            map.setShowFrequencyString(true);
+            map.setShowFrequencyStringUnit(false);
+            map.setFont(2);
+            map.setFontSize(18);
+            map.setCustomColor(true);
+            map.setColor('#00ff00');
+        });
+        await showMap(page);
+        // The selected channel is not that of the first panel.
+        await app(page, 'app.channelMapStore.setStartChannel(1)');
+        await app(page, 'app.activeFrame.setChannels(3, 0, true)');
+        await app(
+            page,
+            'app.activeFrame.setZoom(app.activeFrame.zoomLevel * 1.2)',
+        );
+        const lines = [1, 3, 5].map(STEPS);
+        await expectLines(page, RED, lines, 'before');
+        const saved = await mapState(page);
+        expect(saved).toMatchObject({
+            isOn: true,
+            channels: [1, 3, 5],
+            channel: 3,
+        });
+        expect(await app(page, `app.saveWorkspace('${name}')`)).toBe(true);
+        const before = await settledScreen(page);
+
+        await carta.goto();
+        await app(page, `app.loadWorkspace('${name}')`);
+        await expectLines(page, RED, lines, 'restored');
+        expect(await mapState(page)).toEqual(saved);
+        await expectSameScreen(page, test.info(), before);
+        expect(await mapState(page), 'after a while').toEqual(saved);
+
+        await app(page, `app.loadWorkspace('${plain}')`);
+        expect(await mapState(page)).toMatchObject({
+            isOn: false,
+            grid: [2, 2],
+            step: 1,
+            labels: [false, false, false],
+            text: (normal as any).text,
+        });
+        await expect(page.locator('.channel-map-label-span')).toHaveCount(0);
+    } finally {
+        for (const workspace of [name, plain])
+            await app(
+                page,
+                `app.apiService.clearWorkspace('${workspace}')`,
+            ).catch(() => undefined);
+    }
+});
+
+test('A workspace whose image has fewer channels now shows the nearest ones, and its report says so', async ({
+    page,
+}) => {
+    const name = `e2e-map-short-${test.info().workerIndex}-${Date.now()}`;
+    const carta = await openMap(page, ['map-steps.fits'], 2, 1);
+    await showMap(page);
+    try {
+        expect(await app(page, `app.saveWorkspace('${name}')`)).toBe(true);
+        await page.evaluate(async (name) => {
+            const { apiService } = (window as any).app;
+            const workspace = await apiService.getWorkspace(name);
+            Object.assign(workspace.channelMap, {
+                startChannel: 20,
+                channelStep: 9,
+            });
+            await apiService.setWorkspace(name, workspace);
+        }, name);
+        await carta.goto();
+        await app(page, `app.loadWorkspace('${name}')`);
+        expect(await mapState(page)).toMatchObject({
+            isOn: true,
+            channels: [5],
+            step: 5,
+        });
+        await expect(
+            page.getByText(
+                'map-steps.fits has no channel 20, so the channel map starts at channel 5',
+            ),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                'The channel map of map-steps.fits cannot have a step of 9 channels, so it has a step of 5',
+            ),
+        ).toBeVisible();
+    } finally {
+        await app(page, `app.apiService.clearWorkspace('${name}')`).catch(
+            () => undefined,
+        );
+    }
 });
