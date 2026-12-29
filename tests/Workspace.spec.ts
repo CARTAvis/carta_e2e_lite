@@ -3035,6 +3035,13 @@ blend.addSelectedFrame(app.frames[1]);
                         (await catalogState(page))[0].table.displayedColumns,
                 )
                 .not.toContain('Size');
+            // The columns do not fill the table any more, so empty cells with lines follow them.
+            await expect(
+                catalog(page)
+                    .locator('.catalog-overlay-data-container')
+                    .locator('.bp6-table-cell-row-0.bp6-table-cell-ghost')
+                    .first(),
+            ).toBeAttached();
             await plotOverlay(page);
             const sizeMap = () =>
                 page.evaluate(() => {
