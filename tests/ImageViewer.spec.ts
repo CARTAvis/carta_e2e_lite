@@ -1304,7 +1304,7 @@ test.describe('Image Viewer', () => {
             .click();
         await expect(
             page.getByText(
-                'PointLineRectangleEllipsePolygonPolylineAnnotationsOpen sub menu',
+                'PointLineRectangleEllipsePolygonPolylineAnnulusAnnotationsOpen sub menu',
             ),
         ).toMatchAriaSnapshot(`
           - menu:
@@ -1314,6 +1314,7 @@ test.describe('Image Viewer', () => {
             - menuitem "Ellipse"
             - menuitem "Polygon"
             - menuitem "Polyline"
+            - menuitem "Annulus"
             - separator
             - menuitem "Annotations Open sub menu":
               - text: ""

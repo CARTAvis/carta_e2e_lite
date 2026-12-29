@@ -389,7 +389,7 @@ test.describe('Channel Map Widget', () => {
         await expect(labels(page)).toHaveCount(4);
         await waitForChannelTiles(page, [0, 1, 2, 3]);
         await carta.closeWidget('channel-map-control');
-        await page.locator('.root-menu').hover();
+        await page.locator('.root-menu').hover({ position: { x: 1, y: 1 } });
         await expect(page.locator('#raster-canvas').first()).toHaveScreenshot(
             'ChannelMap-SourceRestored.png',
         );
@@ -448,7 +448,7 @@ test.describe('Channel Map Widget', () => {
         await expect(labels(page)).toHaveCount(4);
         await waitForChannelTiles(page, [0, 1, 2, 3]);
         await carta.closeWidget('channel-map-control');
-        await page.locator('.root-menu').hover();
+        await page.locator('.root-menu').hover({ position: { x: 1, y: 1 } });
         await expect(page.locator('#raster-canvas').first()).toHaveScreenshot(
             'ChannelMap-SourceRestored.png',
         );
