@@ -463,7 +463,7 @@ test.describe('Image Layer Widget', () => {
             frame.updateCursorRegion({ x: 8, y: 6 });
         });
         await expect(page.getByTestId('viewer-cursor-info-bar')).toContainText(
-            'Value:  1.1e+1 K',
+            'Value:  11 K',
         );
         await expect(page.getByTestId('viewer-cursor-info-bar')).toContainText(
             'Velocity: 4.0000 km/s',

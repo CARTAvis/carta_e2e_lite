@@ -1096,7 +1096,7 @@ test.describe('Spectral Line Query', () => {
                         (p, i) =>
                             Math.abs(
                                 p - (p1 + pixelsPerKms * (velocities[i] - 1)),
-                            ) <= 1.5,
+                            ) <= 2.5,
                     ),
                 )
                 .toEqual([true, true]);

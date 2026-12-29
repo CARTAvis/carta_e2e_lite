@@ -712,7 +712,7 @@ test.describe('Spatial Matching', () => {
         };
         const value = async (row: number) => {
             const text = ((await cell(row, 1).textContent()) ?? '').trim();
-            const m = text.match(/^(-?[\d.]+e[+-]\d+)/);
+            const m = text.match(/^(-?\d+(?:\.\d+)?(?:e[+-]\d+)?)/);
             return m ? Number(m[1]) : text;
         };
         const expectRow = async (row: number, want: Point, v: number) => {

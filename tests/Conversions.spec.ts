@@ -313,7 +313,7 @@ test.describe('Sky Coordinate Conversions', () => {
                 ).toBeLessThan(toleranceMas(target));
                 // The viewer's cursor bar shows the same formatted pair.
                 await expect(bar).toContainText(`WCS: (${x}, ${y})`);
-                await expect(bar).toContainText('1.2e+2 K');
+                await expect(bar).toContainText('120 K');
             }
             await setSkySystem(page, 'AUTO');
             await carta.closeWidget('cursor-info');

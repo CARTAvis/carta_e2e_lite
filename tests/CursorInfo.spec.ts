@@ -217,8 +217,8 @@ test.describe('Cursor Info Widget', () => {
             .getByTestId('simple-table-0-1');
         // The second pixel is 0.001 d later.
         for (const [x, y, text] of [
-            [8, 8, '5.9000636e+4'],
-            [9, 8, '5.9000637e+4'],
+            [8, 8, '59000.636'],
+            [9, 8, '59000.637'],
         ] as const) {
             await moveCursorToPixel(page, x, y);
             await expect(bar).toContainText(`Value: ${text} d`);
@@ -257,10 +257,10 @@ test.describe('Cursor Info Widget', () => {
                 widget.setMeanRmsVisible(true);
         });
         await expect(page.getByTestId('x-profiler-info')).toContainText(
-            'Mean/RMS: 5.90006355e+4 / 4.61e-3',
+            'Mean/RMS: 59000.6355 / 0.00461',
         );
         await expect(page.getByTestId('y-profiler-info')).toContainText(
-            'Mean/RMS: 5.9000629e+4 / 7.38e-2',
+            'Mean/RMS: 59000.629 / 0.0738',
         );
 
         await page.evaluate(() =>

@@ -57,7 +57,7 @@ test('Auto-fits Gaussian_triple.fits', async ({ page }) => {
         expect(fluxes[index]).toBeCloseTo(expected, 2),
     );
     await expect(result).toContainText(
-        'Background      = 0.000000 (Jy/pixel) (fixed)',
+        'Background      = 0 (Jy/pixel) (fixed)',
     );
     await page.getByRole('tab', { name: 'Full Log' }).click();
     await expect(page.getByTestId('image-fitting-full-log-tab')).toContainText(
@@ -407,8 +407,8 @@ test.describe('Image fitting controls', () => {
         expectNear(amplitudes[0], 10, 0.15);
         expectNear(amplitudes[1], 5, 0.1);
         // Smart angular units: FWHM in px at 1 arcsec/px.
-        expect(text).toMatch(/FWHM Major Axis = [\d.]+ ± [\d.]+ \(arcsec\)/);
-        expect(text).toContain('Background      = 1.000000 (Jy/pixel) (fixed)');
+        expect(text).toMatch(/FWHM Major Axis = [\d.]+ ± [\d.e-]+ \(arcsec\)/);
+        expect(text).toContain('Background      = 1 (Jy/pixel) (fixed)');
         await expectLog(page, 'Region: entire image');
 
         await region.selectOption({ label: 'Region 1' });
@@ -525,7 +525,7 @@ test.describe('Image fitting controls', () => {
             )
             .toBe(2);
         let text = await fitAndWait(page);
-        expect(text).toContain('Amplitude       = 8.000000 (Jy/pixel) (fixed)');
+        expect(text).toContain('Amplitude       = 8 (Jy/pixel) (fixed)');
         expect(text).toMatch(/Center X\s+= \S+ \(fixed\)/);
         expect(text).toMatch(/Center Y\s+= \S+ ± /);
         let [component] = await fittedComponents(page);

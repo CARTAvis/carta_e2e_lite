@@ -452,7 +452,7 @@ test.describe('Stokes Hypercube', () => {
             .toBe(true);
         await expect
             .poll(() => widget.locator('.profiler-info').innerText())
-            .toContain('Q/I: 2.00e+2, U/I: 3.00e+2, PI/I: 3.61e+2, PA: 28.15');
+            .toContain('Q/I: 200, U/I: 300, PI/I: 361, PA: 28.15');
         await expect(widget.locator('.stokes-widget')).toHaveScreenshot(
             'stokes-fractional-plots.png',
         );
@@ -700,7 +700,7 @@ test.describe('Stokes Hypercube', () => {
             .selectOption(String(regionId));
         await fractionalPolarization.check({ force: true });
         await expect(widget.locator('.profiler-info')).toContainText(
-            'Q/I: 2.00e+2',
+            'Q/I: 200',
         );
 
         await images.selectOption({ label: '1: stokes.I.fits' });

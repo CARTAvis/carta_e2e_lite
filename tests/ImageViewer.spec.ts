@@ -1402,8 +1402,11 @@ test.describe('Image Viewer', () => {
         );
 
         await page.getByTestId('overlay-coordinate-button').click();
-        await expect(page.getByText('WCSFK5FK4GALECLICRSIMGOffset'))
-            .toMatchAriaSnapshot(`
+        await expect(
+            page.getByText(
+                'WCSFK5FK4GALECLICRSIMGFormatDegreesSexagesimalOffset',
+            ),
+        ).toMatchAriaSnapshot(`
           - menu:
             - menuitem "WCS"
             - menuitem "FK5"
@@ -1412,6 +1415,10 @@ test.describe('Image Viewer', () => {
             - menuitem "ECL"
             - menuitem "ICRS"
             - menuitem "IMG"
+            - separator:
+              - heading "Format" [level=6]
+            - menuitem "Degrees"
+            - menuitem "Sexagesimal"
             - checkbox "Offset"
             - text: Offset
         `);
@@ -4152,7 +4159,7 @@ test('The colorbar shows no unit for an image without one', async ({
     );
     await viewerCanvas.locator('.colorbar-stage').hover();
     await expect(viewerCanvas.locator('.colorbar-info')).toHaveText(
-        /^Colorscale: -?\d\.\d+e[+-]\d+$/,
+        /^Colorscale: -?\d+(\.\d+)?(e[+-]\d+)?$/,
     );
 });
 
