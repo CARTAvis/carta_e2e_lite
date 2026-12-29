@@ -193,6 +193,64 @@ async function screenPoint(
     };
 }
 
+// Drag with the mouse in the window that shows the viewer, between two pixels.
+async function drag(
+    main: Page,
+    target: Page,
+    start: [number, number],
+    end: [number, number],
+) {
+    const from = await screenPoint(main, target, ...start);
+    const to = await screenPoint(main, target, ...end);
+    await target.mouse.move(from.x, from.y);
+    await target.mouse.down();
+    await target.mouse.move(to.x, to.y, { steps: 8 });
+    await target.mouse.up();
+}
+
+async function popOutViewer(page: Page): Promise<Page> {
+    const popupPromise = page.waitForEvent('popup');
+    await page.getByTestId('image-view-header-popout-button').click();
+    const popup = await popupPromise;
+    await popup.setViewportSize({ width: 1000, height: 800 });
+    await expect(popup.getByTestId('viewer-div')).toBeVisible();
+    await expect(page.getByTestId('viewer-div')).toHaveCount(0);
+    return popup;
+}
+
+// Load cube.fits in gray with clip [-4, 4], and pop out the viewer.
+async function popOutGrayCube(page: Page): Promise<Page> {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    await page.evaluate(() => {
+        const { renderConfig } = (window as any).app.activeFrame;
+        renderConfig.setColorMap('gray');
+        renderConfig.setCustomScale(-4, 4);
+    });
+    return popOutViewer(page);
+}
+
+// Check pixels that popOutGrayCube draws: gray level 255 (v + 4) / 8.
+async function expectGrayCube(
+    main: Page,
+    popup: Page,
+    pixels: [number, number][] = [
+        [8, 8],
+        [2, 15],
+        [12, 0],
+    ],
+) {
+    for (const [x, y] of pixels)
+        await expect
+            .poll(async () => {
+                const rgb = await popupPixelRgb(main, popup, x, y);
+                const level = (255 * (cubeValue(x, y) + 4)) / 8;
+                return Math.max(...rgb.map((v) => Math.abs(v - level)));
+            })
+            .toBeLessThanOrEqual(2);
+}
+
 // Statistics of cube.fits channel z over pixels 4..11 in x and y.
 function boxStats(z: number) {
     const values: number[] = [];
@@ -816,6 +874,121 @@ test.describe('Popout Viewer', () => {
             )
             .toBe(false);
         expect(await pixel(page, 8, 8)).toBeCloseTo(cubeValue(8, 8, 1), 5);
+    });
+
+    test('Popped-out viewer keeps drawing the image while the main window is hidden', async ({
+        page,
+    }) => {
+        page.setDefaultTimeout(10_000);
+        const popup = await popOutGrayCube(page);
+        await expectGrayCube(page, popup);
+
+        // A browser gives a hidden window no animation frames. Playwright keeps
+        // a minimized window visible, so stop the frames instead.
+        await page.evaluate(() => {
+            window.requestAnimationFrame = () => 0;
+        });
+        const zoom = () =>
+            page.evaluate(() => (window as any).app.activeFrame.zoomLevel);
+        const initialZoom = await zoom();
+        const corner = await screenPoint(page, popup, 3, 3);
+        await popup.mouse.move(corner.x, corner.y);
+        await popup.mouse.wheel(0, -600);
+        await expect.poll(zoom).toBeGreaterThan(initialZoom * 1.5);
+        await expectGrayCube(page, popup, [
+            [2, 3],
+            [3, 3],
+            [4, 5],
+        ]);
+
+        // The canvas has the shape of the resized window, so the image is not
+        // stretched.
+        await popup.setViewportSize({ width: 1200, height: 600 });
+        await expect
+            .poll(() =>
+                popup
+                    .locator('#raster-canvas')
+                    .first()
+                    .evaluate((canvas: HTMLCanvasElement) => {
+                        const { width, height } =
+                            canvas.getBoundingClientRect();
+                        return (
+                            width > 1000 &&
+                            Math.abs(canvas.width - width * devicePixelRatio) <=
+                                1 &&
+                            Math.abs(
+                                canvas.height - height * devicePixelRatio,
+                            ) <= 1
+                        );
+                    }),
+            )
+            .toBe(true);
+        await expectGrayCube(page, popup, [
+            [2, 3],
+            [3, 3],
+        ]);
+
+        await popup.close({ runBeforeUnload: true });
+        await expect(page.getByTestId('viewer-div')).toBeVisible();
+    });
+
+    test('A region and the image follow a drag in the popped-out viewer', async ({
+        page,
+    }) => {
+        page.setDefaultTimeout(10_000);
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('cube.fits');
+        // The region is there before the viewer is popped out.
+        await page.getByTestId('rectangle-region-shortcut-button').click();
+        await drag(page, page, [5.5, 5.5], [7.5, 7.5]);
+        const center = () =>
+            page.evaluate(() => {
+                const region = (window as any).app.activeFrame.regionSet
+                    .regions[1];
+                return region?.regionId > 0
+                    ? [region.center.x, region.center.y]
+                    : null;
+            });
+        await expect.poll(center).not.toBeNull();
+        const [x, y] = (await center())!;
+
+        const popup = await popOutViewer(page);
+        // Drag its right edge, away from the handle that resizes it. The inside
+        // of a region does not take the pointer.
+        await drag(page, popup, [x + 2, y + 1], [x + 5, y + 5]);
+        await expect
+            .poll(async () => {
+                const moved = (await center())!;
+                return Math.max(
+                    Math.abs(moved[0] - x - 3),
+                    Math.abs(moved[1] - y - 4),
+                );
+            })
+            .toBeLessThan(0.1);
+
+        // Drag an empty part of the image to pan. The pan starts from the first
+        // step of the drag, so it is up to one of the 8 steps shorter.
+        const viewCenter = () =>
+            page.evaluate(() => {
+                const { x, y } = (window as any).app.activeFrame.center;
+                return [x, y];
+            });
+        const before = await viewCenter();
+        await drag(page, popup, [3, 12], [6, 10]);
+        await expect
+            .poll(async () => {
+                const after = await viewCenter();
+                return Math.max(
+                    Math.abs(after[0] - before[0] + 3),
+                    Math.abs(after[1] - before[1] - 2),
+                );
+            })
+            .toBeLessThan(0.5);
+        expect((await center())![0]).toBeCloseTo(x + 3, 0);
+
+        await popup.close({ runBeforeUnload: true });
+        await expect(page.getByTestId('viewer-div')).toBeVisible();
     });
 
     test('Popped-out viewer renders an RGB blend', async ({ page }) => {
