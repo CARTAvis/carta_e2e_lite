@@ -682,6 +682,8 @@ test.describe('Workspace saved to the backend', () => {
         page,
         cartaBackend,
     }, info) => {
+        // The comparison of the screens alone can take 15 s.
+        test.setTimeout(60_000);
         await load(page, 'hdu-coverage.fits');
         await drawRectangle(page);
         await appendHdu(page, 'hdu-coverage.fits', '1: coverage');

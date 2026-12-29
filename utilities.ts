@@ -746,6 +746,8 @@ export class PlaywrightDevPage {
                             telemetryMode: 'none',
                             telemetryConsentShown: true,
                             imageMultiPanelEnabled: false,
+                            // No notice of the session before, which would be in the pictures
+                            lastSession: 'never',
                             ...preferences,
                         },
                     },
