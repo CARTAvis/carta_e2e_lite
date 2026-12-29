@@ -1,5 +1,12 @@
+import { readFileSync, rmSync } from 'node:fs';
+import path from 'node:path';
+
 import { expect, test, type Page } from '../fixtures';
-import { fixtureBrowserPath, PlaywrightDevPage } from '../utilities';
+import {
+    fixtureBrowserPath,
+    fixtureFolder,
+    PlaywrightDevPage,
+} from '../utilities';
 import { BackendLink, isEvent } from './helpers/connection';
 import { icdEvent } from './helpers/icd';
 
@@ -317,8 +324,8 @@ test('The dialog opens the waterfall of a cube, whose sky axes have sliders', as
     await expectValue(page, 1, 2, 2124);
     expect(
         await app(page, 'app.activeFrame.cursorInfo.infoWCS'),
-        'the frequency in GHz, and the time in s',
-    ).toEqual({ x: '1.001', y: '7200' });
+        'the frequency in GHz, and the date of the time',
+    ).toEqual({ x: '1.001', y: '2020-05-31 02:00:00' });
 
     await expect(page.getByTestId(`animator-axis-slider-${RA}`)).toBeVisible();
     await setAxis(page, RA, 6);
@@ -328,6 +335,75 @@ test('The dialog opens the waterfall of a cube, whose sky axes have sliders', as
     await expect(page.getByTestId('viewer-div')).toHaveScreenshot(
         'waterfall.png',
     );
+});
+
+test('A time axis without a date has the values of the file on the screen', async ({
+    page,
+}) => {
+    await start(page);
+    await open(page, 'axes-undated.fits', { x: FREQ, y: TIME });
+    await expectValue(page, 1, 2, 2100);
+    expect(await app(page, 'app.activeFrame.cursorInfo.infoWCS')).toEqual({
+        x: '1.001',
+        y: '7200',
+    });
+});
+
+test('The save dialog takes a range of the times and the place of a slider', async ({
+    page,
+}) => {
+    const carta = await start(page);
+    await open(page, 'axes-energy.fits');
+    await setAxis(page, ENERGY, 2);
+    await settled(page);
+    await carta.selectMenuItem('File', 'Save Image');
+    const dialog = page.getByTestId('file-browser-dialog');
+    const name = 'axes-saved.fits';
+    const file = path.join(fixtureFolder, name);
+    rmSync(file, { force: true });
+    try {
+        const from = dialog.getByRole('textbox', { name: 'TIME from' });
+        const to = dialog.getByRole('textbox', { name: 'TIME to' });
+        const save = dialog.getByRole('button', { name: 'Save', exact: true });
+        await expect(from).toHaveValue('2020-05-31 00:00:00');
+        await expect(to).toHaveValue('2020-05-31 02:00:00');
+        // The nearest time
+        await from.fill('2020-05-31 00:50');
+        await from.press('Enter');
+        await expect(from).toHaveValue('2020-05-31 01:00:00');
+        await to.fill('2020-05-31');
+        await to.press('Enter');
+        await expect(to).toHaveValue('2020-05-31 00:00:00');
+        await expect(save).toHaveAttribute('aria-disabled', 'true');
+        await to.press('ArrowUp');
+        await to.press('ArrowUp');
+        await expect(to).toHaveValue('2020-05-31 02:00:00');
+
+        await dialog
+            .getByTestId(`save-axis-range-${ENERGY}`)
+            .getByText('Current')
+            .click();
+        for (const end of ['from', 'to'])
+            await expect(
+                dialog.getByRole('textbox', { name: `ENERGY ${end}` }),
+            ).toHaveValue('1.5');
+        await dialog.getByPlaceholder('Enter file name').fill(name);
+        await save.click();
+        await expect(dialog).toBeHidden();
+        const header = readFileSync(file).toString('latin1', 0, 2880);
+        const lengths = Array.from(header.matchAll(/NAXIS\d *= *(\d+)/g));
+        expect(lengths.map(([, length]) => Number(length))).toEqual([
+            8, 8, 4, 2, 1,
+        ]);
+
+        await open(page, name);
+        await expectValue(page, 3, 2, 21023);
+        await setAxis(page, TIME, 1);
+        await settled(page);
+        await expectValue(page, 3, 2, 22023);
+    } finally {
+        rmSync(file, { force: true });
+    }
 });
 
 test('A turned cube opens as in the file, and its notice opens the sky beside it', async ({
@@ -426,6 +502,37 @@ test('With time as channels, the channel map has a time in each panel, and the p
         [0, 1, 2, 3, 4].map((hour) => `2020-05-31T0${hour}:00:00`),
     );
     await settled(page);
+});
+
+test('A light curve in K uses the frequency on the slider', async ({
+    page,
+}) => {
+    await start(page);
+    await open(page, 'axes-beam.fits', { x: RA, y: DEC, channel: TIME });
+    await page.locator('#SpectralProfilerButton').click();
+    await expectValue(page, 3, 2, 23);
+    await page
+        .getByTestId('spectral-profiler-0-header-settings-button')
+        .click();
+    await page
+        .getByTestId('spectral-profiler-settings-intensity-unit-dropdown')
+        .selectOption('K');
+    const curve = () =>
+        app<number[]>(
+            page,
+            "Array.from(app.widgetsStore.spectralProfileWidgets.get('spectral-profiler-0').plotData.data[0], ({ y }) => Number(y.toPrecision(6)))",
+        );
+    // 1.222e6 / (GHz^2 arcsec^2) K for 1 Jy/beam, with a beam of 36 arcsec
+    const inKelvin = (channel: number) =>
+        [0, 1, 2, 3, 4].map((time) => {
+            const value = 23 + 100 * channel + 1000 * time;
+            const factor = 1.222e6 / ((1 + 0.001 * channel) ** 2 * 36 ** 2);
+            return Number((value * factor).toPrecision(6));
+        });
+    await expect.poll(curve).toEqual(inKelvin(0));
+    await setAxis(page, FREQ, 3);
+    await settled(page);
+    await expect.poll(curve).toEqual(inKelvin(3));
 });
 
 test('After a reconnect, the images have their axes, and the places that were chosen in the meantime', async ({

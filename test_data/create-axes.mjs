@@ -5,6 +5,8 @@ import { writeFileSync } from 'node:fs';
 //   axes-times  : RA, DEC, FREQ, TIME with 4 channels and 5 times, one hour apart from 2020-05-31 00:00 UTC on
 //   axes-between: RA, DEC, at 01:30 of that day, between two of the times. All pixels are 5.
 //   axes-energy : RA, DEC, FREQ, TIME, ENERGY with 4 channels, 3 times and 3 energies
+//   axes-undated: as axes-times, but the file does not say when the times begin
+//   axes-beam   : as axes-times, with a beam of 36 arcsec
 //   axes-turned : FREQ, RA, DEC with 4 channels
 const card = (key, value) =>
     `${key.padEnd(8)}= ${
@@ -115,4 +117,15 @@ write(
 write('axes-turned.fits', ['FREQ', 'RA', 'DEC'], {
     RESTFRQ: 1e9,
     SPECSYS: 'LSRK',
+});
+// Without a date for the time 0
+write('axes-undated.fits', ['RA', 'DEC', 'FREQ', 'TIME'], {
+    RESTFRQ: 1e9,
+    SPECSYS: 'LSRK',
+});
+write('axes-beam.fits', ['RA', 'DEC', 'FREQ', 'TIME'], {
+    ...DATED,
+    BMAJ: 0.01,
+    BMIN: 0.01,
+    BPA: 0,
 });
