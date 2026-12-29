@@ -1,6 +1,6 @@
 # CARTA E2E test plans
 
-This directory maps every currently collected Playwright test to its action and expected result. The collector reports **757 cases in 52 spec files**. The Playwright configuration splits Chromium specs into five projects, `test-group1` through `test-group5`. These are plans derived from the current source, not execution results.
+This directory maps every currently collected Playwright test to its action and expected result. The collector reports **758 cases in 52 spec files**. The Playwright configuration splits Chromium specs into five projects, `test-group1` through `test-group5`. These are plans derived from the current source, not execution results.
 
 ## Shared execution plan
 
@@ -88,7 +88,7 @@ Use concise Title Case names for `test.describe()` groups. Write individual test
 | [WorkspaceSnapshot](./WorkspaceSnapshot.md)               |    39 | Session state besides images, regions and catalogs: widget, dialog, toolbar and panel settings, online query forms and generated previews.                                                                                                                                                                                                        |
 | [WorkspaceRestoreWatch](./WorkspaceRestoreWatch.md)       |     9 | The watch that reads the store when a workspace load ends: a state that a microtask repairs, a load in one task, a failed load, a load that never starts, and Recovery, also for a moment only.                                                                                                                                                   |
 | [WorkspaceRoundTrip](./WorkspaceRoundTrip.md)             |    11 | Contours, vectors, regions, annotations, pan and zoom, render settings, a color blend, PV axis zoom and the docked layout come back as they looked, checked by screenshot comparison.                                                                                                                                                             |
-| [WorkspaceStorage](./WorkspaceStorage.md)                 |     9 | Workspaces kept in the browser, on a read-only server and on a server that refuses a save: replace, delete, storage full, 413, 403 and 400 messages, the backend schema check, share links.                                                                                                                                                       |
+| [WorkspaceStorage](./WorkspaceStorage.md)                 |    10 | Workspaces kept in the browser, on a read-only server and on a server that refuses a save: replace, delete, storage full, 413, 403 and 400 messages, the backend schema check, share links.                                                                                                                                                       |
 | [WorkspaceWriteback](./WorkspaceWriteback.md)             |    17 | Which stored workspace a read and a write-back reach for names with `#`, `?`, `%23` and `/` (W7a), and write-backs after another session saved (W7b).                                                                                                                                                                                             |
 
 ## Coverage notes

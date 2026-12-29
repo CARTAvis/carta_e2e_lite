@@ -314,4 +314,63 @@ test.describe('Workspace storage', () => {
             ),
         ).toBeVisible();
     });
+
+    test('Names a value that a workspace cannot have, lets the user change it, and keeps the rest of the layout', async ({
+        page,
+    }) => {
+        await useDatabaseMode(page, 'none');
+        await new PlaywrightDevPage(page).goto();
+        await load(page, 'cube.fits');
+        /** No control can set a border of 40 pixels, only a script. */
+        await page.evaluate(() => {
+            const { overlaySettings } = (window as any).app;
+            overlaySettings.border.setWidth(40);
+            overlaySettings.title.setFontSize(33);
+        });
+        await saveAs(page, 'wide');
+        const question = page.getByRole('alertdialog');
+        await expect(question).toContainText('border.width is 40');
+        await expect(question).toContainText('must be <= 30');
+        await question.getByRole('button', { name: 'Cancel' }).click();
+        await expect(workspaceDialog(page)).toBeVisible();
+        expect(await browserWorkspaces(page)).toEqual({});
+
+        await workspaceSaveButton(workspaceDialog(page)).click();
+        await question.getByRole('button', { name: 'OK' }).click();
+        await expect(workspaceDialog(page)).toBeHidden();
+        /** The settings of the overlay in the layout of the saved workspace. */
+        const savedOverlay = (borderWidth?: number) =>
+            page.evaluate((borderWidth) => {
+                const all = JSON.parse(
+                    localStorage.getItem('savedWorkspaces')!,
+                );
+                const settingsOf = (item: any): any =>
+                    item?.widgetSettings?.wcsOverlay ??
+                    item?.content?.map(settingsOf).find(Boolean);
+                const overlay = settingsOf(all.wide.layout.docked);
+                if (borderWidth) {
+                    overlay.border.width = borderWidth;
+                    localStorage.setItem(
+                        'savedWorkspaces',
+                        JSON.stringify(all),
+                    );
+                }
+                return overlay;
+            }, borderWidth);
+        const overlay = await savedOverlay();
+        expect(overlay.title.fontSize).toBe(33);
+        expect(overlay.border).not.toHaveProperty('width');
+
+        // A workspace of an earlier version can have the value. Only the value is left out.
+        await savedOverlay(40);
+        await openWorkspace(page, 'wide', { checkSave: false });
+        const { border, title } = await page.evaluate(() => {
+            const { overlaySettings } = (window as any).app;
+            return {
+                border: overlaySettings.border.width,
+                title: overlaySettings.title.fontSize,
+            };
+        });
+        expect([border, title]).toEqual([1, 33]);
+    });
 });
