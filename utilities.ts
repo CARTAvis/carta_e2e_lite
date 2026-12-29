@@ -1427,3 +1427,21 @@ export async function expectSettledScreenshot(
     await waitForTiles(page);
     await expect(locator).toHaveScreenshot(name);
 }
+
+/** Picks a resolution in the toolbar export menu and downloads the PNG. */
+export async function exportPngFromToolbar(page: Page, resolution: string) {
+    const menu = page.locator('.bp6-popover-content').filter({
+        has: page.getByRole('button', { name: 'PNG', exact: true }),
+    });
+    if (!(await menu.isVisible()))
+        await page.getByTestId('export-image-view-button').click();
+    const radio = menu.getByRole('radio', { name: resolution, exact: true });
+    await menu
+        .locator('label')
+        .filter({ hasText: new RegExp(`^\\s*${resolution}\\s*$`) })
+        .click();
+    await expect(radio).toBeChecked();
+    const pending = page.waitForEvent('download');
+    await menu.getByRole('button', { name: 'PNG', exact: true }).click();
+    return pending;
+}

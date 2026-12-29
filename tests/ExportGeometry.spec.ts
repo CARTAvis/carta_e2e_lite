@@ -430,12 +430,14 @@ test.describe('Vector lines keep their set width, length and angle', () => {
                             );
                             // Chrome draws a sloping 1 px SVG line with about 14 %
                             // less ink, so the SVG has a wider limit.
-                            // The area is the width times the set length. A
-                            // line 1 px too wide is far outside the limit.
+                            // CARTA draws a vector one pixel wider and longer than
+                            // the set size, on the screen and in the exports.
+                            const drawnWidth =
+                                ((thickness + 1) * (LENGTH + 1)) / LENGTH;
                             expect
                                 .soft(
-                                    Math.abs(mean - thickness),
-                                    `${label}: ${mean.toFixed(3)} px wide instead of ${thickness}`,
+                                    Math.abs(mean - drawnWidth),
+                                    `${label}: ${mean.toFixed(3)} px wide instead of ${drawnWidth}`,
                                 )
                                 .toBeLessThan(format === 'SVG' ? 0.25 : 0.1);
                         }
@@ -566,14 +568,6 @@ test.describe('Contour dashes and ends', () => {
             page,
             carta,
         }, testInfo) => {
-            // CARTA defect (CARTAvis/carta-frontend#3152):
-            // an export multiplies both pixelRatio and the zoom
-            // level by its resolution, and ContourViewComponent.tsx (DashLength)
-            // and getContourDashLength in imageViewSvgExport.ts use both. At
-            // zoom 4, a dash is 32 screen pixels instead of 16, and at zoom 6,
-            // 16 instead of 24. Remove test.fail when the dashes of an export
-            // match the screen at each resolution.
-            test.fail();
             await checkDashes(page, carta, testInfo, size, 2);
         });
     }

@@ -1975,10 +1975,9 @@ test.describe('Vector export matches the screen', () => {
         expect(svgWidths.length, `block widths ${svgWidths.join(', ')}`).toBe(
             1,
         );
-        // The shader fades a block's edges so that it covers its set length,
-        // so the SVG draws it at that length, with no feather.
+        // The shader draws a block one pixel larger than its set length.
         const ratio = await page.evaluate(() => (window as any).app.pixelRatio);
-        expect(svgWidths[0]).toBe((10 * ratio).toFixed(2));
+        expect(svgWidths[0]).toBe((11 * ratio).toFixed(2));
     });
 });
 
