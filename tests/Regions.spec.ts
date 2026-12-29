@@ -1965,7 +1965,9 @@ test('An exported image has the selected regions, but not their handles', async 
         await expect.poll(screen).not.toBe(plain);
         const withHandles = await screen();
         expect((await exported()) === without, `region ${index}`).toBe(true);
-        // The user still has the handles.
-        expect((await screen()) === withHandles).toBe(true);
+        // The user still has the handles, once the regions are drawn again.
+        await expect
+            .poll(async () => (await screen()) === withHandles)
+            .toBe(true);
     }
 });
