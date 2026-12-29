@@ -17,6 +17,14 @@ function world(px: number, py: number): [number, number] {
     const dec = Math.asin(m * Math.cos(d0) + n * Math.sin(d0)) / rad;
     return [ra, dec];
 }
+// The angle on the sky of a region at a pixel: north is not exactly along the y axis away from the reference pixel.
+function skyAngle([x, y]: [number, number], rotation: number) {
+    const [a, b] = [world(x, y - 0.5), world(x, y + 0.5)];
+    const east = (b[0] - a[0]) * Math.cos(world(x, y)[1] * rad);
+    return rotation + Math.atan2(east, b[1] - a[1]) / rad;
+}
+// An angle in an expected line. It is compared as a number, because its last digits depend on the way it is calculated.
+const angleText = (value: number) => `<${value}>`;
 // One cube.fits pixel is 0.001 deg = 3.6 arcsec along both axes.
 const arcsec = (px: number) => (px * cdelt * 3600).toFixed(4);
 
@@ -129,7 +137,7 @@ function crtfPixelLine(r: RegionSpec) {
 }
 
 // CRTF in world coordinates (printed by casa::AnnRegion): degrees with 8
-// decimals, lengths in arcsec, angles with 8 decimals. Unlabelled regions
+// decimals, lengths in arcsec, and angles on the sky. Unlabelled regions
 // carry casa's default bold font; labelled ones the normal font CARTA sets.
 function crtfWorldLine(r: RegionSpec) {
     const w = ([x, y]: [number, number]) => {
@@ -138,11 +146,11 @@ function crtfWorldLine(r: RegionSpec) {
     };
     const len = ([x, y]: [number, number]) =>
         `[${arcsec(x)}arcsec, ${arcsec(y)}arcsec]`;
-    const angle = `${(r.rotation ?? 0).toFixed(8)}deg`;
     const [c, s] = r.points;
+    const angle = `${angleText(skyAngle(c, r.rotation ?? 0))}deg`;
     const shape = {
         point: () => `symbol [${w(c)}, s]`,
-        box: () => `centerbox [${w(c)}, ${len(s)}]`,
+        box: () => `rotbox [${w(c)}, ${len(s)}, ${angle}]`,
         rotbox: () => `rotbox [${w(c)}, ${len(s)}, ${angle}]`,
         ellipse: () => `ellipse [${w(c)}, ${len(s)}, ${angle}]`,
         circle: () => `circle [${w(c)}, ${arcsec(s[0])}arcsec]`,
@@ -192,16 +200,29 @@ function ds9WorldLine(r: RegionSpec) {
             .join(', ');
     const [c, s] = r.points;
     const size = s && `${arcsec(s[0])}", ${arcsec(s[1])}"`;
+    // DS9 has one direction of north for the whole image, that of its middle.
+    const angle = angleText(skyAngle([7.5, 7.5], Number(ds9Angle(r))));
     const shape = {
         point: () => `point(${w(c)})`,
-        box: () => `box(${w(c)}, ${size}, ${ds9Angle(r)})`,
-        rotbox: () => `box(${w(c)}, ${size}, ${ds9Angle(r)})`,
-        ellipse: () => `ellipse(${w(c)}, ${size}, ${ds9Angle(r)})`,
+        box: () => `box(${w(c)}, ${size}, ${angle})`,
+        rotbox: () => `box(${w(c)}, ${size}, ${angle})`,
+        ellipse: () => `ellipse(${w(c)}, ${size}, ${angle})`,
         circle: () => `circle(${w(c)}, ${arcsec(s[0])}")`,
         poly: () => `polygon(${r.points.map(w).join(', ')})`,
         line: () => `line(${r.points.map(w).join(', ')})`,
     }[r.kind]();
     return shape + ds9Style(r);
+}
+
+// A file on the sky has the pixels of each region in a comment, so that the same image gives the same region again.
+const pixelComments = '# CARTA regions 1';
+function pixelComment(r: RegionSpec) {
+    const p = ([x, y]: [number, number]) => `[${x}, ${y}]`;
+    const [c, s] = r.points;
+    if (['point', 'poly', 'line'].includes(r.kind))
+        return `# CARTA pixels points=[${r.points.map(p).join(', ')}]`;
+    const size = r.type === 4 ? 'radii' : 'size';
+    return `# CARTA pixels center=${p(c)} ${size}=${p(s)} angle=${r.rotation ?? 0}`;
 }
 
 type Format = 'CRTF' | 'DS9';
@@ -211,15 +232,16 @@ function expectedRegionFile(
     coord: Coord,
     regions: RegionSpec[],
 ) {
+    const worldLines = (line: (r: RegionSpec) => string) =>
+        regions.flatMap((r) => [pixelComment(r), line(r)]);
     if (format === 'CRTF')
-        return [
-            crtfHeader,
-            ...regions.map(coord === 'World' ? crtfWorldLine : crtfPixelLine),
-        ];
-    return [
-        ...ds9Header(coord === 'World' ? 'icrs' : 'image'),
-        ...regions.map(coord === 'World' ? ds9WorldLine : ds9PixelLine),
-    ];
+        return coord === 'World'
+            ? [crtfHeader, pixelComments, ...worldLines(crtfWorldLine)]
+            : [crtfHeader, ...regions.map(crtfPixelLine)];
+    if (coord === 'Pixel')
+        return [...ds9Header('image'), ...regions.map(ds9PixelLine)];
+    const [version, ...rest] = ds9Header('icrs');
+    return [version, pixelComments, ...rest, ...worldLines(ds9WorldLine)];
 }
 
 // Compare every line; a RegExp entry matches a volatile line (the version).
@@ -229,7 +251,17 @@ function expectFileLines(text: string, expected: (string | RegExp)[]) {
     expect(lines).toHaveLength(expected.length);
     expected.forEach((line, index) => {
         if (line instanceof RegExp) expect(lines[index]).toMatch(line);
-        else expect(lines[index], `line ${index + 1}`).toBe(line);
+        else {
+            const [start, angle, end] = line.split(/<(.*?)>/);
+            const name = `line ${index + 1}`;
+            if (angle === undefined) {
+                expect(lines[index], name).toBe(line);
+                return;
+            }
+            const found = lines[index].slice(start.length, -end.length);
+            expect(lines[index], name).toBe(start + found + end);
+            expect(Number(found), name).toBeCloseTo(Number(angle), 4);
+        }
     });
 }
 
