@@ -1,0 +1,168 @@
+import { expect, test, type BrowserContext, type Page } from '../fixtures';
+import { open } from '../utilities';
+
+const files = (page: Page) =>
+    page.evaluate(() =>
+        (window as any).app.frames.map((frame: any) => frame.filename),
+    );
+
+/** Opens an image, changes the session, and waits until the browser has a copy with the changes. */
+async function makeSession(page: Page, name: string, channel: number) {
+    await open(page, name);
+    await page.evaluate((channel) => {
+        const { activeFrame } = (window as any).app;
+        activeFrame.setChannels(channel, 0, true);
+        activeFrame.regionSet.addRectangularRegion({ x: 5, y: 5 }, 4, 4);
+    }, channel);
+    await expect
+        .poll(
+            () =>
+                page.evaluate(
+                    () =>
+                        new Promise((resolve) => {
+                            const request = indexedDB.open('carta-sessions');
+                            request.onsuccess = () => {
+                                const all = request.result
+                                    .transaction('sessions')
+                                    .objectStore('sessions')
+                                    .getAll();
+                                all.onsuccess = () => {
+                                    const id =
+                                        sessionStorage.getItem(
+                                            'cartaSessionId',
+                                        );
+                                    resolve(
+                                        all.result.find((s) => s.id === id)
+                                            ?.numRegions,
+                                    );
+                                    request.result.close();
+                                };
+                            };
+                        }),
+                ),
+            { timeout: 15000 },
+        )
+        .toBe(1);
+}
+
+async function expectSession(page: Page, name: string, channel: number) {
+    await expect.poll(() => files(page), { timeout: 10000 }).toEqual([name]);
+    await expect
+        .poll(() =>
+            page.evaluate(() => {
+                const { activeFrame, isLoadingWorkspace } = (window as any).app;
+                return [
+                    isLoadingWorkspace,
+                    activeFrame?.requiredChannel,
+                    activeFrame?.regionSet.regions.length,
+                ];
+            }),
+        )
+        .toEqual([false, channel, 2]);
+}
+
+/** Opens CARTA in another window of the same browser, without what the other tests set up. */
+async function openWindow(context: BrowserContext, url: string) {
+    const page = await context.newPage();
+    await page.goto(url);
+    return page;
+}
+
+const dialog = (page: Page) => page.getByTestId('last-session-dialog');
+
+test.describe('The last session', () => {
+    test('A page that is loaded again starts empty, and its notice brings the session back', async ({
+        page,
+    }) => {
+        await makeSession(page, 'cube.fits', 2);
+        await page.reload();
+        const notice = page.getByText(
+            'Your previous session is still available.',
+        );
+        await expect(notice).toBeVisible();
+        expect(await files(page)).toEqual([]);
+        await expect(dialog(page)).toBeHidden();
+
+        // The notice closes with a click, and the menu still has the session.
+        await page
+            .locator('.bp6-toast', { has: notice })
+            .getByRole('button', { name: 'Close' })
+            .click();
+        await expect(notice).toBeHidden();
+        await page.evaluate(() =>
+            (window as any).app.fileBrowserStore.hideFileBrowser(),
+        );
+        await page.getByText('File', { exact: true }).first().click();
+        await page
+            .getByRole('menuitem', { name: 'Restore Previous Session' })
+            .click();
+        await expectSession(page, 'cube.fits', 2);
+    });
+
+    test('A new window asks, and lists the sessions that were open', async ({
+        page,
+        context,
+    }) => {
+        await makeSession(page, 'cube.fits', 2);
+        const address = page.url();
+        const second = await openWindow(context, address);
+        // The first session is still open in its window.
+        await expect
+            .poll(() =>
+                second.evaluate(
+                    () =>
+                        (window as any).app?.fileBrowserStore?.isLoadingList !==
+                        undefined,
+                ),
+            )
+            .toBe(true);
+        await expect(dialog(second)).toBeHidden();
+        await makeSession(second, 'single.fits', 0);
+
+        // Both windows close at once, as when the browser closes.
+        await Promise.all([page.close(), second.close()]);
+        const third = await openWindow(context, address);
+        await expect(dialog(third)).toBeVisible();
+        const rows = third.getByTestId('last-session-row');
+        await expect(rows).toHaveCount(2);
+        await expect(rows.filter({ hasText: 'single.fits' })).toHaveCount(1);
+        const first = rows.filter({ hasText: 'cube.fits' });
+        await expect(first).toContainText('1 image, 1 region');
+        await first.click();
+        await third.getByTestId('last-session-restore-button').click();
+        await expectSession(third, 'cube.fits', 2);
+    });
+
+    test('Start new is remembered, and the preference brings the session back again', async ({
+        page,
+        context,
+    }) => {
+        await makeSession(page, 'cube.fits', 3);
+        const address = page.url();
+        await page.close();
+        const second = await openWindow(context, address);
+        await second.getByText('Do not ask again').click();
+        await second.getByTestId('last-session-start-new-button').click();
+        await expect(dialog(second)).toBeHidden();
+        expect(await files(second)).toEqual([]);
+        await expect
+            .poll(() =>
+                second.evaluate(
+                    () => (window as any).app.preferenceStore.lastSessionMode,
+                ),
+            )
+            .toBe('never');
+        await second.evaluate(() =>
+            (window as any).app.preferenceStore.setPreference(
+                'lastSession',
+                'always',
+            ),
+        );
+        await second.waitForTimeout(500);
+        await second.close();
+
+        const third = await openWindow(context, address);
+        await expectSession(third, 'cube.fits', 3);
+        await expect(dialog(third)).toBeHidden();
+    });
+});

@@ -31,6 +31,7 @@ const testGroups = [
             '**/ImageLayer.spec.ts',
             '**/ImageViewer.spec.ts',
             '**/Layout.spec.ts',
+            '**/LastSession.spec.ts',
             '**/LoadingFiles.spec.ts',
             '**/OnlineDataQuery.spec.ts',
             '**/OverlayTicks.spec.ts',
