@@ -1,4 +1,10 @@
-import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import {
+    copyFileSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '../fixtures';
 import {
@@ -40,6 +46,7 @@ import {
 import {
     answerTo,
     cancelledIdOf,
+    decodeImageView,
     decodeMessage,
     eventOf,
     field,
@@ -524,6 +531,42 @@ test.describe('Restore of the session after a reconnect', () => {
             await setChannel(page, 2);
             expect(await freshValueAt(page, link, 'iquv.fits', 8, 8)).toBe(6);
             expect(await freshValueAt(page, link, map, 8, 8)).toBe(24);
+        });
+
+        test('is replaced by one with other pixels, and nothing of the old pixels stays', async ({
+            page,
+        }) => {
+            const cube = readFileSync(path.join(fixtureFolder, 'cube.fits'));
+            await loseFile(page);
+            // The same header, and every pixel is 100 more. The pixels are big-endian 32 bit numbers after the header.
+            const pixels = Buffer.from(cube);
+            const start = 2880;
+            for (let i = 0; i < 16 * 16 * 5; i++) {
+                const place = start + 4 * i;
+                pixels.writeFloatBE(pixels.readFloatBE(place) + 100, place);
+            }
+            writeFileSync(path.join(folder, 'moved.fits'), pixels);
+            await chooseInBrowser(
+                page,
+                'moved.fits',
+                `${fixtureBrowserPath}/${path.basename(folder)}`,
+            );
+            await continueButton(page).click();
+            await restored(page, link);
+            expect(await freshValueAt(page, link, 'moved.fits', 8, 8)).toBe(
+                101.5,
+            );
+            // The page had all tiles of the image. It asks for them again, and draws nothing else.
+            const { id } = (await getFrames(page)).find(
+                ({ filename }) => filename === 'moved.fits',
+            )!;
+            expect(
+                link
+                    .sentNow(isEvent(icdEvent.setImageView))
+                    .map(decodeImageView)
+                    .some((view) => view.fileId === id && view.newTiles.length),
+            ).toBe(true);
+            expect(await freshValueAt(page, link, goneMap, 8, 8)).toBe(124);
         });
 
         test('can be opened again, or from a new place, with what was made from it', async ({

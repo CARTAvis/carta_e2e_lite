@@ -633,6 +633,33 @@ test('Goes on after a reconnect, with the page that is shown and the next one', 
         .toBeGreaterThan(0);
 });
 
+test('Has all tiles after a reconnect with another Stokes, also those that the loss interrupted', async ({
+    page,
+}) => {
+    page.setDefaultTimeout(10_000);
+    const link = new BackendLink();
+    await link.install(page);
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('iquv.fits');
+    await carta.selectMenuItem('Widgets', 'Channel Map Control');
+    await toggle(page, 'Enable channel map mode');
+    await waitForChannelTiles(page, [0, 1, 2, 3]);
+    link.hold(isEvent(icdEvent.setChannelMapView));
+    await page.evaluate(() =>
+        (window as any).app.activeFrame.setChannels(0, 1, true),
+    );
+    await expect.poll(() => link.held).toBeGreaterThan(0);
+    await reconnect(page, link);
+    expect((await channelTiles(page, [0])).length).toBe(1);
+    await waitForChannelTiles(page, [0, 1, 2, 3]);
+    await expect
+        .poll(() =>
+            page.evaluate(() => (window as any).app.tileService.remainingTiles),
+        )
+        .toBe(0);
+});
+
 test('Returning to the first page cancels a pending channel change', async ({
     page,
 }) => {
