@@ -1,4 +1,4 @@
-import { test as base } from '@playwright/test';
+import { test as base, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, rmSync } from 'node:fs';
 import net from 'node:net';
@@ -45,6 +45,25 @@ async function stop(child: ChildProcess) {
         child.kill('SIGKILL');
         await closed;
     }
+}
+
+/**
+ * Waits until the icons are drawn as SVG. The page loads their shapes after its start, and draws them with a font until then. The font has
+ * other widths and edges, so a picture that is taken too early differs in every icon. Another page than CARTA is left alone.
+ */
+export async function waitForIcons(page: Page) {
+    if (!(await page.locator('#root').count())) return;
+    await page
+        .waitForFunction(
+            () =>
+                document.querySelector('.bp6-icon svg') &&
+                !document.querySelector('.bp6-icon:not(:has(svg))'),
+            undefined,
+            { timeout: 20_000 },
+        )
+        .catch((cause) => {
+            throw new Error('The shapes of the icons did not load', { cause });
+        });
 }
 
 /**
@@ -128,4 +147,19 @@ export const test = base.extend<{}, { cartaBackend: CartaBackend }>({
         { scope: 'worker', timeout: 120_000 },
     ],
     baseURL: async ({ cartaBackend }, use) => use(cartaBackend.url),
+    page: async ({ page }, use) => {
+        const goto = page.goto.bind(page);
+        const reload = page.reload.bind(page);
+        page.goto = async (...args) => {
+            const response = await goto(...args);
+            await waitForIcons(page);
+            return response;
+        };
+        page.reload = async (...args) => {
+            const response = await reload(...args);
+            await waitForIcons(page);
+            return response;
+        };
+        await use(page);
+    },
 });
