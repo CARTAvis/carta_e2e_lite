@@ -84,6 +84,7 @@ const testGroups = [
             '**/ChannelMap.spec.ts',
             '**/ScaleBar.spec.ts',
             '**/ChannelMapLines.spec.ts',
+            '**/ImageAxes.spec.ts',
             '**/Conversions.spec.ts',
             '**/BackendConnection.spec.ts',
             '**/Reconnect.spec.ts',

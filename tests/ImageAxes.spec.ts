@@ -1,0 +1,520 @@
+import { expect, test, type Page } from '../fixtures';
+import { fixtureBrowserPath, PlaywrightDevPage } from '../utilities';
+import { BackendLink, isEvent } from './helpers/connection';
+import { icdEvent } from './helpers/icd';
+
+// Each value of these images tells its place: x + 10 y + 100 channel + 1000 time + 10000 energy (test_data/create-axes.mjs).
+type Selection = {
+    x: number;
+    y: number;
+    channel?: number;
+    positions?: { axis: number; index: number }[];
+};
+const [RA, DEC, FREQ, TIME, ENERGY] = [0, 1, 2, 3, 4];
+
+const app = <T>(page: Page, code: string) =>
+    page.evaluate(
+        (code) => new Function('app', `return ${code}`)((window as any).app),
+        code,
+    ) as Promise<T>;
+const pending = (page: Page) => app<string[]>(page, 'app.pendingDrawing');
+const settled = (page: Page) =>
+    expect.poll(() => pending(page), { timeout: 15_000 }).toEqual([]);
+
+/** Opens an image beside the others, with chosen axes or the usual ones, and returns its name. */
+async function open(page: Page, file: string, axes?: Selection) {
+    const name = await page.evaluate(
+        async ([folder, file, axes]) => {
+            const { app } = window as any;
+            const frame = await app.appendFile(
+                folder,
+                file,
+                '',
+                false,
+                true,
+                true,
+                axes,
+            );
+            return frame.filename as string;
+        },
+        [fixtureBrowserPath, file, axes] as const,
+    );
+    await settled(page);
+    return name;
+}
+
+/** The value at a pixel of the active image, from the backend. The cursor comes from another pixel, so that an old value does not count. */
+async function valueAt(page: Page, x: number, y: number) {
+    const move = (x: number, y: number) =>
+        page.evaluate(
+            ({ x, y }) => {
+                const frame = (window as any).app.activeFrame;
+                frame.setCursorPosition({ x, y });
+                frame.updateCursorRegion({ x, y });
+            },
+            { x, y },
+        );
+    const read = () =>
+        page.evaluate(() => {
+            const { value, position } =
+                (window as any).app.activeFrame.cursorValue ?? {};
+            return position && [position.x, position.y, value];
+        });
+    await move(0, 0);
+    await expect.poll(async () => (await read())?.slice(0, 2)).toEqual([0, 0]);
+    await move(x, y);
+    await expect.poll(async () => (await read())?.slice(0, 2)).toEqual([x, y]);
+    return (await read())![2];
+}
+const expectValue = (page: Page, x: number, y: number, value: number) =>
+    expect
+        .poll(() => valueAt(page, x, y), { timeout: 10_000 })
+        .toBeCloseTo(value, 2);
+
+/** The lowest and the highest value of the shown plane, which come with its tiles. */
+const range = (page: Page) =>
+    app<number[]>(
+        page,
+        '[app.activeFrame.renderConfig.histogramMin, app.activeFrame.renderConfig.histogramMax]',
+    );
+const setAxis = (page: Page, axis: number, index: number) =>
+    page.evaluate(
+        ([axis, index]) => {
+            const { app } = window as any;
+            return app.goToAxisPosition(app.activeFrame, axis, index);
+        },
+        [axis, index] as const,
+    );
+const show = (page: Page, index: number) =>
+    page.evaluate((index) => {
+        const { app } = window as any;
+        app.updateActiveImageByFrame(app.frames[index]);
+    }, index);
+
+/** Records the places that an axis of the first image has while it plays, in the order in which they are shown. */
+async function play(page: Page, axis: number, steps: number) {
+    await page.evaluate((axis) => {
+        const w = window as any;
+        w.__places = [];
+        const look = () => {
+            const place = w.app.frames[0].axisPlaces.shown.get(axis);
+            const low = w.app.frames[0].renderConfig.histogramMin;
+            if (w.app.isChosenPlaneShown(w.app.frames[0])) {
+                const last = w.__places.at(-1);
+                if (last?.[0] !== place) w.__places.push([place, low]);
+            }
+            w.__look = requestAnimationFrame(look);
+        };
+        look();
+        w.app.animatorStore.setFrameRate(10);
+    }, axis);
+    await page.getByTestId('animator-play-stop-button').click();
+    await expect
+        .poll(() => page.evaluate(() => (window as any).__places.length), {
+            timeout: 15_000,
+        })
+        .toBeGreaterThan(steps);
+    await page.getByTestId('animator-play-stop-button').click();
+    return page.evaluate(() => {
+        cancelAnimationFrame((window as any).__look);
+        return (window as any).__places as [number, number][];
+    });
+}
+
+const start = async (page: Page) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await page.evaluate(() => {
+        const { app } = window as any;
+        app.fileBrowserStore.hideFileBrowser();
+        app.widgetsStore.selectDockedWidgetTab('animator');
+    });
+    return carta;
+};
+
+test.setTimeout(90_000);
+
+test('The times of a cube have a slider, are played in their order, and come from the cache when they are shown again', async ({
+    page,
+}) => {
+    const link = new BackendLink();
+    await link.install(page);
+    await start(page);
+    await open(page, 'axes-times.fits');
+    const slider = page.getByTestId('animator-time-series-slider');
+    await expect(slider).toContainText('axes-times.fits');
+    await expectValue(page, 3, 2, 23);
+
+    const tilesSent = () =>
+        link.received.filter(({ body }) =>
+            isEvent(icdEvent.rasterTileData)(body),
+        ).length;
+    const goTo = async (time: number, channel = 0) => {
+        await app(page, `app.timeSeriesStore.setIndex(${time})`);
+        const low = 1000 * time + 100 * channel;
+        await expect.poll(() => range(page)).toEqual([low, low + 77]);
+        await settled(page);
+    };
+    await goTo(2);
+    await expectValue(page, 3, 2, 2023);
+    await goTo(1);
+    const before = tilesSent();
+    expect(before).toBeGreaterThan(0);
+    await goTo(0);
+    await goTo(2);
+    expect(tilesSent(), 'tiles for times that were shown before').toBe(before);
+    await expectValue(page, 3, 2, 2023);
+
+    // The channel stays with another time.
+    await app(page, 'app.activeFrame.setChannel(3)');
+    await expectValue(page, 3, 2, 2323);
+    await goTo(4, 3);
+    await expectValue(page, 3, 2, 4323);
+
+    await page.getByTestId('animator-time-series-mode').check({ force: true });
+    const places = await play(page, TIME, 7);
+    places.slice(1).forEach(([time, low], i) => {
+        expect(time).toBe((places[i][0] + 1) % 5);
+        expect(low, `the picture of time ${time}`).toBe(1000 * time + 300);
+    });
+});
+
+test('A time series has the times of a cube, with another image between two of them', async ({
+    page,
+}) => {
+    await start(page);
+    await open(page, 'axes-times.fits');
+    await open(page, 'axes-between.fits');
+    await page.evaluate(() => {
+        const { app } = window as any;
+        app.imageViewConfigStore.setMultiPanelEnabled(false);
+        app.setTimeSeriesMembers(app.frames, true);
+    });
+    const elements = () =>
+        app<string[]>(
+            page,
+            'app.timeSeriesStore.elements.map((e) => e.isoUtc.slice(11, 16))',
+        );
+    expect(await elements()).toEqual([
+        '00:00',
+        '01:00',
+        '01:30',
+        '02:00',
+        '03:00',
+        '04:00',
+    ]);
+    await expect(page.getByTestId('animator-time-series-slider')).toContainText(
+        'Time series',
+    );
+    const expected: [string, number][] = [
+        ['axes-times.fits', 23],
+        ['axes-times.fits', 1023],
+        ['axes-between.fits', 5],
+        ['axes-times.fits', 2023],
+    ];
+    for (const [index, [name, value]] of expected.entries()) {
+        await app(page, `app.timeSeriesStore.setIndex(${index})`);
+        await expect(page.getByTestId('image-view-header-title')).toHaveText(
+            name,
+        );
+        await settled(page);
+        await expectValue(page, 3, 2, value);
+    }
+});
+
+test('The dialog opens the waterfall of a cube, whose sky axes have sliders', async ({
+    page,
+}) => {
+    const carta = await start(page);
+    await carta.selectMenuItem('File', 'Open Image');
+    const browser = page.getByTestId('file-browser-dialog');
+    await browser.getByText('axes-between.fits', { exact: true }).click();
+    const button = page.getByTestId('file-browser-axes-button');
+    await expect(
+        browser.getByRole('button', { name: 'Load', exact: true }),
+    ).toBeEnabled();
+    await expect(button).toBeHidden();
+    await browser.getByText('axes-times.fits', { exact: true }).click();
+    await button.click();
+    await page
+        .getByRole('button', { name: 'Waterfall (frequency and time)' })
+        .click();
+    const dec = page.getByTestId(`axes-dialog-row-${DEC}`);
+    await expect(dec.getByRole('combobox')).toHaveValue('fixed');
+    await expect(dec.getByRole('combobox')).toContainText('Slider');
+    await dec.getByRole('spinbutton').fill('2');
+    await dec.getByRole('spinbutton').press('Tab');
+    await expect(page.getByTestId('axes-dialog-summary')).toHaveText(
+        'Shows FREQ by TIME (4 × 5), without channels, at RA 4 and DEC 2.',
+    );
+    await page.getByTestId('axes-dialog-open-button').click();
+    await expect(page.getByTestId('image-view-header-title')).toHaveText(
+        'axes-times.fits (FREQ by TIME)',
+    );
+    await settled(page);
+    await expectValue(page, 1, 2, 2124);
+    expect(
+        await app(page, 'app.activeFrame.cursorInfo.infoWCS'),
+        'the frequency in GHz, and the time in s',
+    ).toEqual({ x: '1.001', y: '7200' });
+
+    await expect(page.getByTestId(`animator-axis-slider-${RA}`)).toBeVisible();
+    await setAxis(page, RA, 6);
+    await settled(page);
+    await expectValue(page, 1, 2, 2126);
+    await page.mouse.move(0, 0);
+    await expect(page.getByTestId('viewer-div')).toHaveScreenshot(
+        'waterfall.png',
+    );
+});
+
+test('A turned cube opens as in the file, and its notice opens the sky beside it', async ({
+    page,
+}) => {
+    await start(page);
+    expect(await open(page, 'axes-turned.fits')).toBe('axes-turned.fits');
+    await expectValue(page, 1, 3, 103);
+    await expect(
+        page.getByText(
+            'axes-turned.fits shows FREQ by RA over DEC, as in the file.',
+        ),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Open sky (RA and DEC)' }).click();
+    await expect
+        .poll(() => app(page, 'app.imageViewConfigStore.imageNames'))
+        .toEqual([
+            'axes-turned.fits',
+            'axes-turned.fits (RA by DEC over FREQ)',
+        ]);
+    await settled(page);
+    await app(page, 'app.activeFrame.setChannel(2)');
+    await expectValue(page, 3, 5, 253);
+    expect(await app(page, 'app.activeFrame.isValidWcs')).toBe(true);
+
+    // The usual images have no notice.
+    await open(page, 'axes-times.fits');
+    await expect(page.getByText(/axes-times.fits shows/)).toHaveCount(0);
+});
+
+test('An axis of energies has a slider, and is played until another image becomes active', async ({
+    page,
+}) => {
+    await start(page);
+    await open(page, 'axes-energy.fits');
+    await open(page, 'axes-between.fits');
+    await show(page, 0);
+    const slider = page.getByTestId(`animator-axis-slider-${ENERGY}`);
+    await expect(slider).toContainText('0.5 keV');
+    await setAxis(page, ENERGY, 2);
+    await expect(slider).toContainText('1.5 keV');
+    await setAxis(page, TIME, 1);
+    await settled(page);
+    await expectValue(page, 3, 2, 21023);
+
+    await slider.locator('.bp6-control-indicator').click();
+    const places = await play(page, ENERGY, 5);
+    places.slice(1).forEach(([energy, low], i) => {
+        expect(energy).toBe((places[i][0] + 1) % 3);
+        expect(low, `the picture of energy ${energy}`).toBe(
+            10000 * energy + 1000,
+        );
+    });
+
+    await page.getByTestId('animator-play-stop-button').click();
+    await show(page, 1);
+    await expect(slider).toBeHidden();
+    expect(await app(page, 'app.animatorStore.isAnimationActive')).toBe(false);
+    await show(page, 0);
+    await expect(slider.getByRole('radio')).toBeChecked();
+});
+
+test('With time as channels, the channel map has a time in each panel, and the profile is a light curve', async ({
+    page,
+}) => {
+    await start(page);
+    const name = await open(page, 'axes-times.fits', {
+        x: RA,
+        y: DEC,
+        channel: TIME,
+        positions: [{ axis: FREQ, index: 1 }],
+    });
+    expect(name).toBe('axes-times.fits (RA by DEC over TIME)');
+    await app(page, 'app.activeFrame.setChannel(3)');
+    await expectValue(page, 3, 2, 3123);
+    await expect(page.getByTestId('animator-slider')).toContainText('Time');
+    await expect(page.getByTestId('animator-slider')).toContainText(
+        '2020-05-31T03:00:00',
+    );
+
+    await page.locator('#SpectralProfilerButton').click();
+    await expectValue(page, 3, 2, 3123);
+    await expect(
+        page.locator('.spectral-profiler-widget').first(),
+    ).toContainText('2020-05-31T03:00:00 UTC');
+
+    await page.evaluate(() => {
+        const { channelMapStore: map } = (window as any).app;
+        map.setNumColumns(3);
+        map.setNumRows(2);
+        map.setShowFrequencyString(true);
+        map.setChannelMapEnabled(true);
+        map.setStartChannel(0);
+    });
+    await expect(page.locator('.channel-map-label-span')).toHaveText(
+        [0, 1, 2, 3, 4].map((hour) => `2020-05-31T0${hour}:00:00`),
+    );
+    await settled(page);
+});
+
+test('After a reconnect, the images have their axes, and the places that were chosen in the meantime', async ({
+    page,
+}) => {
+    const link = new BackendLink();
+    await link.install(page);
+    await start(page);
+    await open(page, 'axes-turned.fits', { x: 1, y: 2, channel: 0 });
+    await open(page, 'axes-energy.fits');
+    await setAxis(page, ENERGY, 1);
+    await open(page, 'axes-times.fits', {
+        x: FREQ,
+        y: TIME,
+        positions: [
+            { axis: RA, index: 3 },
+            { axis: DEC, index: 2 },
+        ],
+    });
+    await show(page, 1);
+    link.disconnect();
+    await expect
+        .poll(() => app(page, 'app.isImageAvailable(app.frames[1])'))
+        .toBe(false);
+    await setAxis(page, TIME, 2);
+    await page.getByRole('button', { name: 'Retry' }).first().click();
+    await expect
+        .poll(
+            () =>
+                app(
+                    page,
+                    '!app.isResumingSession && app.frames.every((f) => app.isImageAvailable(f))',
+                ),
+            { timeout: 20_000 },
+        )
+        .toBe(true);
+    for (const [index, value] of [
+        [0, 23],
+        [1, 12023],
+        [2, 3223],
+    ]) {
+        await show(page, index);
+        await settled(page);
+        await expectValue(
+            page,
+            index === 2 ? 2 : 3,
+            index === 2 ? 3 : 2,
+            value,
+        );
+    }
+});
+
+test('A workspace on the server restores the axes, their places, the channel map, the played axis, and a moment of another place', async ({
+    page,
+}) => {
+    const name = `e2e-axes-${test.info().workerIndex}-${Date.now()}`;
+    const carta = await start(page);
+    await open(page, 'axes-energy.fits');
+    await setAxis(page, TIME, 1);
+    await setAxis(page, ENERGY, 2);
+    await page.evaluate(async () => {
+        const { app } = window as any;
+        const [frame] = app.frames;
+        frame.regionSet.addRectangularRegion({ x: 3, y: 3 }, 2, 2);
+        const request = {
+            fileId: frame.frameInfo.fileId,
+            moments: [0],
+            axis: 3,
+            regionId: -1,
+            spectralRange: { min: 0, max: 3 },
+            mask: 0,
+            pixelRange: { min: 0, max: 0 },
+            keep: false,
+        };
+        await app.requestMoment(request, frame);
+        app.updateActiveImageByFrame(frame);
+    });
+    await setAxis(page, ENERGY, 1);
+    await open(page, 'axes-times.fits', {
+        x: FREQ,
+        y: TIME,
+        positions: [
+            { axis: RA, index: 3 },
+            { axis: DEC, index: 2 },
+        ],
+    });
+    await open(page, 'axes-turned.fits', { x: 1, y: 2, channel: 0 });
+    await show(page, 0);
+    await page
+        .getByTestId(`animator-axis-slider-${ENERGY}`)
+        .locator('.bp6-control-indicator')
+        .click();
+    await page.evaluate(() => {
+        const { channelMapStore: map } = (window as any).app;
+        map.setNumRows(1);
+        map.setChannelMapEnabled(true);
+        map.setStartChannel(1);
+    });
+    // The image goes to a channel of the map a moment later.
+    await expect
+        .poll(() => app(page, 'app.activeFrame.requiredChannel'))
+        .toBe(1);
+    await settled(page);
+    const state = () =>
+        page.evaluate(() => {
+            const { app } = window as any;
+            const { channelMapStore: map, animatorStore: animator } = app;
+            return {
+                images: app.frames
+                    .map((f: any) => [
+                        f.filename,
+                        f.axisPlaces.placeKey,
+                        f.regionSet.regions.length,
+                    ])
+                    .sort(),
+                map: [map.isChannelMapEnabled, map.channelArray],
+                animator: [animator.animationMode, animator.animatedAxisName],
+                active: app.activeFrame?.filename,
+            };
+        });
+    const saved = await state();
+    expect(saved).toMatchObject({
+        map: [true, [1, 2]],
+        animator: [4, 'ENERGY'],
+        active: 'axes-energy.fits',
+    });
+    try {
+        expect(await app(page, `app.saveWorkspace('${name}')`)).toBe(true);
+        await carta.goto();
+        await app(page, `app.loadWorkspace('${name}')`);
+        await expect.poll(state, { timeout: 15_000 }).toEqual(saved);
+        await app(page, 'app.channelMapStore.setChannelMapEnabled(false)');
+        for (const [file, x, y, value] of [
+            ['axes-energy.fits', 3, 2, 11123],
+            // Of all channels at energy 2
+            ['axes-energy.fits.moment.average', 3, 2, 21173],
+            ['axes-times.fits (FREQ by TIME)', 1, 2, 2123],
+            ['axes-turned.fits (RA by DEC over FREQ)', 3, 2, 23],
+        ] as const) {
+            await page.evaluate((file) => {
+                const { app } = window as any;
+                app.updateActiveImageByFrame(
+                    app.frames.find((f: any) => f.filename === file),
+                );
+            }, file);
+            await settled(page);
+            await expectValue(page, x, y, value);
+        }
+    } finally {
+        await app(page, `app.apiService.clearWorkspace('${name}')`).catch(
+            () => undefined,
+        );
+    }
+});

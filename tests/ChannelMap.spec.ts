@@ -591,6 +591,8 @@ test.describe('Panels of the channel map', () => {
         expect(
             await page.evaluate(() => (window as any).app.animatorStore.step),
         ).toBe(1);
+        // The image goes to a channel of the first page a moment after the map.
+        await expect.poll(channel).toBeLessThan(3);
         await toggle(page, 'Enable channel map mode');
         await expect(labels(page)).toHaveCount(0);
         const before = await channel();
