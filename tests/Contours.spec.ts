@@ -1,7 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import type { TestInfo } from '@playwright/test';
 import { expect, test, type Page } from '../fixtures';
-import { clickClearOfTooltip, PlaywrightDevPage } from '../utilities';
+import {
+    clickClearOfTooltip,
+    exportPngFromToolbar,
+    PlaywrightDevPage,
+} from '../utilities';
 
 const dialog = (page: Page) => page.getByTestId('contour-dialog');
 const tags = (page: Page) =>
@@ -252,15 +256,13 @@ async function expectExportsKeepDashes(page: Page, testInfo: TestInfo) {
     expect(screen.dash).toBeLessThan(screen.period);
 
     for (const [label, ratio] of [
-        ['Normal (100%)', 1],
-        ['High (200%)', 2],
-        ['Highest (400%)', 4],
+        ['100%', 1],
+        ['200%', 2],
+        ['400%', 4],
     ] as const) {
-        await page.getByTestId('export-image-view-button').click();
-        const download = page.waitForEvent('download');
-        await page.getByRole('menuitem', { name: label }).click();
+        const download = await exportPngFromToolbar(page, label);
         const path = testInfo.outputPath(`contour-dashes-${ratio}.png`);
-        await (await download).saveAs(path);
+        await download.saveAs(path);
         const png = (await readFile(path)).toString('base64');
         const exported = await measureDashes(
             page,

@@ -15,6 +15,7 @@ const testGroups = [
             '**/Catalog.spec.ts',
             '**/CatalogSave.spec.ts',
             '**/ClipRules.spec.ts',
+            '**/Mask.spec.ts',
             '**/NumberFormat.spec.ts',
             '**/RasterDisplay.spec.ts',
             '**/Contours.spec.ts',
@@ -26,6 +27,7 @@ const testGroups = [
     {
         name: 'test-group2',
         testMatch: [
+            '**/ExportImage.spec.ts',
             '**/FileBrowser.spec.ts',
             '**/FileFormats.spec.ts',
             '**/ImageFitting.spec.ts',
@@ -68,6 +70,8 @@ const testGroups = [
             '**/Statistics.spec.ts',
             '**/Stokes.spec.ts',
             '**/VectorOverlay.spec.ts',
+            '**/ExportVector.spec.ts',
+            '**/ExportGeometry.spec.ts',
         ],
     },
     {
