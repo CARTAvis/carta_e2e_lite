@@ -423,5 +423,5 @@ test('Histogram with a log scale has ticks when it is zoomed in below 1', async 
         });
     await expect
         .poll(() => labels.jsonValue())
-        .toEqual(expect.arrayContaining(['5.10e-1', '5.90e-1']));
+        .toEqual(expect.arrayContaining(['0.51', '0.59']));
 });

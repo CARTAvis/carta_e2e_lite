@@ -161,7 +161,7 @@ async function fit(page: Page) {
     const name = await newImage(page, before, /model/i);
     // The fit holds the background at 0, as the fixture does.
     await expect(page.getByTestId('image-fitting-result-tab')).toContainText(
-        'Background      = 0.000000 (Jy/pixel) (fixed)',
+        'Background      = 0 (Jy/pixel) (fixed)',
     );
     await carta.closeDialog('fitting-dialog');
     return name;

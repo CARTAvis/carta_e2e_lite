@@ -109,28 +109,24 @@ test.describe('Statistics Widget', () => {
 
         await image.selectOption('0');
         await region.selectOption('1');
-        await expect(value('NumPixels')).toHaveText(
-            '2.550000000000e+2 pixel(s)',
-        );
-        await expect(value('Sum')).toHaveText('3.044375000000e+2 K');
-        await expect(value('Mean')).toHaveText('1.193872549020e+0 K');
-        await expect(value('Min')).toHaveText('-3.875000000000e+0 K');
-        await expect(value('Max')).toHaveText('1.937500000000e+0 K');
+        await expect(value('NumPixels')).toHaveText('255 pixel(s)');
+        await expect(value('Sum')).toHaveText('304.4375 K');
+        await expect(value('Mean')).toHaveText('1.19387254902 K');
+        await expect(value('Min')).toHaveText('-3.875 K');
+        await expect(value('Max')).toHaveText('1.9375 K');
         await checkDerivedStatistics(table);
 
         await image.selectOption('1');
         await region.selectOption('2');
-        await expect(value('NumPixels')).toHaveText(
-            '2.550000000000e+2 pixel(s)',
-        );
-        await expect(value('Sum')).toHaveText('3.044375000000e+2 K');
+        await expect(value('NumPixels')).toHaveText('255 pixel(s)');
+        await expect(value('Sum')).toHaveText('304.4375 K');
 
         const stokes = widget.getByTestId('polarization-dropdown');
         await stokes.selectOption({ label: 'Stokes Q' });
-        await expect(value('Sum')).toHaveText('6.088750000000e+2 K');
-        await expect(value('Mean')).toHaveText('2.387745098039e+0 K');
-        await expect(value('Min')).toHaveText('-7.750000000000e+0 K');
-        await expect(value('Max')).toHaveText('3.875000000000e+0 K');
+        await expect(value('Sum')).toHaveText('608.875 K');
+        await expect(value('Mean')).toHaveText('2.387745098039 K');
+        await expect(value('Min')).toHaveText('-7.75 K');
+        await expect(value('Max')).toHaveText('3.875 K');
         await checkDerivedStatistics(table, 2);
         // A widget's pinned Stokes selection must not change the viewer plane.
         expect(await pixel(page, 8, 8, true)).toBeCloseTo(1.5, 5);
@@ -167,13 +163,11 @@ test.describe('Statistics Widget', () => {
                 .locator('td')
                 .nth(1);
 
-        await expect(value('NumPixels')).toHaveText(
-            '1.680000000000e+2 pixel(s)',
-        );
-        await expect(value('Sum')).toHaveText('2.103750000000e+2 K');
-        await expect(value('Mean')).toHaveText('1.252232142857e+0 K');
-        await expect(value('Min')).toHaveText('-3.875000000000e+0 K');
-        await expect(value('Max')).toHaveText('1.937500000000e+0 K');
+        await expect(value('NumPixels')).toHaveText('168 pixel(s)');
+        await expect(value('Sum')).toHaveText('210.375 K');
+        await expect(value('Mean')).toHaveText('1.252232142857 K');
+        await expect(value('Min')).toHaveText('-3.875 K');
+        await expect(value('Max')).toHaveText('1.9375 K');
         expect(await pixel(page, 8, 8, true)).toBeCloseTo(1.5, 5);
         await testInfo.attach('statistics-partial-region.png', {
             body: await page.screenshot(),
@@ -330,7 +324,7 @@ test.describe('Computed polarization statistics', () => {
             await stokes.selectOption({ label: component });
             const expected = computedSamples(component, 0);
             await expect(statsValue(table, 'NumPixels')).toHaveText(
-                '2.550000000000e+2 pixel(s)',
+                '255 pixel(s)',
             );
             await expectStats(table, expected);
             await expect(statsValue(table, 'Mean')).toContainText(unit);
@@ -674,7 +668,7 @@ test.describe('Extra statistics quantities', () => {
                     .poll(async () =>
                         (await extraValue(table, name).innerText()).trim(),
                     )
-                    .toBe(`${value.toExponential(12)} K`);
+                    .toBe(`${Number(value.toPrecision(13))} K`);
             }
 
             // The TSV export lists the same rows as the table. The dialog
@@ -1137,11 +1131,11 @@ test('The spectral profiles of the cursor and of a region keep the digits of 64-
     );
     const info = page.getByTestId('spectral-profiler-info-0');
     // The mean of the delays is 2.6, and their RMS around it is sqrt(5.84).
-    const meanRms = 'Mean/RMS: 5.90005916e+4/2.42e-3';
-    await expect(info).toContainText(', 5.900058900e+4)');
+    const meanRms = 'Mean/RMS: 59000.5916/0.00242';
+    await expect(info).toContainText(', 59000.589)');
     await expect(info).toContainText(meanRms);
     await setChannel(page, 3);
-    await expect(info).toContainText(', 5.900059600e+4)');
+    await expect(info).toContainText(', 59000.596)');
     await expect(info).toContainText(meanRms);
 
     // Four by four pixels from (4, 6) to (7, 9), so the mean is that of the point between them.

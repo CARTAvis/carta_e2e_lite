@@ -475,7 +475,7 @@ for (const { name, width, height, depth, bitpix, dataType, cursor, rgb } of [
         depth: 1,
         bitpix: '8',
         dataType: 'uChar (rescaled to float)',
-        cursor: 'Image: 470 px, 0.0',
+        cursor: 'Image: 470 px, 0',
         rgb: [
             [252, 254, 164, 255],
             [0, 0, 3, 255],

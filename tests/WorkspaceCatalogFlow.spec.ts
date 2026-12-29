@@ -75,8 +75,8 @@ function magStatistic(sources: typeof linked) {
     const mean = values.reduce((a, b) => a + b, 0) / n;
     const std = Math.sqrt(values.reduce((a, b) => a + (b - mean) ** 2, 0) / n);
     const rms = Math.sqrt(values.reduce((a, b) => a + b * b, 0) / n);
-    // CARTA prints each value with toExponential(4).
-    const e = (value: number) => value.toExponential(4);
+    // CARTA prints each value with five digits.
+    const e = (value: number) => String(Number(value.toPrecision(5)));
     return `Mag - count: ${n}, valid count: ${n}, mean: ${e(mean)}, rms: ${e(rms)}, stddev: ${e(std)}, min: ${e(Math.min(...values))}, max: ${e(Math.max(...values))}`;
 }
 

@@ -1178,7 +1178,7 @@ test.describe('TXT Export', () => {
             expect(Math.abs(fwhm[1] - want.fwhm[1])).toBeLessThan(0.05);
         }
         expect(exported.text).toContain(
-            'Background      = 1.000000 (Jy/pixel) (fixed)',
+            'Background      = 1 (Jy/pixel) (fixed)',
         );
 
         await page.getByRole('tab', { name: 'Full Log' }).click();
