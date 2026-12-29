@@ -86,3 +86,9 @@ npm test -- --project=test-group4 tests/MomentMap.spec.ts
 ## Coverage additions
 
 Check finite map pixels against an independent oracle and white/black RGB under clipped linear gray scaling and inversion. A separate malformed-response recovery case checks cleared requests/no valid added map, reopens the source and retries. The warning defect stays isolated. Validate the reset-rest-frequency map before marking the reset-button expected failure.
+
+## Fixes of reported bugs
+
+| Case                                                                                                       | Action                                                                                                                               | Expected result                                                                                                                           |
+| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| A changed rest frequency keeps the channels of the velocities of `conv-vrad.fits` and `conv-velo-lsr.fits` | Generate a moment image over the whole range in the velocities of the file, change the rest frequency, generate again, and reset it. | Each request has channels 0 to 4. A velocity still belongs to its channel, as for a click in the Spectral Profiler (carta-frontend#3147). |

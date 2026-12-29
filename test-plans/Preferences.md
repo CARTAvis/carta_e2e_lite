@@ -44,3 +44,9 @@ All tabs exercise their controls through the UI, assert preference state and sav
 - Widget specs continue to own detailed per-widget rendering, editing, and matching behavior. Frontend unit tests own scaling math, colormap helpers, catalog column-selection permutations, and workspace configuration serialization; these E2E cases check visible preference wiring and representative consumers.
 
 Run with `npm test -- --project=test-group5 Preferences --workers=2 --retries=0`. Baseline images are under `tests/Preferences.spec.ts-snapshots/`; review them when the configured frontend or platform changes. Case counts describe collection, not passing results.
+
+## Fixes of reported bugs
+
+| Case                                                                                   | Action                                                                                                                                                  | Expected result                                                                                          |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| The new stable release and the new beta release are shown until the user has seen them | Fake the list of releases with a beta release and an older stable one, press OK, then add another stable one with a lower number than the beta release. | The message names both. After OK only the release that was published later is new (carta-frontend#2718). |

@@ -1,6 +1,6 @@
 # ImageViewer test plan
 
-**Source:** [`tests/ImageViewer.spec.ts`](../tests/ImageViewer.spec.ts) · **Cases:** 40
+**Source:** [`tests/ImageViewer.spec.ts`](../tests/ImageViewer.spec.ts) · **Cases:** 41
 
 Viewer controls, settings, layouts and raster appearance.
 
@@ -97,3 +97,9 @@ These cases exercise mounted UI conversion and rendering; coordinate parser synt
 | Case                                                                       | Interaction                                                                                                                | Expected result                                                  |
 | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
 | Pixels that are large compared with their differences keep their structure | Load `offset-32bit.fits`, 230.5 K with steps of 0.02 K, with the default compression, a gray color map and a linear scale. | The gray level of each checked pixel is nearest to its own step. |
+
+## Fixes of reported bugs
+
+| Case                                                          | Action                                                                                  | Expected result                                                            |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Option + E exports the image on macOS, where it is a dead key | Send the key event of Option + E as Chrome on macOS reports it, and that of Option + U. | Option + E downloads a PNG. Option + U does nothing (carta-frontend#2968). |

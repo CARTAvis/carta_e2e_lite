@@ -574,4 +574,46 @@ test.describe('Vector Overlay', () => {
             'vector-overlay-angle-then-intensity.png',
         );
     });
+
+    test('Catalogs are above contours and vectors, and below regions, as in an exported image', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('iquv.fits');
+
+        // The layers at the center of the image, the top one first.
+        const layers = () =>
+            page.evaluate(() => {
+                const box = document
+                    .querySelector('.raster-canvas')!
+                    .getBoundingClientRect();
+                const names = [
+                    'region-stage',
+                    'catalog-canvas',
+                    'vector-overlay-canvas',
+                    'contour-canvas',
+                    'raster-canvas',
+                ];
+                return document
+                    .elementsFromPoint(
+                        box.x + box.width / 2,
+                        box.y + box.height / 2,
+                    )
+                    .flatMap((element) =>
+                        names.filter((name) =>
+                            element.classList.contains(name),
+                        ),
+                    );
+            });
+        await expect
+            .poll(layers)
+            .toEqual([
+                'region-stage',
+                'catalog-canvas',
+                'vector-overlay-canvas',
+                'contour-canvas',
+                'raster-canvas',
+            ]);
+    });
 });

@@ -1,6 +1,6 @@
 # Regions test plan
 
-**Source:** [`tests/Regions.spec.ts`](../tests/Regions.spec.ts) · **Cases:** 14
+**Source:** [`tests/Regions.spec.ts`](../tests/Regions.spec.ts) · **Cases:** 15
 
 Region and annotation creation, editing and styling, matched frames, the Region List widget, CRTF/DS9 import and export, and connected profiler output.
 
@@ -43,3 +43,9 @@ Region and annotation creation, editing and styling, matched frames, the Region 
 ```sh
 npm test -- --project=test-group3 tests/Regions.spec.ts
 ```
+
+## Fixes of reported bugs
+
+| Case                                                              | Action                                                                                                                                    | Expected result                                                               |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| An exported image has the selected regions, but not their handles | Export `cube.fits` with a point, a line, a rectangle, an ellipse and a polygon, without a selected region and with each of them selected. | All exported images are the same. The handles on the screen stay (carta#194). |

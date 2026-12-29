@@ -1025,3 +1025,31 @@ for (const catalog of [false, true]) {
         }
     });
 }
+
+test('Without a login, the address of an image goes to the dashboard and comes back complete', async ({
+    page,
+}) => {
+    // The "~" of this name gives a "+" in base64.
+    const search =
+        '?file=/data/1010~1060MHz/1644503471_sdp_l0.1010~1060MHz.LMCORC_im_3.image.tt0';
+    expect(Buffer.from(search).toString('base64')).toContain('+');
+    await page.route('**/config', (route) =>
+        route.fulfill({
+            json: {
+                dashboardAddress: '/dashboard',
+                tokenRefreshAddress: '/api/auth/refresh',
+            },
+        }),
+    );
+    await page.route('**/api/auth/refresh', (route) =>
+        route.fulfill({ status: 403, json: {} }),
+    );
+    await page.route('**/dashboard?*', (route) =>
+        route.fulfill({ contentType: 'text/html', body: 'Login' }),
+    );
+    await page.goto(`/${search}`);
+    await page.waitForURL('**/dashboard?*');
+    // The dashboard of carta-controller reads it in this way.
+    const encoded = new URL(page.url()).searchParams.get('redirectParams')!;
+    expect(await page.evaluate((text) => atob(text), encoded)).toBe(search);
+});
