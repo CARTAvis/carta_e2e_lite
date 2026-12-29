@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, type Page } from '../fixtures';
-import { PlaywrightDevPage } from '../utilities';
+import { exportPngFromToolbar, PlaywrightDevPage } from '../utilities';
 
 // The defect only shows on a GPU canvas: software rendering, the default of
 // headless Chromium, keeps the ticks inside the border even without the fix.
@@ -103,14 +103,12 @@ test('Coordinate ticks stay inside the border on screen and in an exported PNG',
 
     await page.getByTestId('viewer-div').hover();
     for (const [label, ratio] of [
-        ['Normal (100%)', 1],
-        ['High (200%)', 2],
+        ['100%', 1],
+        ['200%', 2],
     ] as const) {
-        await page.getByTestId('export-image-view-button').click();
-        const pending = page.waitForEvent('download');
-        await page.getByRole('menuitem', { name: label }).click();
+        const download = await exportPngFromToolbar(page, label);
         const target = testInfo.outputPath(`ticks-${ratio}.png`);
-        await (await pending).saveAs(target);
+        await download.saveAs(target);
         const png = (await readFile(target)).toString('base64');
         const count = await countTickPixels(
             page,
