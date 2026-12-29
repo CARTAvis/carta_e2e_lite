@@ -75,8 +75,8 @@ async function scriptOf(page: Page, url: string) {
             status: 'done',
             progress: 1,
             error: null,
+            reason: null,
             code: null,
-            errorCode: null,
         });
         return job;
     };
@@ -490,7 +490,7 @@ test.describe('Scripting', () => {
             const job = await script.call('startMoments', fileId, {
                 moments: [MAXIMUM],
             });
-            expect(job).toMatchObject({ status: 'running', errorCode: null });
+            expect(job).toMatchObject({ status: 'running', code: null });
             await expect
                 .poll(() => link.sentNow(isMoment).length)
                 .toBe(length + 1);
@@ -506,8 +506,8 @@ test.describe('Scripting', () => {
         await script.call('cancelJob', cancelled);
         expect(await script.call('getJob', cancelled)).toMatchObject({
             status: 'cancelled',
-            code: null,
-            errorCode: 'ERROR_CANCELLED',
+            reason: null,
+            code: 'ERROR_CANCELLED',
             result: { images: [] },
         });
         await expect
@@ -534,8 +534,8 @@ test.describe('Scripting', () => {
             .poll(() => script.call('getJob', closed))
             .toMatchObject({
                 status: 'failed',
-                code: 'image_closed',
-                errorCode: 'ERROR_CANCELLED',
+                reason: 'image_closed',
+                code: 'ERROR_CANCELLED',
                 error: 'the image was closed',
             });
         expect((await getFrames(page)).map(({ filename }) => filename)).toEqual(
@@ -547,8 +547,8 @@ test.describe('Scripting', () => {
         await reconnect(page, link);
         expect(await script.call('getJob', lost)).toMatchObject({
             status: 'failed',
-            code: 'connection_lost',
-            errorCode: 'ERROR_CANCELLED',
+            reason: 'connection_lost',
+            code: 'ERROR_CANCELLED',
         });
         // An ended job can be removed.
         await script.call('deleteJob', cancelled);
@@ -588,7 +588,7 @@ test.describe('Scripting', () => {
                 {
                     moment: INTEGRATED,
                     error: 'Injected failure',
-                    errorCode: 'ERROR_INTERNAL',
+                    code: 'ERROR_INTERNAL',
                 },
             ],
         });
