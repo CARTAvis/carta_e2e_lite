@@ -1,7 +1,12 @@
 import { readFile } from 'node:fs/promises';
 
 import { expect, test, type Page } from '../fixtures';
-import { load, open, PlaywrightDevPage, renderedPixelRgb } from '../utilities';
+import {
+    load,
+    PlaywrightDevPage,
+    renderedPixelRgb,
+    waitForTiles,
+} from '../utilities';
 
 /** The first channel of the colors of a row of the ramp */
 const redsOfRamp = async (page: Page) => {
@@ -175,4 +180,67 @@ test('Shows a colorbar beside the QU plot, also in the exported picture', async 
     );
     await expect(colorbar).toBeHidden();
     expect(await extraWidth()).toBe(0);
+});
+
+test('Shows the pixel values on a logarithmic axis, and moves the clip lines on it', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    // Noise from -1 to 1, and one pixel of 100
+    await carta.loadImage('clip-rules.fits');
+    await showRenderConfig(page);
+    await page.getByTestId('clip-button-100').click();
+    const range = () =>
+        page.evaluate(() => {
+            const { renderConfig } = (window as any).app.activeFrame;
+            return [renderConfig.scaleMinVal, renderConfig.scaleMaxVal];
+        });
+    const [min, max] = await range();
+    expect(max).toBeCloseTo(100, 0);
+
+    await page.getByTestId('render-config-0-header-settings-button').click();
+    await page.getByTestId('log-scale-x-toggle').click({ force: true });
+    const settings = page.getByTestId('log-scale-x-toggle');
+    await expect(settings).toBeChecked();
+    const bins = () =>
+        page.evaluate(() => {
+            const app = (window as any).app;
+            const { fileId } = app.activeFrame.frameInfo;
+            return [...app.regionHistograms.get(fileId).get(-1).keys()].filter(
+                (key: string) => key.includes('asinh'),
+            ).length;
+        });
+    await expect.poll(bins).toBe(1);
+    // The axis does not change the colors.
+    expect(await range()).toEqual([min, max]);
+
+    // The middle of the axis is a small value. On a linear axis it is about 50.
+    const plot = page.getByTestId('render-config-0-histogram-plot');
+    const box = (await plot.boundingBox())!;
+    await plot.click({ position: { x: box.width / 2, y: box.height / 3 } });
+    await expect.poll(async () => (await range())[0]).toBeGreaterThan(1);
+    expect((await range())[0]).toBeLessThan(15);
+    expect((await range())[1]).toBe(max);
+});
+
+test('Shows the steps of a colormap in each channel of a channel map', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    await page.evaluate(() => {
+        const { app } = window as any;
+        app.preferenceStore.preferences.set('pixelGridVisible', false);
+        app.activeFrame.renderConfig.setColorMap('viridis');
+        app.activeFrame.renderConfig.setCustomScale(-4, 20);
+        app.activeFrame.renderConfig.setNumColors(3);
+        app.channelMapStore.setChannelMapEnabled(true);
+    });
+    await expect(page.locator('.channel-map-label-span').first()).toBeVisible();
+    await waitForTiles(page);
+    await expect(page.getByTestId('viewer-div')).toHaveScreenshot(
+        'channel-map-steps.png',
+    );
 });
