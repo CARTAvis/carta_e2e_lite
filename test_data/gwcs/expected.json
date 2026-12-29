@@ -1,0 +1,103 @@
+{
+ "roman-like.asdf": {
+  "size": [
+   64,
+   48
+  ],
+  "unit": "DN/s",
+  "time": "2027-05-01T12:00:00 UTC",
+  "brightest pixel": [
+   40,
+   12
+  ],
+  "NaN and dq 1 at": [
+   7,
+   5
+  ],
+  "pixel from 0 -> RA, Dec (deg)": {
+   "(0, 0)": [
+    80.50049943237174,
+    20.248917722919636
+   ],
+   "(31, 23)": [
+    80.5,
+    20.25
+   ],
+   "(40, 12)": [
+    80.4995670196115,
+    20.24984645728031
+   ],
+   "(63, 47)": [
+    80.49948783847161,
+    20.251123926658657
+   ]
+  }
+ },
+ "one-slit_s2d.fits": [
+  {
+   "EXTVER": 1,
+   "size": [
+    15,
+    30
+   ],
+   "wavelength along": "y",
+   "wavelength in um at the first, second, middle and last pixel": [
+    12.0,
+    11.896,
+    9.6,
+    5.736
+   ],
+   "middle of the slit, RA and Dec (deg)": [
+    150.10000000000002,
+    2.2000000000000033
+   ],
+   "arcsec per pixel": 0.10182337648444885,
+   "position angle (deg)": 44.99999999784405,
+   "the line is at the pixel": 10
+  }
+ ],
+ "two-slits_s2d.fits": [
+  {
+   "EXTVER": 1,
+   "size": [
+    30,
+    11
+   ],
+   "wavelength along": "x",
+   "wavelength in um at the first, second, middle and last pixel": [
+    1.0,
+    1.0105,
+    1.2625,
+    1.7105000000000001
+   ],
+   "middle of the slit, RA and Dec (deg)": [
+    150.20000000000002,
+    2.2999999999999967
+   ],
+   "arcsec per pixel": 0.10800000000816971,
+   "position angle (deg)": 0.0,
+   "the line is at the pixel": 10
+  },
+  {
+   "EXTVER": 2,
+   "size": [
+    40,
+    9
+   ],
+   "wavelength along": "x",
+   "wavelength in um at the first, second, middle and last pixel": [
+    2.0,
+    2.0203,
+    2.52,
+    3.2363000000000004
+   ],
+   "middle of the slit, RA and Dec (deg)": [
+    150.3,
+    2.4000000000000035
+   ],
+   "arcsec per pixel": 0.10799999997977923,
+   "position angle (deg)": 89.99999999810176,
+   "the line is at the pixel": 10
+  }
+ ]
+}
