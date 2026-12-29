@@ -7,6 +7,7 @@ import {
     PlaywrightDevPage,
     renderedPixelRgb,
 } from '../../utilities';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { icdEvent } from './icd';
 
@@ -916,6 +917,15 @@ export async function expectSameScreen(
         body: result.diff,
         contentType: 'image/png',
     });
+    if (result.ratio > maxDiffRatio) {
+        // As files too, because the report of a retry that passes is easy to lose
+        for (const [name, picture] of [
+            ['before-save', before],
+            ['after-open', after],
+            ['difference', result.diff],
+        ] as const)
+            writeFileSync(info.outputPath(`screen-${name}.png`), picture);
+    }
     expect(result.size, 'the screenshots have the same size').toEqual(
         result.expectedSize,
     );
