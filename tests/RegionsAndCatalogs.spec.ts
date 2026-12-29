@@ -676,7 +676,12 @@ const catalogWidget = (page: Page) =>
         .locator('.catalog-overlay')
         .filter({ has: page.getByTestId('catalog-file-dropdown') });
 
-async function openFitsCatalog(page: Page) {
+async function openFitsCatalog(
+    page: Page,
+    name = 'cat-sources.fits',
+    columnCount = catalogColumns.length,
+    rowCount = catalogSources.length,
+) {
     const carta = new PlaywrightDevPage(page);
     await carta.goto();
     await carta.loadImage('cube.fits');
@@ -692,13 +697,13 @@ async function openFitsCatalog(page: Page) {
     const filter = dialog.getByRole('textbox', {
         name: 'Filter by filename with fuzzy',
     });
-    await filter.fill('cat-sources.fits');
+    await filter.fill(name);
     await filter.press('Enter');
-    await dialog.getByText('cat-sources.fits', { exact: true }).first().click();
+    await dialog.getByText(name, { exact: true }).first().click();
     const info = dialog.getByTestId('file-info');
-    await expect(info).toContainText('Name: cat-sources.fits');
-    await expect(info).toContainText(`Column Count: ${catalogColumns.length}`);
-    await expect(info).toContainText(`Row Count: ${catalogSources.length}`);
+    await expect(info).toContainText(`Name: ${name}`);
+    await expect(info).toContainText(`Column Count: ${columnCount}`);
+    await expect(info).toContainText(`Row Count: ${rowCount}`);
     await dialog
         .getByRole('button', { name: 'Load catalog', exact: true })
         .click();
@@ -706,7 +711,7 @@ async function openFitsCatalog(page: Page) {
     const catalog = catalogWidget(page);
     await expect(
         catalog.getByTestId('catalog-table-filtering-info'),
-    ).toContainText(`total ${catalogSources.length} entries`);
+    ).toContainText(`total ${rowCount} entries`);
     return { carta, catalog };
 }
 
@@ -850,6 +855,95 @@ test.describe('FITS Catalog', () => {
             'fits-catalog-overlay.png',
             { maxDiffPixelRatio: 0.01 },
         );
+    });
+
+    // test_data/create-catalogs.mjs writes these rows to catalogs/cat-int64.fits.
+    test('Shows every digit of 64-bit integers in a FITS catalog as its rows load', async ({
+        page,
+    }, testInfo) => {
+        page.setDefaultTimeout(10_000);
+        const idBase = 3462352802052894000n;
+        const rows = Array.from({ length: 120 }, (_, i) => ({
+            x: 2 + (i % 12),
+            y: 2 + Math.floor(i / 12),
+            sourceId: String(idBase + BigInt((i * 37) % 120)),
+            lateId: String(i < 60 ? i : idBase + BigInt(i)),
+            count: String(2 * i),
+        }));
+        const { catalog } = await openFitsCatalog(
+            page,
+            'cat-int64.fits',
+            5,
+            rows.length,
+        );
+        const info = catalog.getByTestId('catalog-table-filtering-info');
+        const cell = (row: number, column: number) =>
+            catalog.getByTestId(`filterable-table-${row}-${column}`);
+        const expectRow = async (row: number, source: (typeof rows)[0]) => {
+            // The ordinary column first: it shows that the row has loaded.
+            await expect(cell(row, 4)).toHaveText(source.count);
+            await expect(cell(row, 2)).toHaveText(source.sourceId);
+            await expect(cell(row, 3)).toHaveText(source.lateId);
+        };
+        // Rows load a chunk at a time as the table scrolls to its last loaded row.
+        const scrollToRow = (row: number) =>
+            expect(async () => {
+                await catalog
+                    .locator(
+                        '.bp6-table-quadrant-main .bp6-table-quadrant-scroll-container',
+                    )
+                    .last()
+                    .evaluate((element, isTop) => {
+                        element.scrollTop = isTop ? 0 : element.scrollHeight;
+                    }, row === 0);
+                await expect(cell(row, 4)).toBeVisible({ timeout: 500 });
+            }).toPass({ timeout: 10_000 });
+
+        // The first rows come with the file, and the last ones in the third chunk.
+        for (const row of [0, 1, 2]) await expectRow(row, rows[row]);
+        await scrollToRow(119);
+        for (const row of [117, 118, 119]) await expectRow(row, rows[row]);
+        await testInfo.attach('fits-64-bit-ids.png', {
+            body: await catalog.screenshot(),
+            contentType: 'image/png',
+        });
+
+        // The backend sorts by the exact IDs, which differ by 1.
+        await scrollToRow(0);
+        const sorted = [...rows].sort((a, b) =>
+            a.sourceId < b.sourceId ? -1 : 1,
+        );
+        await catalog.getByTestId('filterable-table-header-2').last().click();
+        for (const row of [0, 1, 2]) await expectRow(row, sorted[row]);
+
+        // Filtering an ordinary 64-bit column works as before, and keeps the IDs exact.
+        await catalog
+            .getByTestId('filterable-table-filter-input-4')
+            .first()
+            .fill('>= 200');
+        await catalog.getByTestId('catalog-filter-button').click();
+        await expect(info).toContainText('20 filtered entries');
+        const filtered = sorted.filter(({ count }) => Number(count) >= 200);
+        for (const row of [0, 1, 2]) await expectRow(row, filtered[row]);
+
+        // The overlay draws the filtered sources at their pixels.
+        await catalog.getByTestId('catalog-plot-button').click();
+        await expect
+            .poll(() =>
+                page.evaluate(() => {
+                    const store = (window as any).app.catalogStore;
+                    const id = store.activeCatalogFiles[0];
+                    const data = store.catalogGLData.get(id);
+                    // The arrays have room for the whole table.
+                    const count = store.catalogCounts.get(id) ?? 0;
+                    return Array.from(
+                        { length: count },
+                        (_, i) =>
+                            `${Math.round(data.x[i])},${Math.round(data.y[i])}`,
+                    );
+                }),
+            )
+            .toEqual(filtered.map(({ x, y }) => `${x},${y}`));
     });
 
     test('Catalog widget switches hide and show catalog columns', async ({

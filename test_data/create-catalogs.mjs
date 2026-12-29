@@ -102,47 +102,84 @@ const columns = [
     ],
     ['ID', '1J', 4, '', 'Catalog number', (b, o, s) => b.writeInt32BE(s.id, o)],
 ];
-const rowBytes = columns.reduce((sum, c) => sum + c[2], 0);
-
 const primary = block([
     card('SIMPLE', true),
     card('BITPIX', 8),
     card('NAXIS', 0),
     card('EXTEND', true),
 ]);
-const tableHeader = block([
-    card('XTENSION', 'BINTABLE'),
-    card('BITPIX', 8),
-    card('NAXIS', 2),
-    card('NAXIS1', rowBytes),
-    card('NAXIS2', catalogSources.length),
-    card('PCOUNT', 0),
-    card('GCOUNT', 1),
-    card('TFIELDS', columns.length),
-    ...columns.flatMap(([name, form, , unit, comment], i) => [
-        card(`TTYPE${i + 1}`, name),
-        card(`TFORM${i + 1}`, form),
-        ...(unit ? [card(`TUNIT${i + 1}`, unit)] : []),
-        card(`TCOMM${i + 1}`, comment),
-    ]),
-    card('EXTNAME', 'SOURCES'),
-    card('RADESYS', 'FK5'),
-    card('EQUINOX', 2000),
-]);
-const data = Buffer.alloc(
-    Math.ceil((rowBytes * catalogSources.length) / 2880) * 2880,
-);
-catalogSources.forEach((source, row) => {
-    let offset = row * rowBytes;
-    for (const [, , width, , , write] of columns) {
-        write(data, offset, source);
-        offset += width;
-    }
-});
+// Write an empty primary HDU and one BINTABLE of these columns and rows.
+function writeCatalog(file, extname, columns, rows) {
+    const rowBytes = columns.reduce((sum, c) => sum + c[2], 0);
+
+    const tableHeader = block([
+        card('XTENSION', 'BINTABLE'),
+        card('BITPIX', 8),
+        card('NAXIS', 2),
+        card('NAXIS1', rowBytes),
+        card('NAXIS2', rows.length),
+        card('PCOUNT', 0),
+        card('GCOUNT', 1),
+        card('TFIELDS', columns.length),
+        ...columns.flatMap(([name, form, , unit, comment], i) => [
+            card(`TTYPE${i + 1}`, name),
+            card(`TFORM${i + 1}`, form),
+            ...(unit ? [card(`TUNIT${i + 1}`, unit)] : []),
+            card(`TCOMM${i + 1}`, comment),
+        ]),
+        card('EXTNAME', extname),
+        card('RADESYS', 'FK5'),
+        card('EQUINOX', 2000),
+    ]);
+    const data = Buffer.alloc(
+        Math.ceil((rowBytes * rows.length) / 2880) * 2880,
+    );
+    rows.forEach((source, row) => {
+        let offset = row * rowBytes;
+        for (const [, , width, , , write] of columns) {
+            write(data, offset, source);
+            offset += width;
+        }
+    });
+    writeFileSync(
+        new URL(file, dir),
+        Buffer.concat([primary, tableHeader, data]),
+    );
+}
 
 const dir = new URL('catalogs/', import.meta.url);
 mkdirSync(dir, { recursive: true });
-writeFileSync(
-    new URL('cat-sources.fits', dir),
-    Buffer.concat([primary, tableHeader, data]),
+writeCatalog('cat-sources.fits', 'SOURCES', columns, catalogSources);
+
+// 64-bit integer columns with IDs that a double cannot hold, for
+// RegionsAndCatalogs.spec.ts. Neighboring IDs differ by 1, so rounding makes
+// them equal. The 120 rows take three chunks of 50 rows to load. LATE_ID has
+// small integers in the first chunk and large ones after it. COUNT has only
+// ordinary integers.
+const idBase = 3462352802052894000n;
+const idRows = Array.from({ length: 120 }, (_, i) => ({
+    x: 2 + (i % 12),
+    y: 2 + Math.floor(i / 12),
+    sourceId: idBase + BigInt((i * 37) % 120),
+    lateId: i < 60 ? BigInt(i) : idBase + BigInt(i),
+    count: BigInt(2 * i),
+}));
+const int64Column = (name, comment, key) => [
+    name,
+    '1K',
+    8,
+    '',
+    comment,
+    (b, o, s) => b.writeBigInt64BE(s[key], o),
+];
+writeCatalog(
+    'cat-int64.fits',
+    'IDS',
+    [
+        ...columns.filter(([name]) => name === 'RA' || name === 'DEC'),
+        int64Column('SOURCE_ID', 'Large IDs', 'sourceId'),
+        int64Column('LATE_ID', 'Large IDs from row 60', 'lateId'),
+        int64Column('COUNT', 'Ordinary integers', 'count'),
+    ],
+    idRows,
 );
