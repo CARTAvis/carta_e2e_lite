@@ -15,6 +15,7 @@ const testGroups = [
             '**/Catalog.spec.ts',
             '**/CatalogSave.spec.ts',
             '**/ClipRules.spec.ts',
+            '**/RasterDisplay.spec.ts',
             '**/Contours.spec.ts',
             '**/CursorInfo.spec.ts',
             '**/Histogram.spec.ts',
