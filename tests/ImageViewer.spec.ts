@@ -1486,6 +1486,7 @@ test.describe('Image Viewer', () => {
             - tab "Labels"
             - tab "Colorbar"
             - tab "Beam"
+            - tab "Scale bar"
             - tab "Conversion" [disabled]
         `);
 
@@ -2763,6 +2764,302 @@ test.describe('Image Viewer', () => {
             viewerCanvas,
             'M17_SWex_viewer_settings_no_beam.png',
         );
+    });
+
+    test('Image viewer settings: scale bar', async ({
+        page,
+        carta,
+        viewerCanvas,
+    }) => {
+        // The tab id has a space, so the tab panel has no accessible name
+        const panel = page
+            .locator('.image-view-settings')
+            .getByRole('tabpanel');
+        const stageCanvas = viewerCanvas.locator('.scale-bar-stage canvas');
+        await useSinglePanel(page);
+        await carta.loadImage('M17_SWex.fits');
+        // CDELT is 1.111e-4 deg, or 0.4 arcsec per image pixel. At zoom 5,
+        // 1 arcsec spans 12.5 screen pixels.
+        const pixelsPerArcsec = 5 / 0.4;
+        await carta.setZoom(0, 5);
+
+        await page.getByTestId('image-view-header-settings-button').click();
+        await page.getByRole('tab', { name: 'Scale bar', exact: true }).click();
+        await page
+            .getByTestId('image-view-settings-scale-bar-visible')
+            .click({ force: true });
+        await settingsField(panel, /^Color$/)
+            .getByRole('button')
+            .click();
+        await page
+            .getByRole('menuitem')
+            .filter({
+                has: page.locator('.dropdown-color[style*="rgb(37, 42, 49)"]'),
+            })
+            .click();
+        await expect
+            .poll(() =>
+                page.evaluate(() => {
+                    const settings = (window as any).app.activeFrame
+                        .overlayScaleBarSettings;
+                    return {
+                        visible: settings.isVisible,
+                        mode: settings.lengthMode,
+                        width: settings.width,
+                    };
+                }),
+            )
+            .toEqual({ visible: true, mode: 'auto', width: 2 });
+
+        // The extent of the bar color on the stage, in screen pixels
+        const barExtent = () =>
+            stageCanvas.evaluate((canvas: HTMLCanvasElement) => {
+                const ratio = canvas.width / canvas.clientWidth;
+                const pixels = canvas
+                    .getContext('2d')!
+                    .getImageData(0, 0, canvas.width, canvas.height).data;
+                let minX = Infinity;
+                let maxX = -Infinity;
+                let minY = Infinity;
+                for (let offset = 0; offset < pixels.length; offset += 4) {
+                    if (
+                        pixels[offset] === 37 &&
+                        pixels[offset + 1] === 42 &&
+                        pixels[offset + 2] === 49 &&
+                        pixels[offset + 3] === 255
+                    ) {
+                        const index = offset / 4;
+                        const x = index % canvas.width;
+                        minX = Math.min(minX, x);
+                        maxX = Math.max(maxX, x + 1);
+                        minY = Math.min(minY, Math.floor(index / canvas.width));
+                    }
+                }
+                return {
+                    width: (maxX - minX) / ratio,
+                    left: minX / ratio,
+                    top: minY / ratio,
+                    stageWidth: canvas.clientWidth,
+                    stageHeight: canvas.clientHeight,
+                };
+            });
+        // The end caps add half the line width of 2 pixels on each side
+        const expectBarWidth = async (arcsec: number) =>
+            expect
+                .poll(async () => (await barExtent()).width)
+                .toBeGreaterThan(arcsec * pixelsPerArcsec + 2 - 2);
+        const lengthHelper = settingsField(panel, /^Length$/).locator(
+            '.bp6-form-helper-text',
+        );
+
+        const { stageWidth } = await barExtent();
+        // The automatic length is the largest 1, 2 or 5 times a power of 10
+        // that spans at most 20% of the panel inside its 10 pixel padding.
+        const maxArcsec = (0.2 * (stageWidth - 20)) / pixelsPerArcsec;
+        const power = Math.pow(10, Math.floor(Math.log10(maxArcsec)));
+        const autoArcsec =
+            [5, 2, 1].map((step) => step * power).find((v) => v <= maxArcsec) ??
+            power;
+        await expect(lengthHelper).toHaveText(`Now ${autoArcsec}".`);
+        await expectBarWidth(autoArcsec);
+        expect((await barExtent()).width).toBeLessThan(
+            autoArcsec * pixelsPerArcsec + 2 + 2,
+        );
+
+        // A fixed length of 4 arcsec spans 50 pixels
+        await settingsField(panel, /^Length$/)
+            .getByRole('combobox')
+            .selectOption('fixed');
+        const fixedLength = settingsField(panel, /^Fixed length$/).getByRole(
+            'spinbutton',
+        );
+        await fixedLength.fill('4');
+        await fixedLength.press('Tab');
+        await expectBarWidth(4);
+        expect((await barExtent()).width).toBeLessThan(4 * pixelsPerArcsec + 4);
+
+        // A fixed length that is longer than the panel is hidden, with a note
+        await fixedLength.fill('1000');
+        await fixedLength.press('Tab');
+        await expect(lengthHelper).toHaveText(
+            'The scale bar is longer than the panel at the current zoom, so it is hidden.',
+        );
+        await expect(stageCanvas).toHaveCount(0);
+
+        // A physical length needs a distance. 5000 au at 1000 pc is 5 arcsec.
+        await fixedLength.fill('5000');
+        await fixedLength.press('Tab');
+        await settingsField(panel, /^Unit$/)
+            .getByRole('combobox')
+            .selectOption('au');
+        await expect(lengthHelper).toHaveText(
+            'Set the distance to use a physical length.',
+        );
+        await expect(stageCanvas).toHaveCount(0);
+        const distance = settingsField(panel, /^Distance$/).getByRole(
+            'spinbutton',
+        );
+        await distance.fill('1000');
+        await distance.press('Tab');
+        await expect(lengthHelper).toHaveCount(0);
+        await expectBarWidth(5);
+        expect((await barExtent()).width).toBeLessThan(5 * pixelsPerArcsec + 4);
+
+        // The bar is at the bottom-right corner of the panel,
+        // inside its 10 pixel padding. The label is narrower than the bar.
+        const barRight = async () => {
+            const { left, width } = await barExtent();
+            return left + width;
+        };
+        expect(await barRight()).toBeGreaterThan(stageWidth - 10 - 2);
+        expect(await barRight()).toBeLessThanOrEqual(stageWidth - 10 + 2);
+        let extent = await barExtent();
+        expect(extent.top).toBeGreaterThan(extent.stageHeight / 2);
+        await settleViewer(viewerCanvas);
+        await snapshotViewer(
+            viewerCanvas,
+            'M17_SWex_viewer_settings_scale_bar.png',
+        );
+
+        await settingsField(panel, /^Corner$/)
+            .getByRole('combobox')
+            .selectOption('bottom-left');
+        await expect
+            .poll(async () => (await barExtent()).left)
+            .toBeLessThan(10 + 2);
+        extent = await barExtent();
+        expect(extent.left).toBeGreaterThanOrEqual(10 - 2);
+        expect(extent.top).toBeGreaterThan(extent.stageHeight / 2);
+
+        await page
+            .getByTestId('image-view-settings-scale-bar-visible')
+            .click({ force: true });
+        await expect(
+            page.getByTestId('image-view-settings-scale-bar-visible'),
+        ).not.toBeChecked();
+        await expect(stageCanvas).toHaveCount(0);
+    });
+
+    test('Image view: drag the beam and the scale bar', async ({
+        page,
+        carta,
+        viewerCanvas,
+    }) => {
+        await useSinglePanel(page);
+        await carta.loadImage('M17_SWex.fits');
+        await carta.setZoom(0, 5);
+
+        // The box of the opaque pixels of a stage, in page pixels
+        const box = (stage: string) =>
+            viewerCanvas
+                .locator(`.${stage} canvas`)
+                .evaluate((canvas: HTMLCanvasElement) => {
+                    const rect = canvas.getBoundingClientRect();
+                    const ratio = canvas.width / canvas.clientWidth;
+                    const pixels = canvas
+                        .getContext('2d')!
+                        .getImageData(0, 0, canvas.width, canvas.height).data;
+                    let left = Infinity;
+                    let top = Infinity;
+                    let right = -Infinity;
+                    let bottom = -Infinity;
+                    for (let offset = 0; offset < pixels.length; offset += 4) {
+                        if (pixels[offset + 3] > 200) {
+                            const index = offset / 4;
+                            const x = index % canvas.width;
+                            const y = Math.floor(index / canvas.width);
+                            left = Math.min(left, x);
+                            right = Math.max(right, x + 1);
+                            top = Math.min(top, y);
+                            bottom = Math.max(bottom, y + 1);
+                        }
+                    }
+                    return {
+                        left: rect.left + left / ratio,
+                        top: rect.top + top / ratio,
+                        right: rect.left + right / ratio,
+                        bottom: rect.top + bottom / ratio,
+                        panelLeft: rect.left,
+                        panelTop: rect.top,
+                    };
+                });
+        const drag = async (
+            from: { left: number; top: number; right: number; bottom: number },
+            shift: { x: number; y: number },
+        ) => {
+            const x = (from.left + from.right) / 2;
+            const y = (from.top + from.bottom) / 2;
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+            await page.mouse.move(x + shift.x, y + shift.y, { steps: 5 });
+            await page.mouse.up();
+        };
+        const center = () =>
+            page.evaluate(() => {
+                const frame = (window as any).app.activeFrame;
+                return { x: frame.center.x, y: frame.center.y };
+            });
+        const initialCenter = await center();
+
+        // Drag the beam 300 pixels right and 200 pixels up
+        const beam = await box('beam-profile-stage');
+        await drag(beam, { x: 300, y: -200 });
+        await expect
+            .poll(async () => (await box('beam-profile-stage')).left)
+            .toBeCloseTo(beam.left + 300, 0);
+        expect((await box('beam-profile-stage')).top).toBeCloseTo(
+            beam.top - 200,
+            0,
+        );
+        // The beam is nearer to the bottom-left corner than to any other
+        const beamSettings = await page.evaluate(() => {
+            const settings = (window as any).app.activeFrame
+                .overlayBeamSettings;
+            return { corner: settings.corner, x: settings.shiftX };
+        });
+        expect(beamSettings.corner).toBe('bottom-left');
+        expect(beamSettings.x).toBeCloseTo(300, 0);
+        // The drag moves the beam, not the image
+        expect(await center()).toEqual(initialCenter);
+
+        await page.getByTestId('image-view-header-settings-button').click();
+        await page.getByRole('tab', { name: 'Scale bar', exact: true }).click();
+        const panel = page
+            .locator('.image-view-settings')
+            .getByRole('tabpanel');
+        await page
+            .getByTestId('image-view-settings-scale-bar-visible')
+            .click({ force: true });
+        // The image toolbar covers the bottom-right corner, so start at the top right
+        await settingsField(panel, /^Corner$/)
+            .getByRole('combobox')
+            .selectOption('top-right');
+        await carta.closeWidget('image-view-floating-settings');
+        await settleViewer(viewerCanvas);
+
+        // Drag the scale bar into the top-left quarter
+        const bar = await box('scale-bar-stage');
+        const barShift = { x: beam.panelLeft + 150 - bar.left, y: 120 };
+        await drag(bar, barShift);
+        await expect
+            .poll(async () => (await box('scale-bar-stage')).left)
+            .toBeCloseTo(bar.left + barShift.x, 0);
+        expect((await box('scale-bar-stage')).top).toBeCloseTo(
+            bar.top + barShift.y,
+            0,
+        );
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () =>
+                        (window as any).app.activeFrame.overlayScaleBarSettings
+                            .corner,
+                ),
+            )
+            .toBe('top-left');
+        expect(await center()).toEqual(initialCenter);
+        await settleViewer(viewerCanvas);
+        await snapshotViewer(viewerCanvas, 'M17_SWex_viewer_overlay_drag.png');
     });
 
     test('Raster configuration', async ({ page, carta }) => {
