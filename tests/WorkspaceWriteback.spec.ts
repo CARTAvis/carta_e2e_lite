@@ -287,7 +287,10 @@ async function locate(page: Page, missingFile: string, chosen: string) {
 /** The pairs of names that one wrong read can mix up. The plain pair is the control. */
 const NAME_PAIRS = [
     { label: 'a hash', first: 'survey', second: 'survey#2' },
-    { label: 'a question mark', first: 'survey', second: 'survey?2' },
+    // Windows allows no question mark in the name of a file.
+    ...(process.platform === 'win32'
+        ? []
+        : [{ label: 'a question mark', first: 'survey', second: 'survey?2' }]),
     { label: 'a literal %23', first: 'a#b', second: 'a%23b' },
     { label: 'plain names (control)', first: 'plain-1', second: 'plain-2' },
 ];
