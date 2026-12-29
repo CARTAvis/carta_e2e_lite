@@ -596,6 +596,53 @@ test.describe('Panels of the channel map', () => {
         await expect.poll(channel).toBe(before + 1);
     });
 
+    test('Turning on the map during a loop stops the playback, and all panels are drawn', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('iquv.fits');
+        await page.evaluate(() => {
+            const { app } = window as any;
+            app.preferenceStore.preferences.set('pixelGridVisible', false);
+            const { renderConfig } = app.activeFrame;
+            renderConfig.setColorMap('gray');
+            renderConfig.setScaling(0);
+            renderConfig.setCustomScale(0, 128);
+        });
+        const channel = () =>
+            page.evaluate(() => (window as any).app.activeFrame.channel);
+        await page.getByText('Animator', { exact: true }).first().click();
+        const play = page.getByTestId('animator-play-stop-button');
+        await play.click();
+        await expect.poll(channel).toBeGreaterThan(0);
+        await expect(play.locator('.bp6-icon-stop')).toBeVisible();
+
+        await page.getByTestId('image-view-header-channel-map-button').click();
+        await expectPanels(page, 'of a map during a loop');
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () => (window as any).app.tileService.remainingTiles,
+                ),
+            )
+            .toBe(0);
+        // The button shows that the playback has stopped. A map has none.
+        await expect(play.locator('.bp6-icon-play')).toBeVisible();
+        await expect(play).toBeDisabled();
+        // The image stays at the channel where it stopped.
+        const stopped = await channel();
+        await page.waitForTimeout(1000);
+        expect(await channel()).toBe(stopped);
+
+        await page.getByTestId('image-view-header-channel-map-button').click();
+        await expect(labels(page)).toHaveCount(0);
+        await play.click();
+        await expect.poll(channel).not.toBe(stopped);
+        await play.click();
+        await expect(play.locator('.bp6-icon-play')).toBeVisible();
+    });
+
     test('No panel stays empty after scrolling, zooming, another channel, another Stokes, and closing and opening the map', async ({
         page,
     }) => {
