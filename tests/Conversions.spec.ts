@@ -1014,6 +1014,68 @@ const beamArcsec2 = ([major, minor]: number[]) =>
     (Math.PI / (4 * Math.LN2)) * major * minor;
 const beamFile = 'conv-perplane-beam.fits';
 
+test.describe('Optical Cubes', () => {
+    test('Flux density per wavelength converts to Jy with the wavelength of each channel', async ({
+        page,
+    }) => {
+        const { conversion } = await openProfile(
+            page,
+            'conv-flux-per-wavelength.fits',
+        );
+        // The values of the generator at y = 8, in 1E-17 erg/s/cm^2/Angstrom
+        const values = [1, 2, 4, 8, 16].map((s) => s * 1.5);
+        const wavelengths = channels.map(
+            (i) => 5e-7 * Math.exp((1000 * i) / 5000),
+        );
+        await expectCoordinates(
+            page,
+            wavelengths.map((w) => w * 1e10),
+            1e-9,
+            'wavelengths in Angstrom',
+        );
+        expect((await profile(page)).yLabel).toBe(
+            'Value (×10⁻¹⁷ erg/s/cm²/Å/spaxel)',
+        );
+        const unit = conversion.getByTestId(
+            'spectral-profiler-settings-intensity-unit-dropdown',
+        );
+        await expect(unit.locator('option').first()).toHaveText(
+            '×10⁻¹⁷ erg/s/cm²/Å/spaxel',
+        );
+        // 1 erg/s/cm^2/Angstrom is 1E7 W/m^3, F_nu = F_lambda lambda^2 / c, and
+        // 1 W/m^2/Hz is 1E26 Jy.
+        const jy = values.map(
+            (v, i) => ((v * 1e-17 * 1e7 * wavelengths[i] ** 2) / C) * 1e26,
+        );
+        // The pixels are 0.001 degrees wide, which is 3.6 arcseconds.
+        for (const [label, factor] of [
+            ['uJy/pixel', 1e6],
+            ['mJy/arcsec^2', 1e3 / 3.6 ** 2],
+        ] as const) {
+            await unit.selectOption(label);
+            const { y, yLabel } = await profile(page);
+            expect(yLabel).toBe(`Value (${label})`);
+            jy.forEach((value, i) =>
+                expect(y[0][i] / (value * factor)).toBeCloseTo(1, 5),
+            );
+        }
+        await expect(page.getByTestId('viewer-cursor-info-bar')).toContainText(
+            /Vacuum wavelength: 5000\.0000 Å/,
+        );
+    });
+
+    test('An axis with an unknown wavelength table shows only channels', async ({
+        page,
+    }) => {
+        const { coordinate } = await openProfile(page, 'conv-wave-tab.fits');
+        await expect(coordinate.locator('option')).toHaveText(['Channel']);
+        await expectCoordinates(page, channels, 1e-9, 'channels');
+        await expect(
+            page.getByTestId('viewer-cursor-info-bar'),
+        ).not.toContainText('um');
+    });
+});
+
 test.describe('Per-Plane Beams', () => {
     test.setTimeout(90_000);
     test.beforeEach(({ page }) => page.setDefaultTimeout(10_000));

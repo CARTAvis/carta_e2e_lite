@@ -13,6 +13,7 @@ const testGroups = [
             '**/Animator.spec.ts',
             '**/AnalysisWidgets.spec.ts',
             '**/Catalog.spec.ts',
+            '**/CatalogSave.spec.ts',
             '**/Contours.spec.ts',
             '**/CursorInfo.spec.ts',
             '**/Histogram.spec.ts',

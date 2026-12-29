@@ -157,6 +157,28 @@ for (const type of ['WAVE', 'AWAV'])
         RESTFRQ: HALPHA,
         SPECSYS: 'BARYCENT',
     });
+// The units of an SDSS MaNGA cube. There is no rest frequency.
+image('conv-flux-per-wavelength.fits', {
+    nz: 5,
+    header: {
+        ...spatial,
+        CTYPE3: 'WAVE-LOG',
+        CUNIT3: 'Angstrom',
+        CRPIX3: 1,
+        CRVAL3: 5000,
+        CDELT3: 1000,
+        BUNIT: '1E-17 erg/s/cm^2/Angstrom/spaxel',
+    },
+    value: cubeValue,
+});
+// The wavelengths would be in a table that the file does not have.
+cube('conv-wave-tab.fits', {
+    CTYPE3: 'WAVE-TAB',
+    CUNIT3: 'um',
+    CRPIX3: 1,
+    CRVAL3: 1,
+    CDELT3: 1,
+});
 // Same as conv-wave.fits, but the rest value is given only as RESTWAV.
 cube('conv-wave-restwav.fits', {
     CTYPE3: 'WAVE',
