@@ -214,7 +214,7 @@ async function dragBy(page: Page, bar: Drawn, x: number, y: number) {
     await page.mouse.up();
 }
 
-/** Exports the view and returns the length of the longest line with the color, and the width of the picture. */
+/** Exports the view and returns the length and the row of the longest line with the color, and the width of the picture. */
 async function exportedLine(page: Page, scale: number, color: number[]) {
     const download = page.waitForEvent('download');
     await app(page, `app.exportImage(${scale})`);
@@ -234,7 +234,7 @@ async function exportedLine(page: Page, scale: number, color: number[]) {
                 canvas.width,
                 canvas.height,
             );
-            const lines: number[] = [];
+            let [longest, top] = [0, 0];
             for (let y = 0; y < canvas.height; y++) {
                 let run = 0;
                 for (let x = 0; x <= canvas.width; x++) {
@@ -247,12 +247,12 @@ async function exportedLine(page: Page, scale: number, color: number[]) {
                         );
                     if (isColor) run++;
                     else {
-                        if (run > 20) lines.push(run);
+                        if (run > longest) [longest, top] = [run, y];
                         run = 0;
                     }
                 }
             }
-            return { width: canvas.width, longest: Math.max(0, ...lines) };
+            return { width: canvas.width, longest, top };
         },
         { png, color },
     );
@@ -401,8 +401,9 @@ test.describe('Scale bar in several panels', () => {
     }) => {
         await open(page, ['cube.fits', 'M17_SWex.fits']);
         await grid(page, 2, 1);
-        await setBar(page, 0, "{isVisible: true, corner: 'top-left'}");
-        await setBar(page, 1, "{isVisible: true, corner: 'top-left'}");
+        // At a top corner, the bars also move with the cursor information of the active image.
+        await setBar(page, 0, "{isVisible: true, corner: 'bottom-left'}");
+        await setBar(page, 1, "{isVisible: true, corner: 'bottom-left'}");
         await app(
             page,
             'app.setActiveImage(app.imageViewConfigStore.imageList[1])',
@@ -410,15 +411,15 @@ test.describe('Scale bar in several panels', () => {
         const before = await settled(page, 2);
         const other = await barSettings(page, 1);
         const center = await app(page, '({...app.frames[0].center})');
-        await dragBy(page, before[0], 40, 60);
+        await dragBy(page, before[0], 40, -60);
         const after = await settled(page, 2);
         expect(after[0].box.left - before[0].box.left).toBeCloseTo(40, 0);
-        expect(after[0].box.top - before[0].box.top).toBeCloseTo(60, 0);
+        expect(after[0].box.top - before[0].box.top).toBeCloseTo(-60, 0);
         expect(after[1].box).toEqual(before[1].box);
         expect(await barSettings(page, 1)).toEqual(other);
         expect(await app(page, '({...app.frames[0].center})')).toEqual(center);
         expect(await barSettings(page, 0)).toMatchObject({
-            corner: 'top-left',
+            corner: 'bottom-left',
             shiftX: 40,
             shiftY: 60,
         });
@@ -460,6 +461,89 @@ test.describe('Scale bar in several panels', () => {
             'color-blending.png',
         );
     });
+});
+
+test('At a top corner, the bar and the beam are below the cursor information while it is shown, but not in a picture', async ({
+    page,
+}) => {
+    await open(page, ['M17_SWex.fits', 'view-beam.fits']);
+    await grid(page, 2, 1);
+    for (const index of [0, 1]) {
+        await setBar(
+            page,
+            index,
+            "{isVisible: true, corner: 'top-left', color: '#ff00ff'}",
+        );
+        await setBeam(page, index, "{corner: 'top-right'}");
+    }
+    const info = page.getByTestId('viewer-cursor-info-bar');
+    /** The bottom of the cursor information from the top of a panel, and of each panel the tops of the bar and the beam */
+    const places = async () => {
+        const [first, second] = await settled(page, 2);
+        const ellipses = await beams(page);
+        const { bottom } = await info.evaluate((div) =>
+            div.getBoundingClientRect().toJSON(),
+        );
+        return {
+            info: bottom - first.panel.top,
+            bars: [first, second].map(({ box }) => box.top),
+            beams: ellipses.map(({ box }) => box.top),
+        };
+    };
+    const activate = (index: number) =>
+        app(
+            page,
+            `app.setActiveImage(app.imageViewConfigStore.imageList[${index}])`,
+        );
+
+    // Only the active image has the information.
+    await activate(1);
+    await expect(info).toHaveCount(1);
+    const second = await places();
+    expect(second.info).toBeGreaterThan(15);
+    for (const tops of [second.bars, second.beams]) {
+        // The label starts some pixels inside its line.
+        expect(tops[0]).toBeGreaterThanOrEqual(PADDING - 1);
+        expect(tops[0]).toBeLessThanOrEqual(PADDING + 4);
+        expect(tops[1] - second.info).toBeGreaterThanOrEqual(PADDING - 1);
+        expect(tops[1] - second.info).toBeLessThanOrEqual(PADDING + 4);
+    }
+    await activate(0);
+    await expect
+        .poll(async () => (await places()).bars[0])
+        .toBeGreaterThan(second.bars[0] + 15);
+    const first = await places();
+    expect(first.bars[0] - first.info).toBeCloseTo(
+        second.bars[1] - second.info,
+        0,
+    );
+    expect(first.bars[1]).toBeCloseTo(second.bars[0], 0);
+    await expect(page.getByTestId('viewer-div')).toHaveScreenshot(
+        'below-the-cursor-information.png',
+    );
+
+    // A drag along the information keeps the bar at its corner.
+    const [bar] = await settled(page, 2);
+    await dragBy(page, bar, 50, 0);
+    expect(await barSettings(page, 0)).toMatchObject({
+        corner: 'top-left',
+        shiftX: 50,
+        shiftY: 0,
+    });
+
+    // A picture has no information, so it does not matter whether the screen shows it.
+    await setBar(page, 1, '{isVisible: false}');
+    await waitForTiles(page);
+    const picture = await exportedLine(page, 1, [255, 0, 255]);
+    await app(
+        page,
+        "app.preferenceStore.setPreference('cursorInfoVisible', 'never')",
+    );
+    await expect(info).toHaveCount(0);
+    await expect
+        .poll(async () => (await bars(page))[0].box.top)
+        .toBeLessThan(first.info);
+    expect(await exportedLine(page, 1, [255, 0, 255])).toEqual(picture);
 });
 
 test.describe('Scale bar in the channel map', () => {
@@ -574,6 +658,40 @@ test.describe('Scale bar in the channel map', () => {
         const after = await settled(page, 1);
         expect(after[0].panel).toEqual(before[0].panel);
         await expectBar(page, after[0], 0, 'automatic', 'after the map');
+    });
+
+    test('In the top row, the bar is below the cursor information while the pointer is on the map', async ({
+        page,
+    }) => {
+        await open(page, ['M17_SWex.fits']);
+        await setBar(
+            page,
+            0,
+            "{isVisible: true, channelMapMode: 'all-panels', corner: 'top-right'}",
+        );
+        await app(page, 'app.channelMapStore.setChannelMapEnabled(true)');
+        await mapOf(page, 2, 2);
+        const before = await settled(page, 4);
+        const info = page.getByTestId('viewer-cursor-info-bar');
+        await expect(info).toBeHidden();
+
+        const { panel } = before[3];
+        await page.mouse.move(panel.left + 60, panel.top + 60);
+        await expect(info).toBeVisible();
+        const { height } = (await info.boundingBox())!;
+        const tops = async () => (await bars(page)).map(({ box }) => box.top);
+        const [upper, lower] = [before[0].box.top, before[2].box.top];
+        await expect
+            .poll(async () =>
+                (await tops()).map((top, i) =>
+                    Math.round(top - before[i].box.top),
+                ),
+            )
+            .toEqual([height, height, 0, 0].map(Math.round));
+        expect(upper).toBeCloseTo(lower, 0);
+
+        await page.mouse.move(0, 0);
+        await expect.poll(tops).toEqual(before.map(({ box }) => box.top));
     });
 
     test('The bar stays through other channels, and follows the zoom and a drag in all panels', async ({
