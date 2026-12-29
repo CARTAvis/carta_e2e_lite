@@ -52,6 +52,7 @@ const testGroups = [
     {
         name: 'test-group3',
         testMatch: [
+            '**/Annulus.spec.ts',
             '**/ColorBlending.spec.ts',
             '**/ImageFrames.spec.ts',
             '**/Matching.spec.ts',

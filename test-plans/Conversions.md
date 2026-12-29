@@ -1,6 +1,6 @@
 # Conversions test plan
 
-**Source:** [`tests/Conversions.spec.ts`](../tests/Conversions.spec.ts) · **Cases:** 25
+**Source:** [`tests/Conversions.spec.ts`](../tests/Conversions.spec.ts) · **Cases:** 27
 
 Sky, spectral, intensity and time conversions, including images whose native frame is not FK5, spectral axes that are not FREQ, per-plane beams and time-series time scales.
 

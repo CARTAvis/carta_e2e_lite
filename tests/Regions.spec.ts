@@ -36,6 +36,35 @@ async function regionRgbCount(page: Page, rgb: [number, number, number]) {
     }, rgb);
 }
 
+async function setCoordinateSystem(page: Page, system: 'WCS' | 'IMG') {
+    await page.getByTestId('viewer-div').hover();
+    await page.getByTestId('overlay-coordinate-button').click();
+    await page
+        .locator('.bp6-popover-content .bp6-menu-item')
+        .filter({ hasText: new RegExp(`^${system}$`) })
+        .click();
+    await expect
+        .poll(() =>
+            page.evaluate(
+                () => (window as any).app.overlaySettings.isImgCoordinates,
+            ),
+        )
+        .toBe(system === 'IMG');
+}
+
+// The Size cell of a Region List row, and whether its text fits without being cut off.
+async function regionListSize(page: Page, rowIndex: number) {
+    return page
+        .getByTestId('region-list-table')
+        .getByTestId(`region-list-table-row-${rowIndex}`)
+        .locator(':scope > .cell')
+        .nth(7)
+        .evaluate((cell) => ({
+            text: (cell as HTMLElement).innerText.replace(/\s*\n\s*/g, ' | '),
+            fits: cell.scrollWidth <= cell.clientWidth,
+        }));
+}
+
 test.describe('Regions', () => {
     test('Resizing a CAR image keeps the rectangle aligned with non-square pixels', async ({
         page,
@@ -374,6 +403,7 @@ test.describe('Regions', () => {
             'ellipse',
             'polygon',
             'polyline',
+            'annulus',
         ]) {
             await draw(type);
             await expect
@@ -395,6 +425,7 @@ test.describe('Regions', () => {
                         'ellipse',
                         'polygon',
                         'polyline',
+                        'annulus',
                     ].indexOf(type) + 1,
                 );
         }
@@ -408,6 +439,7 @@ test.describe('Regions', () => {
             'Ellipse',
             'Polygon',
             'Polyline',
+            'Annulus',
         ].entries()) {
             await expect(
                 list.getByTestId(`region-list-table-row-${index + 2}`),
@@ -419,7 +451,20 @@ test.describe('Regions', () => {
         await expect
             .poll(() => regionRgbCount(page, [46, 230, 214]))
             .toBeGreaterThan(0);
+        // The annulus Size cell shows both the outer and inner axes in full.
+        const worldAxis = String.raw`\d+\.\d{4}"`;
+        await expect
+            .poll(() => regionListSize(page, 8))
+            .toEqual({
+                text: expect.stringMatching(
+                    new RegExp(
+                        `^${worldAxis} / ${worldAxis} \\| ${worldAxis} / ${worldAxis}$`,
+                    ),
+                ),
+                fits: true,
+            });
         await expect(list).toHaveScreenshot('all-region-shapes-list.png');
+
         await expect(page.getByTestId('viewer-div')).toHaveScreenshot(
             'all-region-shapes-viewer.png',
         );
@@ -444,7 +489,7 @@ test.describe('Regions', () => {
                 ),
             )
             .toEqual(
-                Array.from({ length: 6 }, (_, index) => ({
+                Array.from({ length: 7 }, (_, index) => ({
                     id: index + 1,
                     temporary: false,
                 })),
@@ -490,6 +535,34 @@ test.describe('Regions', () => {
                 maxDiffPixelRatio: 0.02,
             },
         );
+
+        // In image coordinates, the center and the size are both in pixels.
+        await carta.closeWidget('spectral-profiler');
+        const listHeader = page.locator('.region-list-widget .row-header');
+        await setCoordinateSystem(page, 'IMG');
+        await expect(listHeader).toContainText('Pixel Center');
+        await expect(listHeader).toContainText('Size (px)');
+        const annulusPixels = await page.evaluate(() => {
+            const r = (window as any).app.activeFrame.regionSet.regions.find(
+                (item: any) => item.regionId === 7,
+            );
+            return {
+                center: `(${r.center.x.toFixed(1)}, ${r.center.y.toFixed(1)})`,
+                size: `${r.size.x.toFixed(1)} / ${r.innerSize.x.toFixed(1)} | ${r.size.y.toFixed(1)} / ${r.innerSize.y.toFixed(1)}`,
+            };
+        });
+        await expect(list.getByTestId('region-list-table-row-8')).toContainText(
+            annulusPixels.center,
+        );
+        await expect
+            .poll(() => regionListSize(page, 8))
+            .toEqual({ text: annulusPixels.size, fits: true });
+        await expect
+            .poll(async () => (await regionListSize(page, 4)).text)
+            .toMatch(/^\(\d+\.\d, \d+\.\d\)$/);
+        await setCoordinateSystem(page, 'WCS');
+        await expect(listHeader).toContainText('Center');
+        await expect(listHeader).not.toContainText('Size (px)');
     });
 
     test('Region list actions control regions and open import/export flows', async ({
@@ -953,7 +1026,8 @@ test.describe('Regions', () => {
                 .filter({ visible: true })
                 .first();
             await input.fill(value);
-            await input.press('Tab');
+            // Tab can select the next region through CARTA's global shortcut.
+            await input.blur();
         };
         for (const [index, annotation] of annotationTypes.entries()) {
             await list
@@ -1094,10 +1168,22 @@ test.describe('Regions', () => {
         await expect(page.getByTestId('viewer-div')).toHaveScreenshot(
             'all-annotations-styled.png',
         );
+        await expect
+            .poll(() => regionListSize(page, annotationTypes.length + 1))
+            .toMatchObject({
+                text: expect.stringContaining(' / '),
+                fits: true,
+            });
         await expect(list).toHaveScreenshot('all-annotations-list.png');
 
         // Exercise the annotation dialog's lock and visibility actions on the ruler.
         const visibleWhitePixels = await regionRgbCount(page, [255, 255, 255]);
+        await list
+            .locator(':scope > div')
+            .last()
+            .evaluate((element) => {
+                element.scrollTop = 9 * 35;
+            });
         await list.getByTestId('region-list-table-row-11').dblclick();
         await dialog.getByTestId('region-dialog-lock-button').click();
         await expect(
@@ -1236,10 +1322,11 @@ test.describe('Regions', () => {
         ];
         const files = formats.map((format) => ({
             ...format,
-            name: `annotations-roundtrip-e2e.${format.extension}`,
+            // Each run of the test has files of its own.
+            name: `annotations-roundtrip-e2e-${test.info().workerIndex}.${format.extension}`,
             path: path.resolve(
                 __dirname,
-                `../test_data/annotations-roundtrip-e2e.${format.extension}`,
+                `../test_data/annotations-roundtrip-e2e-${test.info().workerIndex}.${format.extension}`,
             ),
         }));
         try {
@@ -1286,7 +1373,7 @@ test.describe('Regions', () => {
                     .click();
                 await expect(selectAnnotations).toBeChecked();
                 await expect(
-                    browser.getByText('Selected 10 / 11 elements.', {
+                    browser.getByText('Selected 11 / 12 elements.', {
                         exact: true,
                     }),
                 ).toBeVisible();
@@ -1669,6 +1756,7 @@ const annotationTypes = [
     { name: 'Text', type: 15 },
     { name: 'Compass', type: 16 },
     { name: 'Ruler', type: 14 },
+    { name: 'Annulus', type: 17 },
 ];
 
 async function createAnnotations(page: Page) {
@@ -1686,8 +1774,8 @@ async function createAnnotations(page: Page) {
                 `annotation-shortcut-dropdown-${annotation.name.toLowerCase()}`,
             )
             .click();
-        const x = box!.width * (0.12 + (index % 5) * 0.18);
-        const y = box!.height * (index < 5 ? 0.3 : 0.65);
+        const x = box!.width * (0.12 + (index % 6) * 0.15);
+        const y = box!.height * (index < 6 ? 0.3 : 0.65);
         if (annotation.name === 'Point' || annotation.name === 'Compass') {
             await canvas.click({ position: { x, y } });
         } else if (
@@ -1702,10 +1790,16 @@ async function createAnnotations(page: Page) {
             for (const position of vertices) await canvas.click({ position });
             await canvas.dblclick({ position: vertices[2] });
         } else {
+            if (annotation.name === 'Annulus') {
+                await page.keyboard.down('Shift');
+            }
             await canvas.dragTo(canvas, {
                 sourcePosition: { x: x - 45, y: y - 30 },
                 targetPosition: { x: x + 45, y: y + 30 },
             });
+            if (annotation.name === 'Annulus') {
+                await page.keyboard.up('Shift');
+            }
         }
         await expect
             .poll(() =>
@@ -1851,7 +1945,7 @@ test('An exported image has the selected regions, but not their handles', async 
             .locator('.region-stage canvas')
             .first()
             .evaluate((canvas) => (canvas as HTMLCanvasElement).toDataURL());
-    // A point, a line, a rectangle, an ellipse and a polygon
+    // A point, a line, a rectangle, an ellipse, a polygon and an annulus
     await page.evaluate(async () => {
         const { regionSet } = (window as any).app.activeFrame;
         const p = (x: number, y: number) => ({ x, y });
@@ -1860,12 +1954,13 @@ test('An exported image has the selected regions, but not their handles', async 
         await regionSet.addRegionAsync(3, [p(10, 4), p(4, 3)]);
         await regionSet.addRegionAsync(4, [p(11, 11), p(2, 3)]);
         await regionSet.addRegionAsync(6, [p(3, 6), p(6, 6), p(5, 9)]);
+        await regionSet.addRegionAsync(5, [p(13, 13), p(2, 2), p(1, 1)]);
     });
     // The first region is the cursor. With it no region has handles.
     await select(0);
     const without = await exported();
     const plain = await screen();
-    for (const index of [1, 2, 3, 4, 5]) {
+    for (const index of [1, 2, 3, 4, 5, 6]) {
         await select(index);
         await expect.poll(screen).not.toBe(plain);
         const withHandles = await screen();
