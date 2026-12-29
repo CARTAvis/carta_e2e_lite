@@ -109,6 +109,15 @@ test.describe('Workspace full state', () => {
                 ),
             )
             .toBe(2);
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () =>
+                        !!(window as any).app.frames[0].renderConfig
+                            .clipRegionHistogram,
+                ),
+            )
+            .toBe(true);
     };
 
     test('Gives back two matched images with their render settings, view, contours and regions', async ({

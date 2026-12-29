@@ -3102,9 +3102,8 @@ test.describe('Image Viewer', () => {
             const previous = await renderedPixels();
             await renderConfigContent.getByTestId('colormap-dropdown').click();
             const item = page.getByRole('menuitem', { name, exact: true });
-            // Keyboard selection avoids hover previews moving the menu beneath the pointer.
-            await item.focus();
-            await item.press('Enter');
+            // An event without the pointer avoids hover previews, which move the menu beneath the pointer.
+            await item.dispatchEvent('click');
             await expect(item).toBeHidden();
             await page.mouse.move(0, 0);
             await expect
