@@ -1,6 +1,6 @@
 # VectorOverlay test plan
 
-**Source:** [`tests/VectorOverlay.spec.ts`](../tests/VectorOverlay.spec.ts) · **Cases:** 4
+**Source:** [`tests/VectorOverlay.spec.ts`](../tests/VectorOverlay.spec.ts) · **Cases:** 5
 
 Vector configuration, rendering, invalid sources and clearing.
 
