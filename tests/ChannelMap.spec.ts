@@ -153,6 +153,8 @@ test.describe('Channel Map Widget', () => {
         await expectChannels(page, [1, 2]);
         await spinButtons(page, 'Start channel').last().click();
         await expectChannels(page, [0, 1]);
+        // At 0 the button is disabled, so the browser does not tell it that the mouse is released. After 0.3 s it would step down again.
+        await page.waitForTimeout(500);
         const slider = field(page, 'Start channel').getByRole('slider');
         await slider.focus();
         await slider.press('Home');
