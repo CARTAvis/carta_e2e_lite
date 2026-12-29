@@ -115,6 +115,12 @@ test('The light curve of a point source has the brightness and the error of each
 }) => {
     await openCurve(page);
     const curve = await measured(page);
+    // The progress of the curve is not that of the file browser, which hides the regions.
+    expect(
+        await page.evaluate(
+            () => (window as any).app.fileBrowserStore.isLoadingDialogOpen,
+        ),
+    ).toBe(false);
     EPOCHS.forEach(({ date, flux, error }, i) => {
         expect(curve[i].unit, date).toBe('Jy');
         expect(curve[i].value! / flux, `${date}: brightness`).toBeCloseTo(1, 3);
