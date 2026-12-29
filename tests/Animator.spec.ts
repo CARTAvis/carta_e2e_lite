@@ -461,7 +461,7 @@ test.describe('Animator', () => {
             target.updateCursorRegion({ x: 8, y: 6 });
         });
         await expect(page.getByTestId('viewer-cursor-info-bar')).toContainText(
-            'Value:  1.1e+1 K',
+            'Value:  11 K',
         );
         await page.mouse.move(0, 0);
         await expect(

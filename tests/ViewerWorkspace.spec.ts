@@ -208,8 +208,7 @@ function boxStats(z: number) {
         max: Math.max(...values),
     };
 }
-const sci = (value: number) =>
-    value.toExponential(12).replace(/e([+-])(\d)$/, 'e$1$2');
+const shown = (value: number) => String(Number(value.toPrecision(13)));
 
 // ---------------------------------------------------------------------------
 // Channel-map beams.
@@ -677,7 +676,7 @@ test.describe('Popout Viewer', () => {
                     .filter({ hasText: /^NumPixels/ })
                     .locator('td')
                     .nth(1),
-            ).toHaveText('6.400000000000e+1 pixel(s)', { timeout: 1000 });
+            ).toHaveText('64 pixel(s)', { timeout: 1000 });
         }).toPass();
         const value = (name: string) =>
             table
@@ -687,12 +686,12 @@ test.describe('Popout Viewer', () => {
                 .nth(1);
         const expected0 = boxStats(0);
         await expect(value('NumPixels')).toHaveText(
-            `${sci(expected0.count)} pixel(s)`,
+            `${shown(expected0.count)} pixel(s)`,
         );
-        await expect(value('Sum')).toHaveText(`${sci(expected0.sum)} K`);
-        await expect(value('Mean')).toHaveText(`${sci(expected0.mean)} K`);
-        await expect(value('Min')).toHaveText(`${sci(expected0.min)} K`);
-        await expect(value('Max')).toHaveText(`${sci(expected0.max)} K`);
+        await expect(value('Sum')).toHaveText(`${shown(expected0.sum)} K`);
+        await expect(value('Mean')).toHaveText(`${shown(expected0.mean)} K`);
+        await expect(value('Min')).toHaveText(`${shown(expected0.min)} K`);
+        await expect(value('Max')).toHaveText(`${shown(expected0.max)} K`);
         await carta.closeWidget('stats');
 
         // The spectral profile of the region is the mean per channel.

@@ -1197,7 +1197,7 @@ test.describe('Spectral Profilers', () => {
             .getByTestId('spectral-profiler-coordinate-dropdown')
             .selectOption('Frequency (kHz)');
         await expect(spectralProfileInfo).toContainText(
-            'Data: (220400864.919 kHz, 6.30e-3)',
+            'Data: (220400864.919 kHz, 0.0063)',
         );
         await carta.screenShot(
             spectralProfileCanvas,
@@ -1214,7 +1214,7 @@ test.describe('Spectral Profilers', () => {
             .locator('..')
             .click();
         await expect(spectralProfileInfo).toContainText(
-            'Data: (220400864.919 kHz, 220.400865 GHz, 6.30e-3)',
+            'Data: (220400864.919 kHz, 220.400865 GHz, 0.0063)',
         );
         await conversionPanel
             .getByRole('checkbox')
@@ -1236,21 +1236,21 @@ test.describe('Spectral Profilers', () => {
             .getByTestId('spectral-profiler-coordinate-dropdown')
             .selectOption('Radio velocity (km/s)');
         await expect(spectralProfileInfo).toContainText(
-            'Data: (-2.972 km/s, 6.30e-3)',
+            'Data: (-2.972 km/s, 0.0063)',
         );
         await page
             .getByRole('tabpanel', { name: 'Conversion' })
             .getByTestId('spectral-profiler-coordinate-dropdown')
             .selectOption('Vacuum wavelength (mm)');
         await expect(spectralProfileInfo).toContainText(
-            'Data: (1.36021453 mm, 6.30e-3)',
+            'Data: (1.36021453 mm, 0.0063)',
         );
         await page
             .getByRole('tabpanel', { name: 'Conversion' })
             .getByTestId('spectral-profiler-coordinate-dropdown')
             .selectOption('Air wavelength (nm)');
         await expect(spectralProfileInfo).toContainText(
-            'Data: (1359823.42 nm, 6.30e-3)',
+            'Data: (1359823.42 nm, 0.0063)',
         );
 
         await page
@@ -2478,7 +2478,7 @@ test.describe('Profiler Matching', () => {
             )
             .toEqual({ reference: 'cube.fits', channel: 2 });
         await expect(page.getByTestId('viewer-cursor-info-bar')).toContainText(
-            'Value:  1.1e+1 K',
+            'Value:  11 K',
         );
         await expect
             .poll(() =>

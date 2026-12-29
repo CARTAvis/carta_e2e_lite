@@ -3855,7 +3855,7 @@ test('The colorbar shows no unit for an image without one', async ({
     );
     await viewerCanvas.locator('.colorbar-stage').hover();
     await expect(viewerCanvas.locator('.colorbar-info')).toHaveText(
-        /^Colorscale: -?\d\.\d+e[+-]\d+$/,
+        /^Colorscale: -?\d+(\.\d+)?(e[+-]\d+)?$/,
     );
 });
 
