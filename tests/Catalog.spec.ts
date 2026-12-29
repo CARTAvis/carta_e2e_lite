@@ -1753,3 +1753,158 @@ test('Malformed numeric comparisons cannot be applied to a catalog', async ({
     await apply.click();
     await expectCatalogInfo(catalog, '3 filtered entries');
 });
+
+test.describe('Numbers with more digits than a float has', () => {
+    // test_data/create-64bit.mjs writes these rows. All large IDs are the same number as a 64-bit float.
+    const [NAME, ID] = [0, 3];
+    const ids: Record<string, string> = {
+        Second: '5853498713190525697',
+        Small: '42',
+        Third: '5853498713190525698',
+        First: '5853498713190525696',
+        Negative: '-5853498713190525697',
+    };
+
+    /** Checks the names and the IDs of the rows that the table shows, from the first row on. */
+    async function expectRows(catalog: Locator, names: string[]) {
+        for (const [row, name] of names.entries()) {
+            await expect(
+                catalog.getByTestId(`filterable-table-${row}-${NAME}`),
+            ).toHaveText(name);
+            await expect(
+                catalog.getByTestId(`filterable-table-${row}-${ID}`),
+            ).toHaveText(ids[name]);
+        }
+        await expect(
+            catalog.getByTestId(`filterable-table-${names.length}-${NAME}`),
+        ).toHaveCount(0);
+    }
+
+    test('The table shows all digits of 64-bit IDs, and sorts by them', async ({
+        page,
+    }) => {
+        await openImage(page);
+        const catalog = await openCatalog(page, 'catalog-64bit.vot');
+        await expectRows(catalog, Object.keys(ids));
+        const ascending = ['Negative', 'Small', 'First', 'Second', 'Third'];
+        const header = catalog
+            .getByTestId(`filterable-table-header-${ID}`)
+            .last();
+        await header.click();
+        await expectRows(catalog, ascending);
+        await header.click();
+        await expectRows(catalog, ascending.toReversed());
+    });
+
+    test('A filter compares all digits of 64-bit IDs', async ({ page }) => {
+        await openImage(page);
+        const catalog = await openCatalog(page, 'catalog-64bit.vot');
+        const input = catalog
+            .getByTestId(`filterable-table-filter-input-${ID}`)
+            .first();
+        for (const [filter, names] of [
+            ['== 5853498713190525697', ['Second']],
+            ['!= 5853498713190525697', ['Small', 'Third', 'First', 'Negative']],
+            ['> 5853498713190525696', ['Second', 'Third']],
+            ['<= -5853498713190525697', ['Negative']],
+            ['5853498713190525696 .. 5853498713190525697', ['Second', 'First']],
+            ['== 42', ['Small']],
+        ] as const) {
+            await input.fill(filter);
+            await catalog.getByTestId('catalog-filter-button').click();
+            await expectCatalogInfo(
+                catalog,
+                `${names.length} filtered entries`,
+            );
+            await expectRows(catalog, [...names]);
+            await catalog.getByTestId('catalog-reset-button').click();
+            await expectCatalogInfo(catalog, 'total 5 entries');
+        }
+    });
+
+    test('Dates that differ by a minute get different colors, sizes and angles', async ({
+        page,
+    }) => {
+        const carta = await openImage(page);
+        const catalog = await openCatalog(page, 'catalog-64bit.vot');
+        await plotOverlay(page, catalog, 5);
+        await catalog.getByTestId('catalog-color-button').click();
+        await choose(
+            page,
+            page.getByTestId('catalog-settings-color-column-dropdown'),
+            'Date',
+        );
+        // Filled circles, whose gray goes from black for the first date to white for the last one.
+        await page.evaluate(() => {
+            const store = (window as any).app.catalogStore;
+            const display = store.getCatalogDisplayStore(
+                store.activeCatalogFiles.at(-1),
+            );
+            display.setCatalogShape(2);
+            display.setCatalogSize(20);
+            display.setColorMap('gray');
+        });
+        const grays = async () => {
+            const levels: number[] = [];
+            for (const [x, y] of [
+                [3, 4],
+                [12, 4],
+                [8, 8],
+                [3, 12],
+                [12, 12],
+            ]) {
+                const point = await imagePosToCanvasCss(page, x, y);
+                levels.push(
+                    await page.evaluate(({ x, y }) => {
+                        const source =
+                            document.querySelector<HTMLCanvasElement>(
+                                '#catalog-canvas',
+                            )!;
+                        const copy = document.createElement('canvas');
+                        copy.width = copy.height = 1;
+                        const context = copy.getContext('2d')!;
+                        const ratio =
+                            source.width / source.getBoundingClientRect().width;
+                        context.drawImage(source, -x * ratio, -y * ratio);
+                        const [r, g, b, a] = context.getImageData(
+                            0,
+                            0,
+                            1,
+                            1,
+                        ).data;
+                        return a === 255 && r === g && g === b ? r : NaN;
+                    }, point),
+                );
+            }
+            return levels;
+        };
+        // The dates are evenly spaced. The colors of a map are steps, so a level can be off by one or two.
+        await expect(async () => {
+            const levels = await grays();
+            for (const [i, level] of levels.entries())
+                expect(Math.abs(level - (255 * i) / 4)).toBeLessThanOrEqual(2);
+        }).toPass({ timeout: 10_000 });
+
+        await page.getByRole('tab', { name: 'Size', exact: true }).click();
+        await choose(
+            page,
+            page.getByTestId('catalog-settings-major-size-column-dropdown'),
+            'Date',
+        );
+        await page
+            .getByTestId('catalog-settings-orientation-tab-title')
+            .click();
+        await choose(
+            page,
+            page.getByTestId('catalog-settings-orientation-column-dropdown'),
+            'Date',
+        );
+        const { major, angles } = await overlayGeometry(page);
+        for (const values of [major, angles]) {
+            expect(values).toHaveLength(5);
+            for (let i = 1; i < 5; i++)
+                expect(values[i]).toBeGreaterThan(values[i - 1]!);
+        }
+        await carta.closeWidget('catalog-overlay-floating-settings');
+    });
+});

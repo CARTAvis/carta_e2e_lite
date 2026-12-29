@@ -4,6 +4,7 @@ import {
     activate,
     PlaywrightDevPage,
     pixel,
+    renderedPixelRgb,
     waitForOverlayOpen,
 } from '../utilities';
 import {
@@ -3855,4 +3856,31 @@ test('The colorbar shows no unit for an image without one', async ({
     await expect(viewerCanvas.locator('.colorbar-info')).toHaveText(
         /^Colorscale: -?\d\.\d+e[+-]\d+$/,
     );
+});
+
+test('Pixels that are large compared with their differences keep their structure', async ({
+    page,
+    carta,
+}) => {
+    // test_data/create-64bit.mjs writes 230.5 K and steps of 0.02 K. The tiles have the default compression.
+    await carta.loadImage('offset-32bit.fits');
+    await page.evaluate(() => {
+        const { app } = window as any;
+        app.preferenceStore.preferences.set('pixelGridVisible', false);
+        app.activeFrame.renderConfig.setColorMap('gray');
+        app.activeFrame.renderConfig.setScaling(0);
+        app.activeFrame.renderConfig.setCustomScale(230.5, 230.64);
+    });
+    await expect(async () => {
+        for (let y = 1; y < 15; y += 2)
+            for (let x = 1; x < 15; x++) {
+                const [r, g, b] = await renderedPixelRgb(page, x, y);
+                expect([g, b]).toEqual([r, r]);
+                // One step is 255 / 7 levels. Each pixel has to be nearest to its own step.
+                expect(
+                    Math.abs(r - (255 * ((x + 3 * y) % 8)) / 7),
+                    `pixel (${x}, ${y})`,
+                ).toBeLessThan(255 / 14);
+            }
+    }).toPass({ timeout: 10_000 });
 });

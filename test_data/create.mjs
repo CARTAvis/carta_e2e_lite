@@ -252,6 +252,7 @@ await import('./create-polarization-means.mjs');
 await import('./create-broken-channel.mjs');
 await import('./create-pv-matched.mjs');
 await import('./create-contour-dashes.mjs');
+await import('./create-64bit.mjs');
 
 // The catalogs of the E2E tests, then the workspace catalogs that are made from catalog-sky.vot.
 await import('./catalogs/generate-e2e.mjs');

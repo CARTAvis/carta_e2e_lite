@@ -197,4 +197,102 @@ test.describe('Cursor Info Widget', () => {
         await expect(bar).toHaveText(shownBar!);
         await expect(world).toHaveText(shownWorld!);
     });
+
+    test('Shows the digits of 64-bit pixels in the viewer, the profilers and the statistics', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        // test_data/create-64bit.mjs writes these dates.
+        const dateAt = (x: number, y: number) => (59000500 + x + 16 * y) / 1000;
+        await carta.goto();
+        await carta.loadImage('dates-64bit.fits');
+        await carta.applyLayout(LayoutName.Default);
+        await carta.selectMenuItem('Widgets', [
+            'Info Panels',
+            'Cursor Info Widget',
+        ]);
+        const bar = page.getByTestId('viewer-cursor-info-bar');
+        const value = page
+            .locator('.cursor-info-widget')
+            .getByTestId('simple-table-0-1');
+        // The second pixel is 0.001 d later.
+        for (const [x, y, text] of [
+            [8, 8, '5.9000636e+4'],
+            [9, 8, '5.9000637e+4'],
+        ] as const) {
+            await moveCursorToPixel(page, x, y);
+            await expect(bar).toContainText(`Value: ${text} d`);
+            await expect(value).toContainText(text);
+            await expect(page.getByTestId('x-profiler-info')).toContainText(
+                `Image: ${x} px, ${text}`,
+            );
+            await expect(page.getByTestId('y-profiler-info')).toContainText(
+                `Image: ${y} px, ${text}`,
+            );
+            expect(
+                await page.evaluate(
+                    () => (window as any).app.activeFrame.cursorValue.value,
+                ),
+            ).toBe(dateAt(x, y));
+        }
+        const profiles = await page.evaluate(() => {
+            const { app } = window as any;
+            const profile = app.spatialProfiles.get(
+                `${app.activeFrame.frameInfo.fileId}-0`,
+            );
+            return ['x', 'y'].map((axis) =>
+                Array.from(profile.getProfile(axis).values as number[]),
+            );
+        });
+        const pixels = Array.from({ length: 16 }, (_, i) => i);
+        expect(profiles).toEqual([
+            pixels.map((x) => dateAt(x, 8)),
+            pixels.map((y) => dateAt(9, y)),
+        ]);
+        // 16 pixels in steps of 0.001 d and of 0.016 d. The RMS around the mean is sqrt((16^2 - 1) / 12) steps.
+        await page.evaluate(() => {
+            for (const widget of (
+                window as any
+            ).app.widgetsStore.spatialProfileWidgets.values())
+                widget.setMeanRmsVisible(true);
+        });
+        await expect(page.getByTestId('x-profiler-info')).toContainText(
+            'Mean/RMS: 5.90006355e+4 / 4.61e-3',
+        );
+        await expect(page.getByTestId('y-profiler-info')).toContainText(
+            'Mean/RMS: 5.9000629e+4 / 7.38e-2',
+        );
+
+        await page.evaluate(() =>
+            (window as any).app.activeFrame.regionSet.addRegionAsync(3, [
+                { x: 8, y: 8 },
+                { x: 16, y: 16 },
+            ]),
+        );
+        await carta.selectMenuItem('Widgets', 'Statistics Widget');
+        const widget = page.getByTestId('stats-0-content');
+        await widget.getByTestId('region-dropdown').selectOption('1');
+        const rows = widget.getByTestId('statistics-table').locator('tbody tr');
+        for (const [name, expected] of [
+            ['Mean', dateAt(0, 0) + 0.1275],
+            ['Min', dateAt(0, 0)],
+            ['Max', dateAt(15, 15)],
+        ] as const)
+            await expect
+                .poll(async () =>
+                    Number.parseFloat(
+                        await rows
+                            .filter({
+                                has: page.getByRole('cell', {
+                                    name,
+                                    exact: true,
+                                }),
+                            })
+                            .locator('td')
+                            .nth(1)
+                            .innerText(),
+                    ),
+                )
+                .toBeCloseTo(expected, 6);
+    });
 });

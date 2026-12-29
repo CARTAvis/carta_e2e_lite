@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VOTABLE version="1.4" xmlns="http://www.ivoa.net/xml/VOTable/v1.3"><RESOURCE>
+<COOSYS ID="J2000" system="ICRS"/>
+<TABLE name="sources">
+<FIELD name="Name" datatype="char" arraysize="*"/>
+<FIELD name="RAJ2000" datatype="double" unit="deg" ucd="pos.eq.ra;meta.main" ref="J2000"/>
+<FIELD name="DEJ2000" datatype="double" unit="deg" ucd="pos.eq.dec;meta.main" ref="J2000"/>
+<FIELD name="ID" datatype="long"/>
+<FIELD name="Date" datatype="double" unit="d"/>
+<DATA><TABLEDATA>
+<TR><TD>Second</TD><TD>180.00461894179165</TD><TD>-30.00299991938563</TD><TD>5853498713190525697</TD><TD>2459000.5</TD></TR>
+<TR><TD>Small</TD><TD>179.99422632275954</TD><TD>-30.002999874039272</TD><TD>42</TD><TD>2459000.5006944444</TD></TR>
+<TR><TD>Third</TD><TD>179.99884531109683</TD><TD>-29.998999994961665</TD><TD>5853498713190525698</TD><TD>2459000.501388889</TD></TR>
+<TR><TD>First</TD><TD>180.0046185694735</TD><TD>-29.994999919384405</TD><TD>5853498713190525696</TD><TD>2459000.502083333</TD></TR>
+<TR><TD>Negative</TD><TD>179.99422678815722</TD><TD>-29.994999874041707</TD><TD>-5853498713190525697</TD><TD>2459000.5027777776</TD></TR>
+</TABLEDATA></DATA></TABLE></RESOURCE></VOTABLE>

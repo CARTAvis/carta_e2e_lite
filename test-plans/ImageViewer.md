@@ -1,6 +1,6 @@
 # ImageViewer test plan
 
-**Source:** [`tests/ImageViewer.spec.ts`](../tests/ImageViewer.spec.ts) · **Cases:** 39
+**Source:** [`tests/ImageViewer.spec.ts`](../tests/ImageViewer.spec.ts) · **Cases:** 40
 
 Viewer controls, settings, layouts and raster appearance.
 
@@ -91,3 +91,9 @@ These cases exercise mounted UI conversion and rendering; coordinate parser synt
 | Image without WCS           | Show `conv-icrs.fits` in Galactic, append `minimal_header1.fits`, activate each image with the Global settings open, then close the image without WCS. | The system and number formats stay. "Coordinate system" is disabled only while the image without WCS is active. |
 | AUTO after image reordering | Open ICRS, Galactic and FK4 images, move Galactic first and close FK4.                                                                                 | AUTO stays selected and uses Galactic coordinates in degrees.                                                   |
 | Session settings            | Set the overlay color and hide the colorbar, append an image, change the color preference, append another image.                                       | The settings stay when an image opens. Only the changed preference is applied to the next image.                |
+
+## Pixels with small differences
+
+| Case                                                                       | Interaction                                                                                                                | Expected result                                                  |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Pixels that are large compared with their differences keep their structure | Load `offset-32bit.fits`, 230.5 K with steps of 0.02 K, with the default compression, a gray color map and a linear scale. | The gray level of each checked pixel is nearest to its own step. |

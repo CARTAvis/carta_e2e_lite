@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 
 import { test, expect, type Locator, type Page } from '../fixtures';
 import { PlaywrightDevPage, pixel, shownHistogram } from '../utilities';
+import { setChannel } from './helpers/shownPlanes';
 
 async function checkDerivedStatistics(table: Locator, scale = 1) {
     const samples = Array.from({ length: 256 }, (_, index) => {
@@ -1106,4 +1107,65 @@ test.describe('Extra statistics quantities', () => {
             await carta.resetAllPreferences();
         }
     });
+});
+
+test('The spectral profiles of the cursor and of a region keep the digits of 64-bit pixels', async ({
+    page,
+}) => {
+    // test_data/create-64bit.mjs writes these dates. The channels differ by less than two steps of a 32-bit float.
+    const delays = [0, 3, 1, 7, 2];
+    const spectrumAt = (x: number, y: number) =>
+        delays.map((delay) => (59000500 + x + 16 * y + delay) / 1000);
+    const largestError = async (expected: number[]) => {
+        const curves = (await spectralPlot(page)).curves ?? [];
+        return curves.length === 1 && curves[0].length === expected.length
+            ? Math.max(...expected.map((y, i) => Math.abs(curves[0][i] - y)))
+            : Infinity;
+    };
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('dates-64bit-cube.fits');
+    await page.locator('#SpectralProfilerButton').click();
+    await pixel(page, 9, 5, true);
+    await expect.poll(() => largestError(spectrumAt(9, 5))).toBe(0);
+
+    // The text has enough digits for the differences between the channels.
+    await page.evaluate(() =>
+        (window as any).app.widgetsStore.spectralProfileWidgets
+            .get('spectral-profiler-0')
+            .setMeanRmsVisible(true),
+    );
+    const info = page.getByTestId('spectral-profiler-info-0');
+    // The mean of the delays is 2.6, and their RMS around it is sqrt(5.84).
+    const meanRms = 'Mean/RMS: 5.90005916e+4/2.42e-3';
+    await expect(info).toContainText(', 5.900058900e+4)');
+    await expect(info).toContainText(meanRms);
+    await setChannel(page, 3);
+    await expect(info).toContainText(', 5.900059600e+4)');
+    await expect(info).toContainText(meanRms);
+
+    // Four by four pixels from (4, 6) to (7, 9), so the mean is that of the point between them.
+    await page.evaluate(() =>
+        (window as any).app.activeFrame.regionSet.addRegionAsync(3, [
+            { x: 5.5, y: 7.5 },
+            { x: 4, y: 4 },
+        ]),
+    );
+    await focusRegion(page, 1);
+    await expect
+        .poll(() => largestError(spectrumAt(5.5, 7.5)))
+        .toBeLessThan(1e-6);
+    const profiler = page.getByTestId('spectral-profiler-0-content');
+    const mode = profiler.getByRole('checkbox', {
+        name: 'Statistic',
+        exact: true,
+    });
+    await mode.locator('..').click();
+    await expect(mode).toBeChecked();
+    const statistic = profiler.getByTestId(
+        'spectral-profiler-statistic-dropdown',
+    );
+    await chooseProfileItem(page, statistic, ['Max', 'Mean']);
+    await expect(statistic).toHaveText('Max');
+    await expect.poll(() => largestError(spectrumAt(7, 9))).toBe(0);
 });
