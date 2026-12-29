@@ -80,3 +80,69 @@ test('Auto and ZScale choose the scaling and the clip range of each channel', as
     await page.getByTestId('clip-button-100').click();
     await expectClip(page, null, LINEAR, -1, 100);
 });
+
+test('The clip range follows a region, until the region is deleted', async ({
+    page,
+}) => {
+    await open(page, 'clip-rules.fits');
+    if (!(await page.getByTestId('render-config-0-content').isVisible()))
+        await page.getByTestId('render-config-0-header-title').click();
+    // The bright pixel is at (5, 5), and the region is to the right of it.
+    await page.evaluate(() =>
+        (window as any).app.activeFrame.regionSet.addRegionAsync(
+            3,
+            [
+                { x: 20, y: 16 },
+                { x: 22, y: 30 },
+            ],
+            0,
+            'Noise',
+        ),
+    );
+    await page.getByTestId('clip-button-100').click();
+    await expectClip(page, null, LINEAR, -1, 100);
+
+    const select = page.getByTestId('clip-region-select');
+    await select.selectOption({ label: 'Noise' });
+    await expectClip(page, null, LINEAR, -1, 1);
+    await expect(page.getByTestId('histogram-mode-dropdown')).toBeDisabled();
+
+    // The region moves over the bright pixel, and back.
+    const move = (x: number) =>
+        page.evaluate(
+            (point) => {
+                (window as any).app.activeFrame.regionSet.regions
+                    .find((region: any) => region.name === 'Noise')
+                    .setCenter(point);
+            },
+            { x, y: 16 },
+        );
+    await move(12);
+    await expectClip(page, null, LINEAR, -1, 100);
+    await page.getByTestId('clip-button-auto').click();
+    await expectClip(page, 'auto', ASINH, -1, 100);
+    await move(20);
+    await expectClip(page, 'auto', LINEAR, -1, 1);
+
+    // A custom range does not follow the region.
+    await page.getByTestId('clip-button-100').click();
+    await page.getByTestId('clip-max-input').fill('0.5');
+    await page.getByTestId('clip-max-input').press('Enter');
+    await move(12);
+    await expectClip(page, null, LINEAR, -1, 0.5);
+
+    await page.getByTestId('clip-button-100').click();
+    await expectClip(page, null, LINEAR, -1, 100);
+    await move(20);
+    await expectClip(page, null, LINEAR, -1, 1);
+    await page.evaluate(() => {
+        const { app } = window as any;
+        app.deleteRegion(
+            app.activeFrame.regionSet.regions.find(
+                (region: any) => region.name === 'Noise',
+            ),
+        );
+    });
+    await expect(select).toHaveValue('-1');
+    await expectClip(page, null, LINEAR, -1, 1);
+});

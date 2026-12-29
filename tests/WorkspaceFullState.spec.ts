@@ -93,6 +93,7 @@ test.describe('Workspace full state', () => {
             region.setLineWidth(3);
             region.setDashLength(2);
             await first.regionSet.addRegionAsync(4, [{x: 8, y: 8}, {x: 2, y: 3}], 0, 'Ellipse');
+            first.renderConfig.setClipRegion(first.regionSet.regions.find(region => region.name === 'Ellipse').regionId);
             const contour = first.contourConfig;
             contour.setContourConfiguration([1, 2, 3], 0, 1);
             contour.setColor('#ff8800');
