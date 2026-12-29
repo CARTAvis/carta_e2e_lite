@@ -1050,7 +1050,7 @@ export function sessionState(page: Page) {
         // Values that the app works out or counts as it runs: handles of AST objects and timers,
         // times, the value under the mouse, and caches.
         const skippedKey =
-            /AST$|^wcsInfo|^cachedTransformedWcsInfo$|^spectralFrame$|Handle$|Handler$|Timestamp$|Token$|^regionApproximationMap$|^cursorValue$|^cursorInfo$|^isZooming$|^generation$|^disposers$|^framePixelRatio$|^renderKey$|^isHoverImage$|^focusedRegion$|^selectionPivotRegionId$|^pending|Timer$|^dataVersion$|^shapeVersion$|^dataGeneration$|^progress$|^filteredRowCount$|^linePlotInitXYBoundaries$|InfoHeight$|^infoHeight$|_$|^\$mobx/;
+            /AST$|^wcsInfo|^cachedTransformedWcsInfo$|^spectralFrame$|Handle$|Handler$|Timestamp$|Token$|^regionApproximationMap$|^cursorValue$|^cursorInfo$|^isZooming$|^generation$|^disposers$|^framePixelRatio$|^renderKey$|^isHoverImage$|^focusedRegion$|^selectionPivotRegionId$|^pending|Timer$|^dataVersion$|^shapeVersion$|^answeredPlaneKey$|^dataGeneration$|^progress$|^filteredRowCount$|^linePlotInitXYBoundaries$|InfoHeight$|^infoHeight$|_$|^\$mobx/;
         // MobX maps and sets, whose classes can have other names in a production build
         const isMapLike = (value: any) =>
             value instanceof Map ||
