@@ -350,6 +350,60 @@ test.describe('Color Blending', () => {
         await expectRgb(page, 'redGreen', [255, 0, 0]);
     });
 
+    test('A pixel without a value adds no color, and has the NaN color only if no layer has a value', async ({
+        page,
+    }) => {
+        page.setDefaultTimeout(10_000);
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto(LayoutName.Default);
+        await loadBlend(page, files, 'Load with RGB blending');
+        await expectRgb(page, 'all', [255, 255, 255]);
+        await expectRgb(page, 'none', [0, 0, 0]);
+
+        // The pixels with the value 0 have no value now.
+        await page.evaluate(async () => {
+            const { app } = window as any;
+            for (const frame of app.frames)
+                await app.applyMasks(frame, [
+                    { stokes: 0, min: 0.5, isInsideHidden: false },
+                ]);
+        });
+        const NAN = [0x13, 0x7c, 0xbd];
+        await expectRgb(page, 'none', NAN);
+        await expectRgb(page, 'all', [255, 255, 255]);
+        await expectRgb(page, 'redGreen', [255, 255, 0]);
+        await expectRgb(page, 'redOnly', [255, 0, 0]);
+        await expectRgb(page, 'greenBlue', [0, 255, 255]);
+
+        // The NaN color does not depend on the alpha of a layer, and a layer with the alpha 0 does not count.
+        const setAlpha = (layer: number, alpha: number) =>
+            page.evaluate(
+                ([layer, alpha]) =>
+                    (window as any).app.activeImage.store.setAlpha(
+                        layer,
+                        alpha,
+                    ),
+                [layer, alpha],
+            );
+        await setAlpha(0, 0.5);
+        await expect
+            .poll(async () => (await rgbAt(page, 'redOnly'))[0])
+            .toBeLessThan(135);
+        expect((await rgbAt(page, 'redOnly')).slice(1)).toEqual([0, 0]);
+        await expectRgb(page, 'none', NAN);
+        await setAlpha(0, 0);
+        await expectRgb(page, 'redOnly', NAN);
+        await expectRgb(page, 'greenBlue', [0, 255, 255]);
+
+        // One image alone has the NaN color, as before.
+        await page.evaluate(() => {
+            const { app } = window as any;
+            app.updateActiveImageByFrame(app.frames[0]);
+        });
+        await expectRgb(page, 'redOnly', [255, 0, 0]);
+        await expectRgb(page, 'greenBlue', NAN);
+    });
+
     test('File menu creates a blend from matched images and needs an image', async ({
         page,
     }) => {
@@ -584,6 +638,37 @@ test.describe('A color blending in the channel map', () => {
         await expect
             .poll(async () => (await panels(page)).map(([, g]) => g))
             .toEqual([0.8, 0.8, 0.8]);
+    });
+
+    test('A layer without a value in a channel adds no color to its panel', async ({
+        page,
+    }) => {
+        await openBlending(page);
+        await expect
+            .poll(async () => (await panels(page)).map(([r]) => r))
+            .toEqual(BASE);
+        // The base has no value in the first three channels, and the flat image none at all.
+        await page.evaluate(async () => {
+            const { app } = window as any;
+            for (const [frame, min] of [
+                [app.frames[0], 3.5],
+                [app.frames[2], 6],
+            ])
+                await app.applyMasks(frame, [
+                    { stokes: 0, min, isInsideHidden: false },
+                ]);
+        });
+        // The wide cube is not in the first panel, so that one has the NaN color.
+        await expect
+            .poll(() => panels(page))
+            .toEqual([
+                [0.05, 0.5, 0.75],
+                ...[1, 2, 3, 4, 5].map((channel) => [
+                    channel > 2 ? BASE[channel] : 0,
+                    WIDE[channel],
+                    0,
+                ]),
+            ]);
     });
 
     test('The map of one image and the normal view are right after a blending, and none waits for tiles', async ({
