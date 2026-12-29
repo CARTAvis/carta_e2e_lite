@@ -222,6 +222,67 @@ test('A time series has the times of a cube, with another image between two of t
     }
 });
 
+test('With a slow server, a cube of a series becomes active only together with its new time, also in another panel', async ({
+    page,
+}) => {
+    const link = new BackendLink();
+    await link.install(page);
+    await start(page);
+    await open(page, 'axes-times.fits');
+    await open(page, 'axes-between.fits');
+    await page.evaluate(() => {
+        const { app } = window as any;
+        const { imageViewConfigStore: view } = app;
+        view.setMultiPanelMode('fixed');
+        view.setPanelColumns(2);
+        view.setPanelRows(1);
+        view.setMultiPanelEnabled(true);
+        app.setTimeSeriesMembers(app.frames, true);
+    });
+    await settled(page);
+    const state = () =>
+        page.evaluate(() => {
+            const { app } = window as any;
+            const [cube] = app.frames;
+            return [
+                app.activeFrame.filename,
+                app.timeSeriesStore.currentIndex,
+                cube.renderConfig.histogramMin,
+            ];
+        });
+    // The image between two times is active, and the cube beside it has its first time.
+    await expect.poll(state).toEqual(['axes-between.fits', 2, 0]);
+
+    link.hold(isEvent(icdEvent.setAxisPositions));
+    await page.getByTestId('animator-time-series-mode').check({ force: true });
+    await page.getByTestId('animator-next-button').click();
+    await expect.poll(() => link.held).toBe(1);
+    await page.waitForTimeout(500);
+    expect(await state()).toEqual(['axes-between.fits', 2, 0]);
+
+    // Nothing in between, such as the cube with its old time
+    await page.evaluate(() => {
+        const w = window as any;
+        const [cube] = w.app.frames;
+        w.__states = new Set();
+        const look = () => {
+            w.__states.add(
+                `${w.app.activeFrame === cube} ${cube.renderConfig.histogramMin}`,
+            );
+            w.__look = requestAnimationFrame(look);
+        };
+        look();
+    });
+    link.release();
+    await expect.poll(state).toEqual(['axes-times.fits', 3, 2000]);
+    const states = await page.evaluate(() => {
+        cancelAnimationFrame((window as any).__look);
+        return [...(window as any).__states];
+    });
+    expect(states).toEqual(['false 0', 'true 2000']);
+    await expectValue(page, 3, 2, 2023);
+});
+
 test('The dialog opens the waterfall of a cube, whose sky axes have sliders', async ({
     page,
 }) => {

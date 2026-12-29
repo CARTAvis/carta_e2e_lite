@@ -20,6 +20,7 @@ export const icdEvent = {
     regionAnalysis: 1010,
     regionAnalysisData: 1011,
     setImageView: 1012,
+    setAxisPositions: 1021,
     setChannelMapView: 1013,
     frameSync: 1014,
     frameReceived: 1015,
