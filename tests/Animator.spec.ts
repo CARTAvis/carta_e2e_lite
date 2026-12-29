@@ -395,6 +395,75 @@ test.describe('Animator', () => {
         );
     });
 
+    test('The time series slider is there only while an image of the series is active', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await page.evaluate(async (directory) => {
+            const { app } = window as any;
+            app.fileBrowserStore.hideFileBrowser();
+            for (const date of ['2015-05-24', '2020-03-17'])
+                await app.appendFile(
+                    directory,
+                    `J0423-0120_${date}.fits`,
+                    '',
+                    false,
+                    true,
+                    false,
+                );
+        }, `${fixtureBrowserPath}/time_series`);
+        await carta.loadImage('cube.fits', true);
+        const slider = page.getByTestId('animator-time-series-slider');
+        const mode = page.getByTestId('animator-time-series-mode');
+        const show = (index: number) =>
+            page.evaluate((index) => {
+                const { app } = window as any;
+                app.setActiveImage(app.imageViewConfigStore.imageList[index]);
+            }, index);
+        const isPlaying = () =>
+            page.evaluate(
+                () => (window as any).app.animatorStore.isAnimationActive,
+            );
+        await page.evaluate(() => {
+            const { app } = window as any;
+            app.widgetsStore.selectDockedWidgetTab('animator');
+            app.setTimeSeriesMembers(app.frames.slice(0, 2), true);
+        });
+        await expect(page.getByTestId('animator-range-slider')).toBeVisible();
+        await expect(slider).toBeHidden();
+
+        await show(0);
+        await expect(slider).toBeVisible();
+        await mode.check({ force: true });
+        await expect(mode).toBeChecked();
+        await page.evaluate(() =>
+            (window as any).app.animatorStore.startAnimation(),
+        );
+        // The playback goes on from member to member.
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () => (window as any).app.timeSeriesStore.currentIndex,
+                ),
+            )
+            .toBe(1);
+        expect(await isPlaying()).toBe(true);
+
+        await show(2);
+        await expect(slider).toBeHidden();
+        expect(await isPlaying()).toBe(false);
+        await show(1);
+        await expect(mode).toBeChecked();
+
+        // A mode that the user chooses in between stays.
+        await show(2);
+        await page.getByText('Channel', { exact: true }).first().click();
+        await show(1);
+        await expect(slider).toBeVisible();
+        await expect(mode).not.toBeChecked();
+    });
+
     test('Spectral matching follows animator channel navigation', async ({
         page,
     }) => {

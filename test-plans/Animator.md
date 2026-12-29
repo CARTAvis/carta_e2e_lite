@@ -1,6 +1,6 @@
 # Animator test plan
 
-**Source:** [`tests/Animator.spec.ts`](../tests/Animator.spec.ts) · **Cases:** 5
+**Source:** [`tests/Animator.spec.ts`](../tests/Animator.spec.ts) · **Cases:** 6
 
 Use the HD163296 cube, the IQUV cube, three dated J0423-0120 images, and the small cube/matching-cube pair with a fresh CARTA page for each case. Compare reviewed PNGs for the image viewer and applicable profiles; the pixel comparisons cover their RGB output. Wait for rendered image pixels to change before capturing a new polarization plane.
 
@@ -10,6 +10,7 @@ Use the HD163296 cube, the IQUV cube, three dated J0423-0120 images, and the sma
 | Image and Stokes change | Switch from the HD163296 cube to the IQUV cube; select Q, U, V, Ptotal, Plinear, and Pangle.                                                 | Animator filename and polarization slider, viewer polarization readout, changed raster pixels, and a PNG for each rendered plane.                                                                                                                                                                                                   |
 | Playback controls       | Exercise next, previous, first, last, frame rate increment and decrement, forward playback, step size, backwards, bouncing, and blink.       | Channel advances in the expected direction or step and playback stops; viewer frequency remains visible. An out-of-range frame rate is rejected without changing the animator store.                                                                                                                                                |
 | Time series data        | Load the 2015, 2020, and 2024 J0423-0120 FITS images as a time series; step through them and return to the first image.                      | Active date and title follow the animator index. Pixel (150, 150) matches the FITS values 0.9235039, 1.8255513, and 3.5052781 Jy/beam. Viewer and X profile PNGs match their baselines within 2% pixel tolerance.                                                                                                                   |
+| Time series slider      | Make a series of two images beside a cube, play it, make the cube active and go back, with and without choosing another mode in between.     | The slider is there only for the images of the series. The playback stops at the cube, and the time mode comes back unless another one was chosen.                                                                                                                                                                                  |
 | Spectral matching       | Load the small cube pair; navigate the reference cube before and after enabling spectral matching, then disable matching and navigate again. | Without matching the target stays on channel 0; with matching, reference channels 4, 3, and 4 map to target channels 2, 1, and 2. The target viewer reports 11 K, its spectral profile contains 2.75, 5.5, 11, 22, and 44 K, and both rendered PNGs match their RGB baselines. After disabling matching, target stays on channel 2. |
 
 ## Run
