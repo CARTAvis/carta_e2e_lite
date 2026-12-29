@@ -1,6 +1,6 @@
 # Profilers test plan
 
-**Source:** [`tests/Profilers.spec.ts`](../tests/Profilers.spec.ts) · **Cases:** 33
+**Source:** [`tests/Profilers.spec.ts`](../tests/Profilers.spec.ts) · **Cases:** 36
 
 Spatial and spectral profiles, formatting, smoothing, fitting and viewer connection.
 
@@ -79,3 +79,10 @@ Four cases reuse the generated five-channel cube pixels with new headers. Run `n
 - Compare profile PNG baselines after each conversion and capture the viewer with settings closed. Export the recovered native spectrum and verify all five TSV values match the plotted values.
 
 The frontend unit tests retain the conversion coefficient matrix. These E2E cases exercise real FITS metadata, backend statistics, region selection, unit menus, plotted series and exports together.
+
+## Fixes of reported bugs
+
+| Case                                                             | Action                                                                                                                              | Expected result                                                                                                                                        |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Shows the spectra of images in K (Ta*) / without a unit together | Match two copies of `cube.fits` with the same unit, one that CARTA does not know or none, and select both in the Spectral Profiler. | Both spectra are shown, and no image is marked as hidden (carta-frontend#2253).                                                                        |
+| Says why the spectra of some images are hidden                   | Select matched copies of `cube.fits` in K, counts, no unit, counts and mK.                                                          | The spectra in K and mK are shown. Below the plot is one line for each reason, and the menu has the reason of each hidden image (carta-frontend#2253). |

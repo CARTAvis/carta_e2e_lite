@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '../fixtures';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
     clickClearOfTooltip,
@@ -1823,4 +1824,53 @@ test.describe('Annotation forms', () => {
             await expect(input).toHaveValue('0.001');
         }
     });
+});
+
+test('An exported image has the selected regions, but not their handles', async ({
+    page,
+}) => {
+    test.setTimeout(60_000);
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    await waitForTiles(page);
+    const select = (index: number) =>
+        page.evaluate((index) => {
+            const { regionSet } = (window as any).app.activeFrame;
+            regionSet.setFocusedRegion(regionSet.regions[index]);
+        }, index);
+    const exported = async () => {
+        const download = page.waitForEvent('download');
+        await page.evaluate(() => (window as any).app.exportImage(1));
+        return (await readFile(await (await download).path())).toString(
+            'base64',
+        );
+    };
+    const screen = () =>
+        page
+            .locator('.region-stage canvas')
+            .first()
+            .evaluate((canvas) => (canvas as HTMLCanvasElement).toDataURL());
+    // A point, a line, a rectangle, an ellipse and a polygon
+    await page.evaluate(async () => {
+        const { regionSet } = (window as any).app.activeFrame;
+        const p = (x: number, y: number) => ({ x, y });
+        await regionSet.addRegionAsync(0, [p(3, 3)]);
+        await regionSet.addRegionAsync(1, [p(2, 12), p(6, 14)]);
+        await regionSet.addRegionAsync(3, [p(10, 4), p(4, 3)]);
+        await regionSet.addRegionAsync(4, [p(11, 11), p(2, 3)]);
+        await regionSet.addRegionAsync(6, [p(3, 6), p(6, 6), p(5, 9)]);
+    });
+    // The first region is the cursor. With it no region has handles.
+    await select(0);
+    const without = await exported();
+    const plain = await screen();
+    for (const index of [1, 2, 3, 4, 5]) {
+        await select(index);
+        await expect.poll(screen).not.toBe(plain);
+        const withHandles = await screen();
+        expect((await exported()) === without, `region ${index}`).toBe(true);
+        // The user still has the handles.
+        expect((await screen()) === withHandles).toBe(true);
+    }
 });

@@ -32,7 +32,13 @@ import {
     recordedPoints,
     type RegionChange,
 } from './helpers/heldRequest';
-import { eventOf, fileIdOfResult, icdEvent } from './helpers/icd';
+import { BackendLink, isEvent } from './helpers/connection';
+import {
+    decodeMomentCalculation,
+    eventOf,
+    fileIdOfResult,
+    icdEvent,
+} from './helpers/icd';
 import { BackendGate, frontendEvent } from './helpers/workspace';
 
 const MOMENT_TIMEOUT_MS = 90_000;
@@ -1000,3 +1006,56 @@ test.describe('Backend Cancellation', () => {
         expect(map.height).toBeGreaterThan(16);
     });
 });
+
+for (const [file, coordinate] of [
+    ['conv-vrad.fits', 'Radio velocity (km/s)'],
+    ['conv-velo-lsr.fits', undefined],
+] as const) {
+    test(`A changed rest frequency keeps the channels of the velocities of ${file}`, async ({
+        page,
+    }) => {
+        const link = new BackendLink();
+        await link.install(page);
+        await open(page, file);
+        // The first coordinate is that of the file.
+        await panel(page)
+            .getByTestId('spectral-profiler-coordinate-dropdown')
+            .selectOption(coordinate ?? { index: 0 });
+        const channelsOfRequest = async () => {
+            const { length } = link.sentNow(
+                isEvent(icdEvent.momentCalculation),
+            );
+            await generate(page, ['0'], file);
+            const request = link.sentNow(isEvent(icdEvent.momentCalculation))[
+                length
+            ];
+            return decodeMomentCalculation(request).channels;
+        };
+        const channelAt = (index: number) =>
+            page.evaluate((index) => {
+                const frame = (window as any).app.frames[0];
+                return frame.findChannelIndexByValue(
+                    frame.channelValues[index],
+                );
+            }, index);
+        const all = { min: 0, max: 4 };
+        expect(await channelsOfRequest()).toEqual(all);
+
+        const input = panel(page).getByRole('spinbutton', {
+            name: 'Rest frequency',
+            exact: true,
+        });
+        await number(input, 100);
+        await panel(page).locator('.freq-input select').selectOption('GHz');
+        expect(await channelsOfRequest()).toEqual(all);
+        // A click in the Spectral Profiler looks up its channel in the same way.
+        for (const channel of [1, 3])
+            expect(await channelAt(channel)).toBe(channel);
+
+        if (file === 'conv-vrad.fits') {
+            await input.locator('..').locator('a').click();
+            await expect(input).toHaveValue('115.2712018');
+            expect(await channelsOfRequest()).toEqual(all);
+        }
+    });
+}

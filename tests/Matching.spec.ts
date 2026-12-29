@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '../fixtures';
 import {
@@ -15,12 +15,14 @@ import {
     coordDropdown,
     getFrames,
     imageDropdown,
+    load,
     moveSettings,
     panel,
     PlaywrightDevPage,
     pvCutDropdown,
     renderedPixelRgb,
 } from '../utilities';
+import { copyWithCards } from './helpers/fits';
 
 // Fixtures: test_data/create-matching.mjs (match-*) plus cube.fits,
 // matching-cube.fits and catalogs/catalog-image.fits + catalog-sky.vot.
@@ -1863,4 +1865,36 @@ test.describe('Generators on Matched Cubes', () => {
             );
         }
     });
+});
+
+test('An image whose pixels are not square is not matched, and the message says so', async ({
+    page,
+}) => {
+    const folder = mkdtempSync(path.join(fixtureFolder, 'pixels-'));
+    try {
+        copyWithCards('cube.fits', path.join(folder, 'wide.fits'), {
+            CDELT1: -0.00101,
+        });
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await load(page, 'cube.fits');
+        await load(page, 'wide.fits', true, folder);
+        await page
+            .getByTestId('layer-list-0-content')
+            .getByTestId('image-list-1-matching-xy')
+            .click();
+        await expect(
+            page.getByText(
+                'Could not enable spatial matching of wide.fits to reference image cube.fits. The pixels of wide.fits are not square.',
+                { exact: true },
+            ),
+        ).toBeVisible();
+        expect(
+            await page.evaluate(
+                () => (window as any).app.frames[1].spatialReference ?? null,
+            ),
+        ).toBeNull();
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
+    }
 });

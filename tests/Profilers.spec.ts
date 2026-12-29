@@ -1,13 +1,18 @@
+import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { test, expect, type Page } from '../fixtures';
 import {
     PlaywrightDevPage,
     LayoutName,
+    fixtureFolder,
     fixtureRelativePath,
+    load,
     waitForPaint,
     waitForSpatialProfile,
     waitForSpectralProfiles,
 } from '../utilities';
+import { copyWithCards } from './helpers/fits';
 
 for (const [axis, widget] of [
     ['X', 'spatial-profiler-0'],
@@ -3358,3 +3363,124 @@ for (const mode of ['Steps', 'Lines']) {
         });
     });
 }
+
+test.describe('Spectra of matched images with different units', () => {
+    let folder: string;
+    test.beforeEach(() => {
+        folder = mkdtempSync(path.join(fixtureFolder, 'units-'));
+    });
+    test.afterEach(() => rmSync(folder, { recursive: true, force: true }));
+
+    /** Opens copies of cube.fits with these units, matches them, and selects all of them in the Spectral Profiler. */
+    async function openWithUnits(
+        page: Page,
+        units: readonly (string | undefined)[],
+    ) {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        for (const [i, unit] of units.entries()) {
+            copyWithCards('cube.fits', path.join(folder, `${i}.fits`), {
+                BUNIT: unit,
+            });
+            await load(page, `${i}.fits`, i > 0, folder);
+        }
+        await page.locator('#SpectralProfilerButton').click();
+        const profiler = page.getByTestId('spectral-profiler-0-content');
+        await page.evaluate(() => {
+            const { app } = window as any;
+            for (const frame of app.frames.slice(1)) {
+                if (!frame.spatialReference)
+                    app.setSpatialMatchingEnabled(frame, true);
+                if (!frame.spectralReference)
+                    app.setSpectralMatchingEnabled(frame, true);
+            }
+            app.setActiveImageByIndex(0);
+        });
+        const mode = profiler.getByRole('checkbox', {
+            name: 'Image',
+            exact: true,
+        });
+        await mode.locator('..').click();
+        await expect(mode).toBeChecked();
+        await page.evaluate(() => {
+            const { app } = window as any;
+            const selection = app.widgetsStore.spectralProfileWidgets.get(
+                'spectral-profiler-0',
+            ).profileSelectionStore;
+            for (const { frameInfo } of app.frames)
+                if (!selection.selectedFileIds.includes(frameInfo.fileId))
+                    selection.selectFrameMultiMode(frameInfo.fileId);
+            const frame = app.activeFrame;
+            frame.setCursorPosition({ x: 8, y: 8 });
+            frame.updateCursorRegion({ x: 8, y: 8 });
+        });
+        return {
+            profiler,
+            hidden: page.getByTestId('spectral-profiler-hidden-images'),
+        };
+    }
+    /** How many spectra of cube.fits at (8, 8) the profiler shows. */
+    const shownSpectra = (page: Page) =>
+        page.evaluate(
+            () =>
+                (window as any).app.widgetsStore.spectralProfileWidgets
+                    .get('spectral-profiler-0')
+                    .plotData?.data.filter(
+                        (points: { y: number }[]) =>
+                            points.length === 5 &&
+                            points.every(({ y }, i) => y === 1.5 * 2 ** i),
+                    ).length ?? 0,
+        );
+
+    for (const unit of ['K (Ta*)', undefined])
+        test(`Shows the spectra of images ${unit ? `in ${unit}` : 'without a unit'} together`, async ({
+            page,
+        }) => {
+            const { profiler, hidden } = await openWithUnits(page, [
+                unit,
+                unit,
+            ]);
+            await expect.poll(() => shownSpectra(page)).toBe(2);
+            await expect(hidden).toHaveCount(0);
+            await expect(profiler).not.toContainText('(hidden');
+        });
+
+    test('Says why the spectra of some images are hidden', async ({ page }) => {
+        const { profiler, hidden } = await openWithUnits(page, [
+            'K',
+            'counts',
+            undefined,
+            'counts',
+            'mK',
+        ]);
+        await expect(hidden.locator('div')).toHaveText([
+            'Hidden: 1.fits, 3.fits. Their unit counts cannot be shown in K.',
+            'Hidden: 2.fits. The image has no unit.',
+        ]);
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () =>
+                        (
+                            window as any
+                        ).app.widgetsStore.spectralProfileWidgets.get(
+                            'spectral-profiler-0',
+                        ).plotData?.numProfiles,
+                ),
+            )
+            .toBe(2);
+        await profiler.getByTestId('spectral-profiler-image-dropdown').click();
+        for (const [name, reason] of [
+            ['1: 1.fits', 'counts cannot be shown in K'],
+            ['2: 2.fits', 'the image has no unit'],
+        ])
+            await expect(
+                page.getByRole('menuitem', {
+                    name: `${name} (matched) (hidden: ${reason})`,
+                }),
+            ).toBeVisible();
+        await expect(
+            page.getByRole('menuitem', { name: '4: 4.fits (matched)' }),
+        ).not.toContainText('hidden');
+    });
+});

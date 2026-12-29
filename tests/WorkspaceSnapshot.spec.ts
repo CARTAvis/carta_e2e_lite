@@ -1679,6 +1679,30 @@ test.describe('Workspace snapshot of generated images, panels and settings', () 
         expect(await matching()).toBe(false);
     });
 
+    test('Restores a changed rest frequency, and the channels of the velocities with it', async ({
+        page,
+    }) => {
+        await load(page, 'conv-vrad.fits');
+        const channels = () =>
+            onApp(page, (app) => {
+                const frame = app.activeFrame;
+                return [
+                    frame.restFreqStore.restFreqInHz,
+                    ...frame.channelValues.map((value: number) =>
+                        frame.findChannelIndexByValue(value),
+                    ),
+                ];
+            });
+        expect(await channels()).toEqual([115.2712018e9, 0, 1, 2, 3, 4]);
+        await onApp(page, (app) =>
+            app.activeFrame.restFreqStore.setCustomVal(100),
+        );
+        expect(await channels()).toEqual([100e9, 0, 1, 2, 3, 4]);
+        await save(page, database);
+        await openWorkspace(page);
+        await expect.poll(channels).toEqual([100e9, 0, 1, 2, 3, 4]);
+    });
+
     test('Restores the component and the coordinates that the Image Fitting dialog shows', async ({
         page,
     }) => {

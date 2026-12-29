@@ -3856,3 +3856,33 @@ test('The colorbar shows no unit for an image without one', async ({
         /^Colorscale: -?\d\.\d+e[+-]\d+$/,
     );
 });
+
+test('Option + E exports the image on macOS, where it is a dead key', async ({
+    page,
+    carta,
+}) => {
+    await carta.loadImage('cube.fits');
+    /** Presses a key as Chrome on macOS reports it. */
+    const press = (key: string, code: string, target = 'body') =>
+        page.evaluate(
+            ({ key, code, target }) => {
+                const event = new KeyboardEvent('keydown', {
+                    key,
+                    code,
+                    altKey: true,
+                    bubbles: true,
+                    cancelable: true,
+                });
+                document.querySelector(target)!.dispatchEvent(event);
+                return event.defaultPrevented;
+            },
+            { key, code, target },
+        );
+    // Option + U is a dead key, too, but no hotkey.
+    expect(await press('Dead', 'KeyU')).toBe(false);
+    const download = page.waitForEvent('download');
+    expect(await press('Dead', 'KeyE')).toBe(true);
+    expect((await download).suggestedFilename()).toMatch(
+        /^cube\.fits-image-.*\.png$/,
+    );
+});
