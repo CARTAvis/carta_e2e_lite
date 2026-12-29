@@ -49,15 +49,15 @@ async function stop(child: ChildProcess) {
 
 /**
  * Waits until the icons are drawn as SVG. The page loads their shapes after its start, and draws them with a font until then. The font has
- * other widths and edges, so a picture that is taken too early differs in every icon. Another page than CARTA is left alone.
+ * other widths and edges, so a picture that is taken too early differs in every icon. Another page than CARTA is left alone, such as that of a login.
  */
 export async function waitForIcons(page: Page) {
-    if (!(await page.locator('#root').count())) return;
     await page
         .waitForFunction(
             () =>
-                document.querySelector('.bp6-icon svg') &&
-                !document.querySelector('.bp6-icon:not(:has(svg))'),
+                !document.querySelector('#root') ||
+                (document.querySelector('.bp6-icon svg') &&
+                    !document.querySelector('.bp6-icon:not(:has(svg))')),
             undefined,
             { timeout: 20_000 },
         )
