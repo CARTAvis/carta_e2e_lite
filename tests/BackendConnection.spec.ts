@@ -68,7 +68,8 @@ async function checkImageAndProfile(page: Page, name: string) {
                 const profile = app.spatialProfiles.get(
                     `${frame.frameInfo.fileId}-0`,
                 );
-                return profile?.x === 8 && profile?.y === 8
+                const point = profile?.getPoint('x');
+                return point?.x === 8 && point?.y === 8
                     ? Array.from(profile.getProfile('x')?.values ?? [])
                     : [];
             }),

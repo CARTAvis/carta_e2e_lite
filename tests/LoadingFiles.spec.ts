@@ -604,9 +604,10 @@ for (const { name, width, height, depth, bitpix, dataType, cursor, rgb } of [
                     );
                     const position = frame.cursorInfo?.posImageSpace;
                     const values = profile?.profiles.get('x')?.values;
+                    const point = profile?.getPoint('x');
                     return (
-                        profile?.x === Math.round(position?.x) &&
-                        profile?.y === Math.round(position?.y) &&
+                        point?.x === Math.round(position?.x) &&
+                        point?.y === Math.round(position?.y) &&
                         values?.length > 1 &&
                         Math.max(...values) - Math.min(...values) > 1
                     );
@@ -713,10 +714,10 @@ for (const kind of ['cube', 'yx', 'swapped', 'pv'] as const) {
                 .poll(() =>
                     page.evaluate(() => {
                         const app = (window as any).app;
-                        const profile = app.spatialProfiles.get(
-                            `${app.activeFrame.frameInfo.fileId}-0`,
-                        );
-                        return { x: profile?.x, y: profile?.y };
+                        const point = app.spatialProfiles
+                            .get(`${app.activeFrame.frameInfo.fileId}-0`)
+                            ?.getPoint('x');
+                        return { x: point?.x, y: point?.y };
                     }),
                 )
                 .toEqual({ x: 3, y: 4 });
@@ -994,7 +995,8 @@ for (const catalog of [false, true]) {
                         const profile = app.spatialProfiles.get(
                             `${app.activeFrame.frameInfo.fileId}-0`,
                         );
-                        return profile?.x === 8 && profile?.y === 8
+                        const point = profile?.getPoint('x');
+                        return point?.x === 8 && point?.y === 8
                             ? Array.from(profile.getProfile('x')?.values ?? [])
                             : [];
                     }),

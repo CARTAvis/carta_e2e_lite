@@ -737,7 +737,7 @@ for (const mode of ['object', 'center'] as const) {
                     const profile = app.spatialProfiles.get(
                         `${app.activeFrame.frameInfo.fileId}-0`,
                     );
-                    return profile?.y === 8
+                    return profile?.getPoint('x')?.y === 8
                         ? Array.from(profile.profiles.get('x')?.values ?? [])
                         : [];
                 }),

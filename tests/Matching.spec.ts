@@ -1610,7 +1610,8 @@ test.describe('Generators on Matched Cubes', () => {
                     `${frame.frameInfo.fileId}-0`,
                 );
                 const profile = store?.profiles?.get('x');
-                if (!profile || Math.round(store.y) !== y) return null;
+                if (!profile || Math.round(store.getPoint('x')?.y) !== y)
+                    return null;
                 return Array.from(profile.values ?? []) as number[];
             }, y);
         await expect.poll(read).not.toBeNull();
