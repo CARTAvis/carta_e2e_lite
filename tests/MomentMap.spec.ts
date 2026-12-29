@@ -971,11 +971,15 @@ test.describe('Backend Cancellation', () => {
     test.setTimeout(120000);
     test('Cancels backend calculation and retries', async ({ page }) => {
         const source = 'Gaussian_array_wide.fits';
+        const gate = new BackendGate();
+        await gate.install(page);
         await open(page, source, process.env.IMAGE_PATH || fixtureFolder);
         await selectMoments(
             page,
             moments.filter((m) => m[0] !== '4').map((m) => m[0]),
         );
+        // A fast backend can be ready before the click on Cancel, so its answer waits.
+        gate.arm(icdEvent.momentCalculationAck);
         await clickGenerate(page);
         const progress = page.getByRole('dialog', {
             name: /Generating moments/,
@@ -984,6 +988,8 @@ test.describe('Backend Cancellation', () => {
         await progress
             .getByRole('button', { name: 'Cancel', exact: true })
             .click();
+        await expect.poll(() => gate.pending).toBe(1);
+        gate.release();
         await expect(progress).toBeHidden({ timeout: 30000 });
         await expect
             .poll(async () => (await getFrames(page))[0].requesting)
