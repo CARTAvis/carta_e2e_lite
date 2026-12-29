@@ -14,6 +14,8 @@ import { defaultWorkers, testGroups } from './scripts/test-projects.mjs';
  */
 export default defineConfig({
     testDir: './tests',
+    /* The baselines are from macOS. Fonts and drawing differ on Windows. */
+    ignoreSnapshots: process.platform === 'win32',
     /* Run tests in files in parallel */
     fullyParallel: true,
     expect: {

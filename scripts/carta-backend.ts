@@ -23,9 +23,22 @@ if (!externalBackendUrl && (!backendDirectory || !frontendDirectory)) {
 }
 
 const ompThreads = process.env.CARTA_OMP_THREADS ?? '2';
-const backendExecutable = path.join(backendDirectory ?? '', 'carta_backend');
+const isWindows = process.platform === 'win32';
+const backendExecutable = path.join(
+    backendDirectory ?? '',
+    isWindows ? 'carta_backend.exe' : 'carta_backend',
+);
 const backendLogDirectory = path.join(projectRoot, 'backend-logs');
-const backendArgumentsFor = (port: number) => [
+// On macOS and Linux, the script in backend_dir that starts carta-engine adds these. Windows has no such script.
+const windowsArguments = (home: string) => [
+    '--no_log',
+    '--settings_folder',
+    path.join(home, '.carta'),
+    ...(process.env.CARTA_HIPS_SERVICE
+        ? ['--hips-service', process.env.CARTA_HIPS_SERVICE]
+        : []),
+];
+const backendArgumentsFor = (port: number, home: string) => [
     fixtureDirectory,
     '--top_level_folder',
     process.env.CARTA_TOP_LEVEL_FOLDER ?? path.resolve(projectRoot, '../..'),
@@ -38,6 +51,7 @@ const backendArgumentsFor = (port: number) => [
     '--enable_scripting',
     '--omp_threads',
     ompThreads,
+    ...(isWindows ? windowsArguments(home) : []),
 ];
 
 export {

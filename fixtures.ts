@@ -93,10 +93,14 @@ export const test = base.extend<{}, { cartaBackend: CartaBackend }>({
             const log = openSync(logPath, 'a');
             let child: ChildProcess;
             try {
-                child = spawn(backendExecutable, backendArgumentsFor(port), {
-                    env: { ...process.env, HOME: home },
-                    stdio: ['ignore', log, log],
-                });
+                child = spawn(
+                    backendExecutable,
+                    backendArgumentsFor(port, home),
+                    {
+                        env: { ...process.env, HOME: home, USERPROFILE: home },
+                        stdio: ['ignore', log, log],
+                    },
+                );
             } finally {
                 closeSync(log);
             }
