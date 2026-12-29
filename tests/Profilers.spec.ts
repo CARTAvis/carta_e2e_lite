@@ -1080,6 +1080,9 @@ test.describe('Spectral Profilers', () => {
               - tab "Moments" [expanded] [selected]
               - tab "Fitting"
             `);
+        // The tooltip of the moment button would cover the next button, too.
+        await page.mouse.move(5, 1000);
+        await expect(page.locator('.bp6-tooltip')).toHaveCount(0);
         await page
             .getByTestId('spectral-profiler-1-content')
             .getByTestId('profile-fitting-button')

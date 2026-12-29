@@ -504,7 +504,7 @@ test.describe('Image fitting controls', () => {
             ['Amplitude', 8],
             ['Major axis', 5],
             ['Minor axis', 7],
-            ['Position angle', 0],
+            ['Angle', 0],
         ] as const)
             await setNumber(field(name), value);
         const lock = (name: string) =>
