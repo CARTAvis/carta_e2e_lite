@@ -91,21 +91,22 @@ const show = (page: Page, index: number) =>
         app.updateActiveImageByFrame(app.frames[index]);
     }, index);
 
-/** Records the places that an axis of the first image has while it plays, in the order in which they are shown. */
+/**
+ * Plays, and returns the places of an axis of the first image with the lowest value of the plane, in the order in which they are shown.
+ * They are taken when the frame of a plane is complete, so none is missed on a busy machine.
+ */
 async function play(page: Page, axis: number, steps: number) {
     await page.evaluate((axis) => {
         const w = window as any;
+        const [frame] = w.app.frames;
         w.__places = [];
-        const look = () => {
-            const place = w.app.frames[0].axisPlaces.shown.get(axis);
-            const low = w.app.frames[0].renderConfig.histogramMin;
-            if (w.app.isChosenPlaneShown(w.app.frames[0])) {
-                const last = w.__places.at(-1);
-                if (last?.[0] !== place) w.__places.push([place, low]);
-            }
-            w.__look = requestAnimationFrame(look);
-        };
-        look();
+        w.__frames = w.app.tileService.frameStream.subscribe(() => {
+            // Until the plane is complete, the screen still has the last place.
+            if (!w.app.isChosenPlaneShown(frame)) return;
+            const place = frame.axisPlaces.shown.get(axis);
+            if (w.__places.at(-1)?.[0] !== place)
+                w.__places.push([place, frame.renderConfig.histogramMin]);
+        });
         w.app.animatorStore.setFrameRate(10);
     }, axis);
     await page.getByTestId('animator-play-stop-button').click();
@@ -116,7 +117,7 @@ async function play(page: Page, axis: number, steps: number) {
         .toBeGreaterThan(steps);
     await page.getByTestId('animator-play-stop-button').click();
     return page.evaluate(() => {
-        cancelAnimationFrame((window as any).__look);
+        (window as any).__frames.unsubscribe();
         return (window as any).__places as [number, number][];
     });
 }
