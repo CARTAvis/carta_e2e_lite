@@ -1807,7 +1807,10 @@ test.describe('Numbers with more digits than a float has', () => {
             ['!= 5853498713190525697', ['Small', 'Third', 'First', 'Negative']],
             ['> 5853498713190525696', ['Second', 'Third']],
             ['<= -5853498713190525697', ['Negative']],
-            ['5853498713190525696 .. 5853498713190525697', ['Second', 'First']],
+            [
+                '5853498713190525696 ... 5853498713190525697',
+                ['Second', 'First'],
+            ],
             ['== 42', ['Small']],
         ] as const) {
             await input.fill(filter);
