@@ -450,6 +450,123 @@ test('Filters, sorts, selects and resets an online catalog in memory', async ({
     });
 });
 
+test('Shows, filters and sorts 64-bit integer IDs of a VizieR catalog exactly', async ({
+    page,
+}, testInfo) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    const fileBrowser = page.getByTestId('file-browser-dialog');
+    await fileBrowser.locator('.edit-path-button').click();
+    const directory = fileBrowser.getByPlaceholder(
+        'Input directory path with respect to the top level folder',
+    );
+    await directory.fill(
+        process.env.CATALOG_IMAGE_DIRECTORY ?? `${fixtureBrowserPath}/catalogs`,
+    );
+    await directory.press('Enter');
+    await carta.loadImage('catalog-image.fits');
+
+    // Gaia DR3 IDs. A double holds the three long ones as the same number, 3462352802052894208.
+    const ids = [
+        '3462352802052894086',
+        '3462352802052894084',
+        '12',
+        '3462352802052894085',
+    ];
+    const rows = ids.map(
+        (id, index) =>
+            `<TR><TD>${180 + index / 1000}</TD><TD>-30</TD><TD>${id}</TD><TD>${index + 7}</TD></TR>`,
+    );
+    const votable = `<?xml version="1.0"?>
+        <VOTABLE><RESOURCE><TABLE name="e2e/gaia">
+        <DESCRIPTION>E2E Gaia</DESCRIPTION>
+        <FIELD name="ra" datatype="double" unit="deg"/>
+        <FIELD name="dec" datatype="double" unit="deg"/>
+        <FIELD name="Source" datatype="long"/>
+        <FIELD name="Nobs" datatype="int"/>
+        <DATA><TABLEDATA>${rows.join('')}</TABLEDATA></DATA>
+        </TABLE></RESOURCE></VOTABLE>`;
+    await page.route('**/viz-bin/votable?**', (route) =>
+        route.fulfill({ contentType: 'application/xml', body: votable }),
+    );
+    await carta.selectMenuItem('View', 'Online Data Query');
+    const dialog = page.getByRole('dialog', { name: 'Online Data Query' });
+    await dialog.getByTestId('catalog-query-database-select-button').click();
+    await page.getByRole('menuitem', { name: 'VizieR', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Query', exact: true }).click();
+    await dialog.getByPlaceholder('Please select catalog tables').click();
+    await page.getByRole('menuitem', { name: /E2E Gaia/ }).click();
+    await dialog.getByTestId('catalog-query-keyword-input').click();
+    await dialog.getByTestId('catalog-query-load-selected-button').click();
+    await expect(dialog).toBeHidden();
+
+    const catalog = page.locator('.catalog-overlay');
+    const info = catalog.getByTestId('catalog-table-filtering-info');
+    await expect(info).toContainText('total 4 entries');
+    // The cells of a column, top to bottom. A cell's test ID names its data row, not the row it shows in.
+    const shown = (column: number, count: number) =>
+        catalog
+            .locator(
+                `[data-testid^="filterable-table-"][data-testid$="-${column}"]`,
+            )
+            .evaluateAll(
+                (elements, [column, count]) =>
+                    elements
+                        .filter((element) =>
+                            new RegExp(
+                                `^filterable-table-\\d+-${column}$`,
+                            ).test(element.getAttribute('data-testid') ?? ''),
+                        )
+                        .map((element) => ({
+                            top: element.getBoundingClientRect().top,
+                            text: element.textContent ?? '',
+                        }))
+                        .sort((a, b) => a.top - b.top)
+                        .slice(0, count)
+                        .map((cell) => cell.text),
+                [column, count],
+            );
+    await expect.poll(() => shown(2, 4)).toEqual(ids);
+    await expect.poll(() => shown(3, 4)).toEqual(['7', '8', '9', '10']);
+
+    const header = catalog.getByTestId('filterable-table-header-2').last();
+    await header.click();
+    await expect
+        .poll(() => shown(2, 4))
+        .toEqual([ids[2], ids[1], ids[3], ids[0]]);
+    await header.click();
+    await expect
+        .poll(() => shown(2, 4))
+        .toEqual([ids[0], ids[3], ids[1], ids[2]]);
+
+    const filter = catalog
+        .getByTestId('filterable-table-filter-input-2')
+        .first();
+    await filter.fill(`> ${ids[1]}`);
+    await catalog.getByTestId('catalog-filter-button').click();
+    await expect(info).toContainText('of top 2 entries. Total 4 entries');
+    await expect.poll(() => shown(2, 2)).toEqual([ids[0], ids[3]]);
+    await filter.fill(`== ${ids[3]}`);
+    await catalog.getByTestId('catalog-filter-button').click();
+    await expect(info).toContainText('of top 1 entries. Total 4 entries');
+    await expect.poll(() => shown(2, 1)).toEqual([ids[3]]);
+
+    // The overlay draws only the source that the filter keeps.
+    await catalog.getByTestId('catalog-plot-button').click();
+    await expect
+        .poll(() =>
+            page.evaluate(() => {
+                const store = (window as any).app.catalogStore;
+                return store.catalogCounts.get(store.activeCatalogFiles[0]);
+            }),
+        )
+        .toBe(1);
+    await testInfo.attach('vizier-64-bit-ids.png', {
+        body: await catalog.screenshot(),
+        contentType: 'image/png',
+    });
+});
+
 test('Draws only the online sources a filter keeps when they are not adjacent rows', async ({
     page,
 }, testInfo) => {
