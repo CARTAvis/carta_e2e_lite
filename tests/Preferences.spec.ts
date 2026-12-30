@@ -2223,6 +2223,27 @@ preferencesTest(
         await items.nth(0).click();
         await expect.poll(reds).toEqual(brightGrays);
 
+        // The menu stays where it is when a favorite goes back to its own group.
+        await page.evaluate(() =>
+            (window as any).app.preferenceStore.setFavoriteColormap(
+                { colormap: 'gray' },
+                true,
+            ),
+        );
+        await dropdown.click();
+        await expect(items.nth(0)).toHaveText('gray');
+        await expect(popover.getByPlaceholder('Filter...')).toBeFocused();
+        await items
+            .nth(0)
+            .getByRole('button', { name: 'Remove from favorites' })
+            .click();
+        await expect(items.nth(0)).toHaveText('paper');
+        // Wait for the scroll that must not come.
+        await page.waitForTimeout(500);
+        await expect(items.nth(0)).toBeInViewport();
+        await page.keyboard.press('Escape');
+        await expect.poll(reds).toEqual(brightGrays);
+
         // An image keeps the colors of a colormap that is deleted.
         await dropdown.click();
         await popover.getByTestId('add-custom-colormap').click();
