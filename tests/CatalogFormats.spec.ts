@@ -65,12 +65,10 @@ test.describe('Catalog formats', () => {
 
     test('The file browser names the format of each file', async ({ page }) => {
         const dialog = await browse(page);
-        for (const { file, type } of FORMATS) {
-            const row = dialog
-                .getByRole('row')
-                .filter({ has: page.getByText(file, { exact: true }) });
-            await expect(row.getByText(type, { exact: true })).toBeVisible();
-        }
+        for (const { file, type } of FORMATS)
+            await expect(dialog).toContainText(
+                new RegExp(`${file}\\s*${type}`),
+            );
         await expect(dialog.getByText('make.py')).toBeHidden();
     });
 
@@ -137,8 +135,13 @@ test.describe('Catalog formats', () => {
     test('Refuses a CSV file without the names of the columns, and says why', async ({
         page,
     }) => {
-        await load(page, 'no-names.csv');
-        await expect(page.getByRole('alertdialog')).toContainText(/names?/);
-        await expect(catalog(page)).toBeHidden();
+        const dialog = await browse(page);
+        await dialog.getByText('no-names.csv', { exact: true }).click();
+        await expect(
+            dialog.getByText(/first line has to have the names of the columns/),
+        ).toBeVisible();
+        await expect(
+            dialog.getByRole('button', { name: 'Load catalog' }),
+        ).toBeDisabled();
     });
 });
