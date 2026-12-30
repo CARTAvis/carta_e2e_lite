@@ -444,3 +444,43 @@ test.describe('Region files from other tools', () => {
         );
     });
 });
+
+test('Selecting all annotations to export keeps the selected regions', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    await page.evaluate(async () => {
+        const { regionSet } = (window as any).app.activeFrame;
+        const points = [
+            { x: 5, y: 5 },
+            { x: 3, y: 3 },
+        ];
+        // Rectangles are type 3 and rectangle annotations are type 10.
+        for (const type of [3, 10, 3, 10])
+            await regionSet.addRegionAsync(type, points);
+    });
+    await carta.selectMenuItem('File', 'Export Regions');
+    const dialog = browser(page);
+    await expect(dialog).toBeVisible();
+    const selected = () =>
+        page.evaluate(() => [
+            ...(window as any).app.fileBrowserStore.exportRegionIndexes,
+        ]);
+    const annotations = dialog.getByLabel('Select all annotations');
+    const regions = dialog.getByLabel('Select all regions');
+    await expect.poll(selected).toEqual([1, 2, 3, 4]);
+    for (const [toggled, kept] of [
+        [annotations, regions],
+        [regions, annotations],
+    ]) {
+        await toggled.click({ force: true });
+        await expect(toggled).not.toBeChecked();
+        await expect(kept).toBeChecked();
+        await toggled.click({ force: true });
+        await expect(toggled).toBeChecked();
+        await expect(kept).toBeChecked();
+        expect(await selected()).toEqual([1, 2, 3, 4]);
+    }
+});

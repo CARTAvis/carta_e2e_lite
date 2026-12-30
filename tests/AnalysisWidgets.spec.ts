@@ -77,10 +77,13 @@ async function regionHistogram(
         ({ file, regionId, stokes }) => {
             const app = (window as any).app;
             const frame = app.frames.find((f: any) => f.filename === file);
-            const data = app.regionHistograms
+            const stored = app.regionHistograms
                 .get(frame?.frameInfo.fileId)
                 ?.get(regionId)
                 ?.get(stokes);
+            // Frontends with the fix of carta-frontend#3257 keep a histogram
+            // for each configuration.
+            const data = stored?.get?.('bins:auto;bounds:auto') ?? stored;
             const h = data?.histograms;
             return h
                 ? {

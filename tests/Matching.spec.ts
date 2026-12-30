@@ -1598,3 +1598,58 @@ test.describe('Generators on Matched Cubes', () => {
         }
     });
 });
+
+test('Unmatching an image with smaller pixels keeps the view and a frozen cursor has its value', async ({
+    page,
+}) => {
+    // Both images cover the same sky. The second has pixels half as wide.
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('contour-dashes.fits');
+    await carta.loadImage('contour-dashes-matched.fits', true);
+    await activateRow(page, 0);
+    await page.evaluate(() => {
+        const app = (window as any).app;
+        const [first] = app.frames;
+        first.setCursorPosition({ x: 40, y: 12 });
+        first.updateCursorRegion({ x: 40, y: 12 });
+        app.setCursorFrozen(true);
+    });
+    const value = () =>
+        page.evaluate(() => {
+            const frame = (window as any).app.frames[1];
+            return {
+                x: frame.cursorInfo?.posImageSpace?.x,
+                y: frame.cursorInfo?.posImageSpace?.y,
+                requested: frame.frameRegionSet.regions[0]?.center,
+            };
+        });
+    await toggleSpatialMatch(page, 1, true);
+    // The value is asked for at the position that the cursor shows.
+    await expect
+        .poll(async () => {
+            const { x, y, requested } = await value();
+            return (
+                Math.abs(x - requested.x) < 0.01 &&
+                Math.abs(y - requested.y) < 0.01
+            );
+        })
+        .toBe(true);
+
+    // The sky that the viewer spans, in pixels of the second image.
+    await activateRow(page, 1);
+    const span = () =>
+        page.evaluate(() => {
+            const app = (window as any).app;
+            const frame = app.frames[1];
+            const shown = frame.spatialReference ?? frame;
+            const view = shown.requiredFrameView;
+            const scale = frame.spatialReference
+                ? frame.spatialTransform.scale
+                : 1;
+            return (view.xMax - view.xMin) / scale;
+        });
+    const matched = await span();
+    await toggleSpatialMatch(page, 1, false);
+    expect((await span()) / matched).toBeCloseTo(1, 2);
+});

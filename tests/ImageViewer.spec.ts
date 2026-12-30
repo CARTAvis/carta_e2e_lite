@@ -179,6 +179,10 @@ test.describe('Image Viewer Controls', () => {
             .poll(() => rasterRGBA(raster).then((pixel) => pixel[3]))
             .toBe(255);
         const expectedPixel = await rasterRGBA(raster);
+        // The same picture as after the exports, which must not change the view.
+        await viewerCanvas.hover();
+        await expect(page.locator('.bp6-tooltip')).toHaveCount(0);
+        await expect(raster).toHaveScreenshot('image-viewer-export-raster.png');
         const sizes: Array<[number, number]> = [];
         for (const [index, label] of [
             'Normal (100%)',
@@ -3929,4 +3933,40 @@ test('The colorbar shows no unit for an image without one', async ({
     await expect(viewerCanvas.locator('.colorbar-info')).toHaveText(
         /^Colorscale: -?\d\.\d+e[+-]\d+$/,
     );
+});
+
+test('Zoom to 1x is the same after a high resolution export', async ({
+    page,
+    carta,
+    viewerCanvas,
+}) => {
+    await carta.loadImage('cube.fits');
+    await useSinglePanel(page);
+    await viewerCanvas.hover();
+    // The click comes right after the export. Later updates of the viewer
+    // would hide a ratio that the export leaves behind.
+    const zoomTo1x = async () => {
+        await page.getByTestId('zoom-to-1x-fit-button').click();
+        return page.evaluate(() => {
+            const { requiredFrameView: view, zoomLevel } = (window as any).app
+                .activeFrame;
+            return { zoomLevel, width: view.xMax - view.xMin };
+        });
+    };
+    const before = await zoomTo1x();
+    expect(before.zoomLevel).toBe(1);
+    for (const label of ['High (200%)', 'Highest (400%)']) {
+        await page.getByTestId('export-image-view-button').click();
+        const download = page.waitForEvent('download');
+        await page.getByRole('menuitem', { name: label }).click();
+        await download;
+        await expect
+            .poll(() =>
+                page.evaluate(() => (window as any).app.isExportingImage),
+            )
+            .toBe(false);
+        const after = await zoomTo1x();
+        expect(after.zoomLevel).toBe(1);
+        expect(after.width).toBeCloseTo(before.width, 6);
+    }
 });

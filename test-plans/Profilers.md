@@ -1,6 +1,6 @@
 # Profilers test plan
 
-**Source:** [`tests/Profilers.spec.ts`](../tests/Profilers.spec.ts) · **Cases:** 34 (1 expected failure)
+**Source:** [`tests/Profilers.spec.ts`](../tests/Profilers.spec.ts) · **Cases:** 35
 
 Spatial and spectral profiles, formatting, smoothing, fitting and viewer connection.
 
@@ -52,9 +52,10 @@ Spatial and spectral profiles, formatting, smoothing, fitting and viewer connect
 
 ## Regression checks
 
-| Case                                 | Action                                                                                                                                                              | Expected result and known behavior                                                                                                                                                                                                  |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Point readouts for two polarizations | Select Q in X and U in Y for the same point at (8, 8) on channel zero of `stokes-varying.fits`. Check both traces and readouts with the cursor away from the plots. | Q = 3 and U = 4.5. [#3265](https://github.com/CARTAvis/carta-frontend/issues/3265) is an expected failure. Both samples are correct but `SpatialProfileStore.ts:30` stores one shared readout, so both widgets show the same value. |
+| Case                                 | Action                                                                                                                                                              | Expected result and known behavior                                                                                                     |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Point readouts for two polarizations | Select Q in X and U in Y for the same point at (8, 8) on channel zero of `stokes-varying.fits`. Check both traces and readouts with the cursor away from the plots. | Q = 3 and U = 4.5 in the traces and in the readouts ([#3265](https://github.com/CARTAvis/carta-frontend/issues/3265)).                 |
+| Savitzky-Golay fitting order         | Smooth the point profile of `gaussian-line-100ghz.fits` in GHz with a kernel of 9 and the fitting orders 2 and 4.                                                   | The peak follows the published weights of each order within 0.001 K ([#3272](https://github.com/CARTAvis/carta-frontend/issues/3272)). |
 
 ## Run
 

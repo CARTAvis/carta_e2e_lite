@@ -1,6 +1,6 @@
 # FileBrowser test plan
 
-**Source:** [`tests/FileBrowser.spec.ts`](../tests/FileBrowser.spec.ts) · **Cases:** 7
+**Source:** [`tests/FileBrowser.spec.ts`](../tests/FileBrowser.spec.ts) · **Cases:** 8
 
 File Browser dialog controls that LoadingFiles does not cover: filter modes, path editing, breadcrumbs and refresh, header search and export, HDU selection, multi-file selection, and image arithmetic (LEL).
 
@@ -34,3 +34,9 @@ npm test -- --project=test-group2 tests/FileBrowser.spec.ts
 ## Not covered
 
 CASA complex images (the Amplitude/Phase/Real/Imaginary load menu) need a small CASA complex fixture; none is available and creating one needs casacore or CASA tools.
+
+## Regression checks
+
+| Case                           | Action                                                                                                      | Expected result                                                                     |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Double click with a chosen HDU | Choose the second HDU of `multi-hdu.fits`, delay the file information by 1 s, and double-click `cube.fits`. | `cube.fits` opens ([#3270](https://github.com/CARTAvis/carta-frontend/issues/3270)) |

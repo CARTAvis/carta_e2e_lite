@@ -1,6 +1,6 @@
 # ImageViewer test plan
 
-**Source:** [`tests/ImageViewer.spec.ts`](../tests/ImageViewer.spec.ts) · **Cases:** 41
+**Source:** [`tests/ImageViewer.spec.ts`](../tests/ImageViewer.spec.ts) · **Cases:** 42
 
 Viewer controls, settings, layouts and raster appearance.
 
@@ -93,3 +93,9 @@ These cases exercise mounted UI conversion and rendering; coordinate parser synt
 | Image without WCS           | Show `conv-icrs.fits` in Galactic, append `minimal_header1.fits`, activate each image with the Global settings open, then close the image without WCS. | The system and number formats stay. "Coordinate system" is disabled only while the image without WCS is active. |
 | AUTO after image reordering | Open ICRS, Galactic and FK4 images, move Galactic first and close FK4.                                                                                 | AUTO stays selected and uses Galactic coordinates in degrees.                                                   |
 | Session settings            | Set the overlay color and hide the colorbar, append an image, change the color preference, append another image.                                       | The settings stay when an image opens. Only the changed preference is applied to the next image.                |
+
+## Regression checks
+
+| Case                       | Action                                                                | Expected result                                                                                                                 |
+| -------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Zoom to 1x after an export | Export `cube.fits` at 200% and 400%, and click 1.0x right after each. | The zoom level is 1 and the view has the same width as before ([#3261](https://github.com/CARTAvis/carta-frontend/issues/3261)) |
