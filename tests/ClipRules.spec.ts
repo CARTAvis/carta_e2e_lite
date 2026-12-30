@@ -212,3 +212,44 @@ test('The Histogram menu goes between a region, the channel and the cube', async
     await page.getByRole('menuitem', { name: 'Noise' }).click();
     await expect(select).toHaveText('Noise');
 });
+
+test('The buttons of the clip range stay in one row, which the mouse drags', async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1150, height: 800 });
+    await open(page, 'clip-rules.fits');
+    if (!(await page.getByTestId('render-config-0-content').isVisible()))
+        await page.getByTestId('render-config-0-header-title').click();
+    await page.getByTestId('clip-button-95').click();
+    const row = page.locator('.percentile-buttons');
+    const buttons = row.getByRole('button');
+    await expect(row).toHaveClass(/hidden-right/);
+    const tops = await buttons.evaluateAll((all) =>
+        all.map((button) => button.getBoundingClientRect().top),
+    );
+    expect(tops.length).toBe(11);
+    expect(new Set(tops).size).toBe(1);
+
+    const last = row.getByRole('button', { name: 'Custom' });
+    await expect(last).not.toBeInViewport({ ratio: 0.9 });
+    // The drag begins and ends on buttons, and presses none.
+    const box = (await page.getByTestId('clip-button-99.5').boundingBox())!;
+    await page.mouse.move(box.x + 10, box.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(box.x - 240, box.y + 10, { steps: 5 });
+    await page.mouse.up();
+    await expect(row).toHaveClass(/hidden-left/);
+    await expect(row).not.toHaveClass(/hidden-right/);
+    await expect(last).toBeInViewport({ ratio: 0.9 });
+    expect(
+        await page.evaluate(
+            () =>
+                (window as any).app.activeFrame.renderConfig
+                    .selectedPercentileVal,
+        ),
+    ).toBe(95);
+    await page.getByTestId('clip-button-99.99').click();
+    await expect(page.getByTestId('clip-button-99.99')).toHaveClass(
+        /bp6-active/,
+    );
+});
