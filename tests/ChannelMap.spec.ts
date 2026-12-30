@@ -517,6 +517,67 @@ test.describe('Panels of the channel map', () => {
         expect((await panels(page)).length).toBeGreaterThan(0);
     }
 
+    for (const [name, choose] of [
+        ['a percentile', (r: any) => r.setPercentileRank(100)],
+        ['the automatic range', (r: any) => r.setClipRule('auto')],
+        ['a custom range', (r: any) => r.setCustomScale(0, 128)],
+    ] as const)
+        test(`A new page is drawn once, with ${name}`, async ({ page }) => {
+            const carta = new PlaywrightDevPage(page);
+            await carta.goto();
+            await carta.loadImage('iquv.fits');
+            await page.evaluate((choose) => {
+                const { app } = window as any;
+                const { renderConfig } = app.activeFrame;
+                renderConfig.setColorMap('gray');
+                new Function('r', `(${choose})(r)`)(renderConfig);
+                app.channelMapStore.setNumRows(1);
+                app.channelMapStore.setChannelMapEnabled(true);
+            }, choose.toString());
+            await waitForChannelTiles(page, [0, 1]);
+            // The grays of the panels after each change, from the last page to the new one
+            const pictures = await page.evaluate(async () => {
+                const { app } = window as any;
+                const canvas = document.querySelector(
+                    '#raster-canvas',
+                ) as HTMLCanvasElement;
+                const picture = () => {
+                    const context = canvas.getContext('2d')!;
+                    return [0.25, 0.75].map((x) => {
+                        const { data } = context.getImageData(
+                            Math.round(x * canvas.width),
+                            Math.round(canvas.height / 2),
+                            1,
+                            1,
+                        );
+                        return data[3] ? data[0] : -1;
+                    });
+                };
+                const frames = async (duration: number) => {
+                    const pictures: number[][] = [];
+                    const end = performance.now() + duration;
+                    while (performance.now() < end) {
+                        await new Promise(requestAnimationFrame);
+                        const next = picture();
+                        if (String(next) !== String(pictures.at(-1)))
+                            pictures.push(next);
+                    }
+                    return pictures;
+                };
+                await frames(1000);
+                app.channelMapStore.setNextPage();
+                return frames(1500);
+            });
+            const [first, last] = [pictures[0], pictures.at(-1)!];
+            expect(last).not.toEqual(first);
+            expect(last).not.toContain(-1);
+            // Tiles can come one after the other, but the color of a panel does not change again.
+            for (const picture of pictures.slice(1))
+                picture.forEach((gray, panel) =>
+                    expect([-1, last[panel]]).toContain(gray),
+                );
+        });
+
     test('Shows every nth channel, asks for no channel between them, and goes from panel to panel', async ({
         page,
     }) => {
