@@ -1,6 +1,6 @@
 # Profilers test plan
 
-**Source:** [`tests/Profilers.spec.ts`](../tests/Profilers.spec.ts) · **Cases:** 35
+**Source:** [`tests/Profilers.spec.ts`](../tests/Profilers.spec.ts) · **Cases:** 36
 
 Spatial and spectral profiles, formatting, smoothing, fitting and viewer connection.
 
@@ -86,3 +86,7 @@ Four cases reuse the generated five-channel cube pixels with new headers. Run `n
 - Compare profile PNG baselines after each conversion and capture the viewer with settings closed. Export the recovered native spectrum and verify all five TSV values match the plotted values.
 
 The frontend unit tests retain the conversion coefficient matrix. These E2E cases exercise real FITS metadata, backend statistics, region selection, unit menus, plotted series and exports together.
+
+## Blank spatial row
+
+In channel 2 of `conv-blank-rows.fits`, move from row 6 to row 7 and then row 8. Check every X sample and the visible readout at X = 5. The 61 K peak becomes NaN and recovers to 13 K. Attach one plot PNG per row.

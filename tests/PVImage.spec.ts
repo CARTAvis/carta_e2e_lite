@@ -1724,13 +1724,122 @@ test.describe('PV generator inputs', () => {
             );
             // Pixel (x, 8) of channel 0 is 1 + 8 / 16, except at x = 2.
             expect(pv!.height).toBe(5);
-            expect(await pixel(page, pv!.width - 4, 0, true)).toBeCloseTo(
-                1.5,
-                3,
-            );
+            const scales =
+                name === 'outside the image' ? [1, 2, 4, 8, 16] : [1];
+            for (const [channel, scale] of scales.entries())
+                expect(
+                    await pixel(page, pv!.width - 4, channel, true),
+                ).toBeCloseTo(1.5 * scale, 3);
         });
     }
 
+    test('PV range validation follows the selected cube and disables a 2D image', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.loadImage('cube.fits');
+        await carta.loadImage('matching-cube.fits', true);
+        await carta.loadImage('single.fits', true);
+        await page.evaluate(async () => {
+            for (const f of (window as any).app.frames)
+                await f.regionSet.addRegionAsync(1, [
+                    { x: 4, y: 8 },
+                    { x: 12, y: 8 },
+                ]);
+        });
+        await carta.selectMenuItem('Widgets', 'PV Generator');
+        for (const [index, file] of [
+            'cube.fits',
+            'matching-cube.fits',
+            'single.fits',
+        ].entries()) {
+            await imageDropdown(page).selectOption({
+                label: `${index}: ${file}`,
+            });
+            await pvCutDropdown(page).selectOption({
+                label: `Region ${index + 1}`,
+            });
+            if (index === 2) {
+                await expect(generateButton(page)).toBeDisabled();
+                await expect(previewButton(page)).toBeDisabled();
+                break;
+            }
+            await coordDropdown(page).selectOption('Channel');
+            await expect(generateButton(page)).toBeEnabled();
+            if (index === 0) {
+                await spectralFromInput(page).fill('4');
+                await spectralFromInput(page).press('Enter');
+                await expect(generateButton(page)).toBeDisabled();
+            }
+        }
+    });
+
+    test('Velocity preview size uses channel bounds and spatial and spectral rebinning', async ({
+        page,
+    }) => {
+        await openWithRegion(page, 'conv-descending-velocity.fits', 1, [
+            { x: 4, y: 8 },
+            { x: 12, y: 8 },
+        ]);
+        await coordDropdown(page).selectOption('Radio velocity (km/s)');
+        // Enlarge metadata only to resolve changes at the displayed 0.01 GB precision.
+        await page.evaluate(() => {
+            const f = (window as any).app.activeFrame;
+            f.frameInfo = {
+                ...f.frameInfo,
+                fileInfoExtended: {
+                    ...f.frameInfo.fileInfoExtended,
+                    width: 4000,
+                    height: 2000,
+                },
+            };
+        });
+        await spectralToInput(page).fill('1300');
+        await spectralToInput(page).press('Enter');
+        const size = (xy: number, z: number) =>
+            String(
+                Number(
+                    ((4000 * 2000 * 4 * 4) / (xy ** 2 * z * 1e9)).toFixed(2),
+                ),
+            );
+        await expect(cubeSizeLabel(page)).toHaveText(size(1, 1));
+        await rebinXyInput(page).fill('2');
+        await rebinXyInput(page).press('Tab');
+        await expect(cubeSizeLabel(page)).toHaveText(size(2, 1));
+        await rebinZInput(page).fill('2');
+        await rebinZInput(page).press('Tab');
+        await expect(cubeSizeLabel(page)).toHaveText(size(2, 2));
+    });
+
+    test('Blank PV preview pixels show no float sentinel', async ({ page }) => {
+        await openWithRegion(page, 'conv-blank-rows.fits', 1, [
+            { x: 4, y: 8 },
+            { x: 12, y: 8 },
+        ]);
+        await previewButton(page).click();
+        const preview = previewWidget(page);
+        const stage = preview.locator('.region-stage canvas').first();
+        await expect(stage).toBeVisible();
+        const box = (await stage.boundingBox())!;
+        const info = preview.getByTestId('viewer-cursor-info-bar');
+        for (const y of [2, 0, 3]) {
+            await stage.hover({
+                position: {
+                    x: box.width * 0.5,
+                    y: box.height * (1 - (y + 0.5) / 4),
+                },
+            });
+            await expect(info).toContainText(`(4, ${y})`);
+            if (y === 0) await expect(info).toContainText('NaN');
+            else {
+                const match = (await info.innerText()).match(
+                    /Value: *([0-9.e+-]+)/,
+                );
+                // Lossy preview compression on this ramp is within half a kelvin.
+                expect(Number(match?.[1])).toBeCloseTo(y === 2 ? 16 : 116, 0);
+            }
+        }
+    });
     test('Generation is off for an image without channels', async ({
         page,
     }) => {
@@ -1760,7 +1869,7 @@ test.describe('PV generator inputs', () => {
         await input.fill('7');
         await input.press('Tab');
         await expect(input).toHaveValue('7');
-        for (const text of ['25', '0', '2.5']) {
+        for (const text of ['0', '2.5', '25']) {
             await input.fill(text);
             await input.press('Tab');
             await expect
@@ -1771,6 +1880,21 @@ test.describe('PV generator inputs', () => {
             expect(width).toBeGreaterThanOrEqual(1);
             expect(width).toBeLessThanOrEqual(20);
         }
+
+        await page.evaluate(() => {
+            const service = (window as any).app.backendService;
+            const original = service.requestPV.bind(service);
+            service.requestPV = (m: any) => {
+                (window as any).sentWidth = m.width;
+                return original(m);
+            };
+        });
+        const accepted = await used();
+        await previewButton(page).click();
+        await expect(previewWidget(page)).toBeVisible();
+        expect(await page.evaluate(() => (window as any).sentWidth)).toBe(
+            accepted,
+        );
     });
 
     for (const progress of [false, true]) {

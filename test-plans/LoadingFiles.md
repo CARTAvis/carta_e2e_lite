@@ -48,7 +48,7 @@ npm test -- --project=test-group2 tests/LoadingFiles.spec.ts
 
 ## Coverage additions
 
-Save channels 1–3 to a UUID FITS in test_data. Empty filename disables Save. Use a path relative to the top-level folder, wait for export completion, inspect NAXIS3=3, reload and verify 3/12 K first/last pixels. Attach viewer PNG and remove only this export in finally.
+Save channels 1–3 in a unique empty directory under test_data. An empty filename disables Save. Pressing Enter must leave the directory empty and send no SAVE_FILE request. A valid name sends exactly one. Use a path relative to the top-level folder, wait for export completion, inspect NAXIS3=3, reload and verify 3/12 K first/last pixels. Attach viewer PNG and remove the export and its empty directory in finally.
 
 ## File browser numeric sorting regression (PR #2915)
 

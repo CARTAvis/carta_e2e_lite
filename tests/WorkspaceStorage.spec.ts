@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '../fixtures';
-import { load, PlaywrightDevPage } from '../utilities';
+import { load, PlaywrightDevPage, pixel } from '../utilities';
 import {
     newSession,
     openWorkspace,
@@ -314,4 +316,109 @@ test.describe('Workspace storage', () => {
             ),
         ).toBeVisible();
     });
+});
+
+test('Controller preserves the last workspace after an oversized replacement', async ({
+    page,
+    request,
+}) => {
+    const base = process.env.CARTA_TEST_CONTROLLER_URL;
+    const tokenFile = process.env.CARTA_TEST_CONTROLLER_TOKEN_FILE;
+    test.skip(
+        !base || !tokenFile,
+        'Requires an isolated controller and an access token file',
+    );
+    const limit = Number(
+        process.env.CARTA_TEST_CONTROLLER_LIMIT_BYTES ?? 102400,
+    );
+    const headers = {
+        Authorization: 'Bearer ' + readFileSync(tokenFile!, 'utf8').trim(),
+    };
+    const name = 'size-' + randomUUID();
+    const api = new URL('/api/database/', base).href;
+    const url = api + 'workspace';
+    // Send workspace operations to the real controller while image traffic
+    // continues to use this worker's backend.
+    await page.route(
+        /\/database\/(list\/workspaces|workspace.*)$/,
+        async (route) => {
+            const req = route.request();
+            const path = new URL(req.url()).pathname.split('/database/')[1];
+            const response = await request.fetch(api + path, {
+                method: req.method(),
+                headers: { ...headers, 'Content-Type': 'application/json' },
+                data: req.postDataBuffer() ?? undefined,
+                maxRedirects: 0,
+            });
+            await route.fulfill({ response });
+        },
+    );
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await load(page, 'cube.fits');
+    const read = async () => {
+        const res = await request.get(url + '/' + name, {
+            headers,
+            maxRedirects: 0,
+        });
+        expect(res.status()).toBe(200);
+        return (await res.json()).workspace;
+    };
+    let created = false;
+    try {
+        await carta.selectMenuItem('File', 'Save Workspace');
+        const dialog = workspaceDialog(page);
+        await dialog.getByPlaceholder('Enter workspace name').fill(name);
+        const saving = page.waitForResponse(
+            (r) =>
+                r.url().endsWith('/database/workspace') &&
+                r.request().method() === 'PUT',
+        );
+        await workspaceSaveButton(dialog).click();
+        const result = await saving;
+        created = result.ok();
+        expect(result.status(), (await result.text()).slice(0, 200)).toBe(200);
+        await expect(dialog).toBeHidden();
+        const original = await read();
+        const write = async (channel: number, bytes: number) => {
+            const workspace = {
+                ...original,
+                description: '',
+                files: original.files.map((f: any) => ({ ...f, channel })),
+            };
+            const body = { workspaceName: name, workspace };
+            // Omit the optional screenshot so the target size is reproducible.
+            delete workspace.thumbnail;
+            workspace.description = 'x'.repeat(
+                bytes - Buffer.byteLength(JSON.stringify(body)),
+            );
+            const data = JSON.stringify(body);
+            expect(Buffer.byteLength(data)).toBe(bytes);
+            return (
+                await request.put(url, {
+                    headers: { ...headers, 'Content-Type': 'application/json' },
+                    data,
+                    maxRedirects: 0,
+                })
+            ).status();
+        };
+        expect(await write(1, limit - 1)).toBe(200);
+        const last = await read();
+        expect(await write(3, limit + 1)).toBe(413);
+        expect(await read()).toEqual(last);
+        expect(await openWorkspace(page, name, { checkSave: false })).toBe(0);
+        await expect.poll(() => pixel(page, 8, 8, true)).toBeCloseTo(3, 4);
+        expect(await write(2, Math.floor(limit / 2))).toBe(200);
+        expect(await openWorkspace(page, name, { checkSave: false })).toBe(0);
+        await expect.poll(() => pixel(page, 8, 8, true)).toBeCloseTo(6, 4);
+    } finally {
+        if (created) {
+            const removed = await request.delete(url, {
+                headers,
+                data: { workspaceName: name },
+                maxRedirects: 0,
+            });
+            expect([200, 404]).toContain(removed.status());
+        }
+    }
 });

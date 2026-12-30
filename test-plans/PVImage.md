@@ -1,6 +1,6 @@
 # PVImage test plan
 
-**Source:** [`tests/PVImage.spec.ts`](../tests/PVImage.spec.ts) · **Cases:** 34 (2 expected failures)
+**Source:** [`tests/PVImage.spec.ts`](../tests/PVImage.spec.ts) · **Cases:** 37 (2 expected failures)
 
 PV generator validation, output, preview and cancellation.
 
@@ -60,9 +60,15 @@ For both axes orders, start a preview and verify the spectral axis is selected. 
 
 ## Regression checks
 
-| Case                                    | Action                                                                                                                           | Expected result                                                                                                                                                                                                      |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Polyline with an unusable first segment | Choose a polyline on `cube.fits` whose first segment is outside the image, or 0.3 pixels long, and generate.                     | The PV image has 5 channels, and its pixels away from the start are 1.5 in channel 0 ([#3258](https://github.com/CARTAvis/carta-frontend/issues/3258))                                                               |
-| Image without channels                  | Choose a line on `single.fits`.                                                                                                  | Generate and Start preview are disabled ([#3258](https://github.com/CARTAvis/carta-frontend/issues/3258))                                                                                                            |
-| Average width                           | Type 7, 25, 0 and 2.5.                                                                                                           | The input shows the width that is used, which is a whole number from 1 to 20 ([#3259](https://github.com/CARTAvis/carta-frontend/issues/3259))                                                                       |
-| Cancel the first preview (2 cases)      | Hold a real success, cancel before progress or at 50%, then release it. Close any stray preview and retry at y = 4 instead of 8. | Stop ID 0 and a single correct 9 × 5 retry raster are required. A late reply must leave no preview. Both cases currently expose one stray preview ([#3258](https://github.com/CARTAvis/carta-frontend/issues/3258)). |
+| Case                                    | Action                                                                                                                           | Expected result                                                                                                                                                                                                          |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Polyline with an unusable first segment | Choose a polyline on `cube.fits` whose first segment is outside the image, or 0.3 pixels long, and generate.                     | The PV image has 5 channels, and a sample away from the start is 1.5 K in channel 0. For the off-image segment the five values double from 1.5 to 24 K ([#3258](https://github.com/CARTAvis/carta-frontend/issues/3258)) |
+| Image without channels                  | Choose a line on `single.fits`.                                                                                                  | Generate and Start preview are disabled ([#3258](https://github.com/CARTAvis/carta-frontend/issues/3258))                                                                                                                |
+| Average width                           | Type 7, 0, 2.5 and 25. Start a preview.                                                                                          | The input and outgoing PV request agree on the width, which is a whole number from 1 to 20 ([#3259](https://github.com/CARTAvis/carta-frontend/issues/3259))                                                             |
+| Cancel the first preview (2 cases)      | Hold a real success, cancel before progress or at 50%, then release it. Close any stray preview and retry at y = 4 instead of 8. | Stop ID 0 and a single correct 9 × 5 retry raster are required. A late reply must leave no preview. Both cases currently expose one stray preview ([#3258](https://github.com/CARTAvis/carta-frontend/issues/3258)).     |
+
+## Switching images and preview values
+
+- Set identical channel bounds, change to a second cube with a valid range, then to a 2D image. Generate must be disabled, enabled and disabled respectively.
+- On `conv-descending-velocity.fits` choose four channels in reverse index order. Enlarge only the reported dimensions to 4000 × 2000 to resolve the size at 0.01 GB precision. Expect 0.13 GB, 0.03 GB after 2×2 spatial rebinning and 0.02 GB after a further twofold spectral rebin.
+- Hover on either side of a blank PV sample and over the blank itself. Require approximately 16 K, NaN and 116 K. Allow 0.5 K for lossy preview compression.

@@ -473,3 +473,20 @@ image('conv-quarter-turn.fits', {
     },
     value: ramp,
 });
+
+// Blank plane, flat zero plane, then two ramps with a blank row.
+// The sharp peak distinguishes a stale profile from the recovered row.
+cube('conv-blank-rows.fits', velocity, 4, (x, y, z) => {
+    if (z === 0) return NaN;
+    if (z === 1) return 0;
+    if (y === 7) return NaN;
+    return x + y + (x === 5 && y === 6 ? 50 : 0) + 100 * (z - 2);
+});
+
+// Increasing frequency reverses the displayed radio velocity bounds.
+cube('conv-descending-velocity.fits', {
+    ...velocity,
+    CRVAL3: 1400000,
+    CDELT3: -100000,
+    RESTFRQ: 102e9,
+});

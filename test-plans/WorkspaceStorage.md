@@ -1,6 +1,6 @@
 # Workspace storage test plan
 
-**Source:** [`tests/WorkspaceStorage.spec.ts`](../tests/WorkspaceStorage.spec.ts) · **Cases:** 9 · **Project:** `test-group2`
+**Source:** [`tests/WorkspaceStorage.spec.ts`](../tests/WorkspaceStorage.spec.ts) · **Cases:** 10 · **Project:** `test-group2`
 
 Where the frontend keeps workspaces, and what the user is told when a save fails. The frontend keeps workspaces where the runtime config says: in the browser with `database: "none"`, on the server with `"readOnly"` or `"readWrite"`. Each case serves `/config` with the mode it tests.
 
@@ -21,3 +21,9 @@ Where the frontend keeps workspaces, and what the user is told when a save fails
 |    7 | Backend schema check             | The backend refuses with 400 a workspace of version 2 whose file has no source, and stores a valid one.                                                                                                         |
 |    8 | Share link                       | With `readWrite`, a saved workspace can be shared from the menu bar. Generate link posts to `/database/share/workspace/<id>` and shows a link with `?key=`.                                                     |
 |    9 | Shared workspace without storage | With `none`, opening CARTA with `?key=` says that the server does not keep workspaces, so it cannot open shared workspaces.                                                                                     |
+
+## Controller request limit
+
+Use a dedicated schema 2 controller with MongoDB. Set `CARTA_TEST_CONTROLLER_URL` to its origin and `CARTA_TEST_CONTROLLER_TOKEN_FILE` to a file containing a short-lived access token for a disposable test user. The case skips without this configuration. Set `CARTA_TEST_CONTROLLER_LIMIT_BYTES` if the server differs from the 102400-byte default. Keep tokens outside the repository and disable tracing for authenticated runs.
+
+Save `cube.fits` through the dialog. Workspace requests go to the controller while the worker backend serves image data. Use the controller API to replace the workspace with a JSON payload one byte under the limit and try another one byte over it. Require HTTP 413, unchanged stored content, then reopen channel 1 in a fresh session (3 K). Save a smaller edit and reopen channel 2 (6 K). Delete the unique test workspace afterwards.
