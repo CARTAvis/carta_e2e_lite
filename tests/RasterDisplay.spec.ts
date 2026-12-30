@@ -33,7 +33,7 @@ test('Divides a colormap into steps, in the image and in the colorbar', async ({
         renderConfig.setColorMap('gray');
         renderConfig.setCustomScale(0, 1);
     });
-    const input = page.getByTestId('render-config-num-colors-input');
+    const input = page.getByTestId('render-config-num-steps-input');
     await input.scrollIntoViewIfNeeded();
     await expect(input).toHaveValue('');
     await expect
@@ -147,7 +147,7 @@ test('Shows a colorbar beside the QU plot, also in the exported picture', async 
     const widget = page.getByTestId('stokes-0-content');
     const colorbar = widget.getByTestId('stokes-scatter-colorbar');
     await expect(colorbar).toBeVisible();
-    const numColors = () =>
+    const numSteps = () =>
         colorbar.evaluate((canvas: HTMLCanvasElement) => {
             const { data } = canvas
                 .getContext('2d')!
@@ -157,7 +157,7 @@ test('Shows a colorbar beside the QU plot, also in the exported picture', async 
                 if (data[i + 3]) colors.add(data.slice(i, i + 3).join());
             return colors.size;
         });
-    await expect.poll(numColors).toBeGreaterThan(20);
+    await expect.poll(numSteps).toBeGreaterThan(20);
 
     // The exported picture has room for the colorbar at its right.
     const plot = widget.locator('.profile-plot-scatter');
@@ -240,7 +240,7 @@ test('Shows the steps of a colormap in each channel of a channel map', async ({
         app.preferenceStore.preferences.set('pixelGridVisible', false);
         app.activeFrame.renderConfig.setColorMap('viridis');
         app.activeFrame.renderConfig.setCustomScale(-4, 20);
-        app.activeFrame.renderConfig.setNumColors(3);
+        app.activeFrame.renderConfig.setNumSteps(3);
         app.channelMapStore.setChannelMapEnabled(true);
     });
     await expect(page.locator('.channel-map-label-span').first()).toBeVisible();

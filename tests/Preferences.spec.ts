@@ -1818,23 +1818,18 @@ preferencesTest.describe('Preferences', () => {
                 await expect(field(page, 'Alpha')).toHaveCount(0);
             }
             await field(page, 'Default colormap').getByRole('button').click();
+            await page.getByTestId('add-custom-colormap').click();
+            await page.getByTestId('custom-colormap-add').click();
+            await page
+                .locator('.custom-colormap-dialog')
+                .getByRole('button', { name: 'Close' })
+                .click();
+            await field(page, 'Default colormap').getByRole('button').click();
             await page
                 .locator('.colormap-select-popover:visible')
-                .getByRole('menuitem', { name: 'custom', exact: true })
+                .getByRole('menuitem', { name: 'custom 1', exact: true })
                 .click();
-            // The end color is white already, so pick another one first.
-            await page.getByTestId('custom-colormap-end').click();
-            await page
-                .locator('.color-picker-popup:visible .w-color-saturation')
-                .click({ position: { x: 0, y: 40 } });
-            await expect.poll(() => saved.colormapHex).toBeTruthy();
-            await page
-                .locator('.color-picker-popup:visible .w-color-saturation')
-                .click({ position: { x: 0, y: 0 } });
             await stored(page, 'colormap', 'custom');
-            await stored(page, 'colormapHex', '#ffffff');
-            await page.keyboard.press('Escape');
-            await page.keyboard.press('Escape');
             await page
                 .getByTestId('preference-dialog-header-close-button')
                 .click();
@@ -2122,22 +2117,26 @@ preferencesTest(
 );
 
 preferencesTest(
-    'A custom colormap with its steps can be saved as a favorite and used again',
+    'The custom colormaps of the panel are made once, and used in all images',
     async ({ page, saved }) => {
         const carta = new PlaywrightDevPage(page);
         const config = page.getByTestId('render-config-0-content');
         const dropdown = config.getByTestId('colormap-dropdown');
         const popover = page.locator('.colormap-select-popover:visible');
+        const dialog = page.locator('.custom-colormap-dialog');
         const showRamp = async () => {
             await carta.loadImage('units-jy.fits');
             if (!(await config.isVisible()))
                 await page.getByTestId('render-config-0-header-title').click();
-            await page.evaluate(() =>
-                (window as any).app.activeFrame.renderConfig.setCustomScale(
-                    0,
-                    1,
-                ),
-            );
+            await page.evaluate(() => {
+                const { renderConfig } = (window as any).app.activeFrame;
+                renderConfig.setCustomScale(0, 1);
+                renderConfig.setColorMap('gray');
+            });
+            // A smooth gray is dark at the left end of the ramp.
+            await expect
+                .poll(async () => (await reds())[7])
+                .toBeGreaterThan(200);
         };
         const reds = async () => {
             const values: number[] = [];
@@ -2145,41 +2144,46 @@ preferencesTest(
                 values.push((await renderedPixelRgb(page, x, 16))[0]);
             return values;
         };
-        const evenGrays = [255, 219, 182, 146, 109, 73, 36, 0];
-        const brightGrays = [255, 238, 219, 198, 173, 144, 105, 0];
+        const evenGrays = [0, 36, 73, 109, 146, 182, 219, 255];
+        const brightGrays = [0, 105, 144, 173, 198, 219, 238, 255];
+        const invertedGrays = [...brightGrays].reverse();
         await showRamp();
 
         await dropdown.click();
-        await popover
-            .getByRole('menuitem', { name: 'custom', exact: true })
-            .click();
-        await page
-            .getByTestId('render-config-invert-colormap-toggle')
-            .click({ force: true });
-        const steps = page.getByTestId('render-config-num-colors-input');
-        await steps.fill('8');
+        await popover.getByTestId('add-custom-colormap').click();
+        await expect(popover).toBeHidden();
+        await page.getByTestId('custom-colormap-add').click();
+        const name = page.getByTestId('custom-colormap-name');
+        await expect(name).toHaveValue('custom 1');
+        await name.fill('paper');
+        await name.press('Enter');
+        await page.getByTestId('custom-colormap-steps').fill('8');
+        await page.getByTestId('custom-colormap-apply').click();
+        const steps = page.getByTestId('render-config-num-steps-input');
+        await expect(steps).toHaveValue('8');
         await expect.poll(reds).toEqual(evenGrays);
-
-        // Until the user picks another one, a middle color changes the grays by 1 at most, because it is rounded.
-        await page.getByTestId('custom-colormap-add-middle').click();
-        await expect(page.getByTestId('custom-colormap-middle')).toBeVisible();
-        await expect
-            .poll(async () =>
-                Math.max(
-                    ...(await reds()).map((red, i) =>
-                        Math.abs(red - evenGrays[i]),
-                    ),
-                ),
-            )
-            .toBeLessThanOrEqual(1);
-        await page
-            .getByRole('button', { name: 'Remove the middle color' })
-            .click();
+        // The image that uses the colormap follows its changes.
         await page
             .getByTestId('custom-colormap-midtones')
             .selectOption('Brighter');
         await expect.poll(reds).toEqual(brightGrays);
+        await dialog.getByRole('button', { name: 'Favorite paper' }).click();
+        const paper = {
+            name: 'paper',
+            start: '#000000',
+            end: '#ffffff',
+            gamma: 2.2,
+            numSteps: 8,
+            favorite: true,
+        };
+        await expect.poll(() => saved.customColormaps).toEqual([paper]);
+        await dialog.getByRole('button', { name: 'Close' }).click();
 
+        // With another setting, the colormap of the image is a favorite of its own.
+        await page
+            .getByTestId('render-config-invert-colormap-toggle')
+            .click({ force: true });
+        await expect.poll(reds).toEqual(invertedGrays);
         await dropdown.click();
         await popover.getByText('Add current to favorites').click();
         await expect
@@ -2188,35 +2192,47 @@ preferencesTest(
                 {
                     colormap: 'custom',
                     inverted: true,
-                    numColors: 8,
-                    custom: { start: '#000000', end: '#ffffff', gamma: 2.2 },
+                    numSteps: 8,
+                    custom: {
+                        name: 'paper',
+                        start: '#000000',
+                        end: '#ffffff',
+                        gamma: 2.2,
+                    },
                 },
             ]);
 
         await page.reload();
         await showRamp();
-        await page.evaluate(() =>
-            (window as any).app.activeFrame.renderConfig.setColorMap('gray'),
-        );
-        // A smooth gray is dark at the left end of the ramp, and the favorite is white there.
-        await expect.poll(async () => (await reds())[7]).toBeGreaterThan(200);
         const before = await reds();
-        expect(before[0]).toBeLessThan(50);
         await dropdown.click();
-        const favorite = popover.getByText(
-            'custom, brighter, inverted, 8 colors',
-        );
+        const items = popover.getByRole('menuitem');
+        await expect(items.nth(0)).toHaveText('paper');
+        await expect(items.nth(1)).toHaveText('paper, inverted, 8 steps');
         // The open menu scrolls to its active colormap once. After that, it stays where the user scrolls.
         await expect(popover.getByPlaceholder('Filter...')).toBeFocused();
         // The image shows the favorite under the pointer, and goes back.
-        await favorite.hover();
+        await items.nth(1).hover();
+        await expect.poll(reds).toEqual(invertedGrays);
+        await expect(items.nth(1)).toBeInViewport();
+        await items.nth(0).hover();
         await expect.poll(reds).toEqual(brightGrays);
-        await expect(favorite).toBeInViewport();
         await page.keyboard.press('Escape');
         await expect.poll(reds).toEqual(before);
         await dropdown.click();
-        await favorite.click();
+        await items.nth(0).click();
         await expect.poll(reds).toEqual(brightGrays);
-        await expect(steps).toHaveValue('8');
+
+        // An image keeps the colors of a colormap that is deleted.
+        await dropdown.click();
+        await popover.getByTestId('add-custom-colormap').click();
+        await dialog.getByRole('button', { name: 'Delete paper' }).click();
+        await expect.poll(() => saved.customColormaps).toEqual([]);
+        await dialog.getByRole('button', { name: 'Close' }).click();
+        await expect.poll(reds).toEqual(brightGrays);
+        await dropdown.click();
+        await expect(
+            popover.getByRole('menuitem', { name: 'custom', exact: true }),
+        ).toHaveCount(1);
     },
 );

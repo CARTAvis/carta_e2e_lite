@@ -3656,7 +3656,7 @@ test.describe('Overlays of the image view are in the exports', () => {
             await page.evaluate((position) => {
                 const app = (window as any).app;
                 app.activeFrame.renderConfig.setColorMap('viridis');
-                app.activeFrame.renderConfig.setNumColors(6);
+                app.activeFrame.renderConfig.setNumSteps(6);
                 app.overlaySettings.colorbar.setPosition(position);
             }, position);
             await settle(page);
