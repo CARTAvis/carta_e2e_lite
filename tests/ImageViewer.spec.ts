@@ -4218,3 +4218,55 @@ test('Option + E exports the image on macOS, where it is a dead key', async ({
         /^cube\.fits-image-.*\.png$/,
     );
 });
+
+test('Image view settings show all tabs, and scroll the tabs and the settings independently', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('outside-sky.fits');
+    await page.getByTestId('image-view-header-settings-button').click();
+    const dialog = page.locator('.image-view-settings');
+    const tabs = dialog.getByRole('tablist');
+    const hiddenHeight = () =>
+        tabs.evaluate((e) => e.scrollHeight - e.clientHeight);
+    // The window opens high enough for all tabs. At its smallest size it shows a part of them.
+    expect(await hiddenHeight()).toBe(0);
+    await expect(tabs.getByRole('tab', { name: 'Conversion' })).toBeInViewport({
+        ratio: 1,
+    });
+    const bounds = (await dialog.boundingBox())!;
+    const x0 = bounds.x + bounds.width / 2;
+    const y0 = bounds.y + bounds.height - 2;
+    await page.mouse.move(x0, y0);
+    await page.mouse.down();
+    await page.mouse.move(x0, y0 - 250, { steps: 10 });
+    await page.mouse.up();
+    await expect.poll(hiddenHeight).toBeGreaterThan(0);
+
+    await tabs.getByRole('tab', { name: 'Global', exact: true }).click();
+    const settings = dialog
+        .getByRole('tabpanel')
+        .locator('.scroll-shadow-cover');
+    const scrollTop = (element: Element) => element.scrollTop;
+    const settingsY = (await settings.boundingBox())!.y;
+
+    await tabs.hover();
+    await page.mouse.wheel(0, 500);
+    await expect
+        .poll(() => tabs.evaluate(scrollTop), { timeout: 3000 })
+        .toBeGreaterThan(0);
+    await expect(tabs.getByRole('tab', { name: 'Conversion' })).toBeInViewport({
+        ratio: 1,
+    });
+    expect((await settings.boundingBox())!.y).toBe(settingsY);
+    expect(await settings.evaluate(scrollTop)).toBe(0);
+    expect(await tabs.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+
+    const tabsScrollTop = await tabs.evaluate(scrollTop);
+    const { x, y } = (await settings.boundingBox())!;
+    await page.mouse.move(x + 5, y + 20);
+    await page.mouse.wheel(0, 100);
+    await expect.poll(() => settings.evaluate(scrollTop)).toBeGreaterThan(0);
+    expect(await tabs.evaluate(scrollTop)).toBe(tabsScrollTop);
+});
