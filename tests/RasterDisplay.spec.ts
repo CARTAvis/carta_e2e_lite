@@ -40,8 +40,13 @@ test('Divides a colormap into steps, in the image and in the colorbar', async ({
         .poll(async () => new Set(await redsOfRamp(page)).size)
         .toBeGreaterThan(20);
 
+    // The image and the menu show the steps before Enter.
     await input.fill('4');
-    await input.press('Enter');
+    await expect(
+        page
+            .getByTestId('render-config-0-content')
+            .locator('.colormap-steps > div'),
+    ).toHaveCount(4);
     // Eight of the 32 columns have each color.
     const steps = [0, 85, 170, 255].flatMap((red) => Array(8).fill(red));
     await expect.poll(() => redsOfRamp(page)).toEqual(steps);
