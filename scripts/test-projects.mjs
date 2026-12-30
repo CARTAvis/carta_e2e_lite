@@ -23,6 +23,7 @@ const testGroups = [
             '**/CursorInfo.spec.ts',
             '**/Histogram.spec.ts',
             '**/RegionsAndCatalogs.spec.ts',
+            '**/ReportedProblems.spec.ts',
         ],
     },
     {
