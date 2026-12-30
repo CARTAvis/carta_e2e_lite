@@ -44,3 +44,7 @@ Fit validation, derived model/residual images, fitting sources (image, region, f
 ```sh
 npm test -- --project=test-group2 tests/ImageFitting.spec.ts
 ```
+
+## Return to Auto with all manual guesses locked
+
+Run a fresh automatic fit of the rectangular-pixel Gaussian. Check the model at its peak and two half-maximum positions against 2, 1 and 1 Jy/pixel and the three residuals against zero within 0.0005 Jy/pixel. Reload, lock all six manual values and verify Fit disables. Switch to Auto and fit again. Compare all six samples to five decimal places.

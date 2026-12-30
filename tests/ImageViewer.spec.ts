@@ -3923,3 +3923,180 @@ test('Zoom to 1x is the same after a high resolution export', async ({
         });
     }
 });
+
+async function failImageEncoding(
+    page: Page,
+    carta: PlaywrightDevPage,
+    viewerCanvas: Locator,
+) {
+    await carta.loadImage('cube.fits');
+    await viewerCanvas.hover();
+    const downloads: string[] = [];
+    page.on('download', (d) => downloads.push(d.suggestedFilename()));
+    const exportAt = async (label: string) => {
+        await viewerCanvas.hover();
+        await page.getByTestId('export-image-view-button').click();
+        await page.getByRole('menuitem', { name: label }).click();
+    };
+    await page.evaluate(() => {
+        const w = window as any;
+        // Canvas encoding can finish asynchronously after the export flag resets.
+
+        const original = HTMLCanvasElement.prototype.toBlob;
+        HTMLCanvasElement.prototype.toBlob = function (
+            callback,
+            type,
+            quality,
+        ) {
+            if (w.app.isExportingImage && type === 'image/png') {
+                HTMLCanvasElement.prototype.toBlob = original;
+                w.failedExport = { width: this.width, ratio: w.app.imageRatio };
+                setTimeout(() => {
+                    callback(null);
+                    w.encodingFailed = true;
+                }, 0);
+            } else original.call(this, callback, type, quality);
+        };
+    });
+    await exportAt('High (200%)');
+    await expect
+        .poll(() => page.evaluate(() => (window as any).failedExport?.ratio))
+        .toBe(2);
+    await expect
+        .poll(() =>
+            page.evaluate(() => {
+                const a = (window as any).app;
+                return [a.imageRatio, a.isExportingImage];
+            }),
+        )
+        .toEqual([1, false]);
+    await expect
+        .poll(() => page.evaluate(() => (window as any).encodingFailed))
+        .toBe(true);
+    expect(downloads).toEqual([]);
+    return { downloads, exportAt };
+}
+test('PNG encoding failure offers a smaller resolution or retry', async ({
+    page,
+    carta,
+    viewerCanvas,
+}) => {
+    await failImageEncoding(page, carta, viewerCanvas);
+    const feedback = page
+        .locator('.bp6-toast,.bp6-alert')
+        .filter({ hasText: /resolution|smaller|retry|try again/i });
+    // Remove once the null-blob callback reports a recoverable export error.
+    test.fail(true, 'A null PNG blob produces no actionable feedback');
+    await expect(feedback.first()).toBeVisible({ timeout: 2000 });
+});
+test('PNG encoding failure restores scale and allows a smaller retry', async ({
+    page,
+    carta,
+    viewerCanvas,
+}) => {
+    const { downloads, exportAt } = await failImageEncoding(
+        page,
+        carta,
+        viewerCanvas,
+    );
+    const next = page.waitForEvent('download');
+    await exportAt('Normal (100%)');
+    const png = await readFile((await (await next).path())!);
+    expect(png.subarray(1, 4).toString()).toBe('PNG');
+    expect(downloads).toHaveLength(1);
+    const width = await page.evaluate(() => (window as any).failedExport.width);
+    expect(Math.abs(png.readUInt32BE(16) * 2 - width)).toBeLessThanOrEqual(2);
+    await expect
+        .poll(() =>
+            rasterRGBA(page.locator('#raster-canvas').first()).then(
+                (p) => p[3],
+            ),
+        )
+        .toBe(255);
+});
+
+test('Colorbar widths match the rendered ticks and border after reopening', async ({
+    page,
+    carta,
+}, info) => {
+    await carta.loadImage('cube.fits');
+    const open = async () => {
+        await page.getByTestId('image-view-header-settings-button').click();
+        await page.getByRole('tab', { name: 'Colorbar', exact: true }).click();
+    };
+    const canvas = page.locator('.colorbar-stage canvas').first();
+    await expect(canvas).toBeVisible();
+    // Observe actual Konva canvas strokes and rectangle dimensions after each redraw.
+    await canvas.evaluate((c: HTMLCanvasElement) => {
+        const ctx = c.getContext('2d')!;
+        const stroke = ctx.stroke.bind(ctx),
+            rect = ctx.rect.bind(ctx),
+            clear = ctx.clearRect.bind(ctx);
+        const state = ((window as any).barPaint = {
+            width: 0,
+            strokes: [] as number[],
+        });
+        ctx.clearRect = (...args) => {
+            state.strokes = [];
+            clear(...args);
+        };
+        ctx.rect = (x, y, w, h) => {
+            if (h > w) state.width = w;
+            rect(x, y, w, h);
+        };
+        ctx.stroke = (path?: Path2D) => {
+            state.strokes.push(ctx.lineWidth * devicePixelRatio);
+            if (path) stroke(path);
+            else stroke();
+        };
+    });
+    const fields = ['Ticks width', 'Border width', 'Width'].map((name) =>
+        page.getByRole('spinbutton', { name, exact: true }),
+    );
+    const check = async (values: number[]) => {
+        for (const [i, v] of values.entries())
+            await expect(fields[i]).toHaveValue(String(v));
+        await expect
+            .poll(() =>
+                page.evaluate(() => {
+                    const c = (window as any).app.overlaySettings.colorbar;
+                    return [c.tickWidth, c.borderWidth, c.width];
+                }),
+            )
+            .toEqual(values);
+        await expect
+            .poll(() =>
+                page.evaluate(() => {
+                    const p = (window as any).barPaint;
+                    return [p.strokes[1], p.strokes[0], p.width];
+                }),
+            )
+            .toEqual(values);
+    };
+    await open();
+    for (const [i, v] of [5, 2, 36].entries()) {
+        await fields[i].fill(String(v));
+        await fields[i].press('Tab');
+    }
+    await check([5, 2, 36]);
+    for (const [i, v] of [40, 45, 500].entries()) {
+        await fields[i].fill(String(v));
+        await fields[i].press(i === 1 ? 'Tab' : 'Enter');
+        await fields[i].blur();
+    }
+
+    await check([5, 2, 36]);
+    await carta.closeWidget('image-view-floating-settings');
+    await open();
+    await check([5, 2, 36]);
+    for (const [i, v] of [4, 3, 32].entries()) {
+        await fields[i].fill(String(v));
+        await fields[i].press('Tab');
+    }
+    await check([4, 3, 32]);
+    await carta.closeWidget('image-view-floating-settings');
+    await info.attach('colorbar-widths.png', {
+        body: await canvas.screenshot(),
+        contentType: 'image/png',
+    });
+});

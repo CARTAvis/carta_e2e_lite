@@ -1937,4 +1937,14 @@ test('A rectangle can be drawn from the top of an annotation', async ({
     const [first, second] = await regions();
     expect(first).toEqual(point);
     expect(second.type).toBe(3);
+    await page.keyboard.press('Escape');
+    await canvas.dragTo(canvas, {
+        sourcePosition: start,
+        targetPosition: { x: 290, y: 210 },
+    });
+    await expect.poll(async () => (await regions())[0].x).toBeLessThan(point.x);
+    const after = await regions();
+    expect(after).toHaveLength(2);
+    expect(after[0].y).toBeGreaterThan(point.y);
+    expect(after[1]).toEqual(second);
 });

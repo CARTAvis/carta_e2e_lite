@@ -28,6 +28,12 @@ import {
     tags,
 } from '../utilities';
 
+import {
+    WorkspaceDatabase,
+    PreferenceStore,
+    save,
+    openWorkspace,
+} from './helpers/workspace';
 const MOMENT_TIMEOUT_MS = 90_000;
 test.setTimeout(MOMENT_TIMEOUT_MS);
 test.beforeEach(async ({ page }) => page.setDefaultTimeout(10_000));
@@ -1131,3 +1137,36 @@ for (const native of [false, true]) {
         },
     );
 }
+
+test('Keep retains both moment maps after reopening and workspace restore', async ({
+    page,
+}) => {
+    const db = new WorkspaceDatabase();
+    await db.install(page);
+    await new PreferenceStore().install(page);
+    await open(page);
+    const label = 'Keep previous moment image(s)';
+    await setSwitch(page, label, true);
+    await new PlaywrightDevPage(page).closeWidget(
+        'spectral-profiler-0-floating-settings',
+    );
+    await save(page, db);
+    for (const restore of [false, true]) {
+        if (restore) expect(await openWorkspace(page)).toBe(0);
+        await page.getByTestId('moment-generator-button').click();
+        await expect(panel(page).getByLabel(label)).toBeChecked();
+        await moveSettings(page);
+        const [max] = await generate(page, ['8'], 'cube.fits', true);
+        const [min] = await generate(page, ['10'], 'cube.fits', true);
+        expect((await getFrames(page)).map((f) => f.id)).toEqual(
+            expect.arrayContaining([max.id, min.id]),
+        );
+        for (const [map, value] of [
+            [max, 24],
+            [min, 1.5],
+        ] as const) {
+            await activate(page, map.filename);
+            expect(await pixel(page, 8, 8, true)).toBeCloseTo(value, 4);
+        }
+    }
+});

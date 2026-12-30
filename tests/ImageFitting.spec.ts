@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '../fixtures';
-import { PlaywrightDevPage } from '../utilities';
+import { PlaywrightDevPage, pixel } from '../utilities';
 
 test('Auto-fits Gaussian_triple.fits', async ({ page }) => {
     test.setTimeout(90_000);
@@ -728,14 +728,56 @@ test('Angular widths follow the fitted axes on rectangular pixels', async ({
 test('Automatic initial values ignore the locks of the manual ones', async ({
     page,
 }) => {
-    await openFitting(
-        page,
-        new PlaywrightDevPage(page),
-        'gaussian-rectangular.fits',
-    );
-    await formGroup(page, 'Region')
-        .locator('select')
-        .selectOption({ label: 'Image' });
+    test.setTimeout(90000);
+    const carta = new PlaywrightDevPage(page);
+    const setup = async () => {
+        await openFitting(page, carta, 'gaussian-rectangular.fits');
+        await formGroup(page, 'Region')
+            .locator('select')
+            .selectOption({ label: 'Image' });
+        for (const name of ['Model', 'Residual'])
+            await fittingDialog(page)
+                .getByRole('checkbox', { name })
+                .check({ force: true });
+    };
+    const sample = async () => {
+        await fitAndWait(page);
+        await expect
+            .poll(() => page.evaluate(() => (window as any).app.frames.length))
+            .toBe(3);
+        const names = await page.evaluate(() => {
+            const f = (window as any).app.activeFrame;
+            return [
+                f.fittingModelImage.filename,
+                f.fittingResidualImage.filename,
+            ];
+        });
+        await carta.closeDialog('fitting-dialog');
+        const values: number[] = [];
+        for (const name of names) {
+            await carta.selectMenuItem('View', ['Images', name]);
+            await expect
+                .poll(() =>
+                    page.evaluate(
+                        () => (window as any).app.activeFrame.filename,
+                    ),
+                )
+                .toBe(name);
+            for (const [x, y] of [
+                [60, 50],
+                [65, 50],
+                [60, 60],
+            ])
+                values.push(await pixel(page, x, y, true));
+        }
+        return values;
+    };
+    await setup();
+    const fresh = await sample();
+    // Peak and two half-maximum samples of the analytic Gaussian.
+    for (const [i, v] of [2, 1, 1, 0, 0, 0].entries())
+        expect(fresh[i]).toBeCloseTo(v, 3);
+    await setup();
     const fit = page.getByTestId('image-fitting-fit-button');
     await expect(fit).toBeEnabled();
     const auto = page.locator('.fitting-dialog .auto-switch');
@@ -762,4 +804,7 @@ test('Automatic initial values ignore the locks of the manual ones', async ({
     await expect(fit).toBeDisabled();
     await auto.click();
     await expect(fit).toBeEnabled();
+    const recovered = await sample();
+    for (const [i, v] of fresh.entries())
+        expect(recovered[i]).toBeCloseTo(v, 5);
 });
