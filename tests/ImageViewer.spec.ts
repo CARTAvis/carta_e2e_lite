@@ -1781,6 +1781,92 @@ test.describe('Image Viewer', () => {
         );
     });
 
+    // outside-sky.fits is half the sky, so its grid lines are strongly curved.
+    async function openTolerance(page: Page) {
+        await page.evaluate(() =>
+            (window as any).app.overlaySettings.grid.setVisible(true),
+        );
+        await page.getByTestId('image-view-header-settings-button').click();
+        await page.getByRole('tab', { name: 'Global' }).click();
+        return page.getByRole('spinbutton', { name: 'Tolerance' });
+    }
+
+    const overlayPicture = (page: Page) =>
+        page
+            .locator('#overlay-canvas')
+            .evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+
+    test('Image viewer settings: a new tolerance redraws the grid at once', async ({
+        page,
+        carta,
+    }) => {
+        await carta.loadImage('outside-sky.fits');
+        const tolerance = await openTolerance(page);
+        await expect(tolerance).toHaveValue('2');
+        let fine = '';
+        await expect
+            .poll(async () => {
+                const before = fine;
+                fine = await overlayPicture(page);
+                return fine === before;
+            })
+            .toBe(true);
+
+        // A tolerance of 50% draws the curves with a few straight lines.
+        await tolerance.fill('50');
+        await tolerance.press('Enter');
+
+        await expect.poll(() => overlayPicture(page)).not.toBe(fine);
+
+        await tolerance.fill('2');
+        await tolerance.press('Enter');
+
+        await expect.poll(() => overlayPicture(page)).toBe(fine);
+    });
+
+    test('Image viewer settings: the smallest tolerance does not freeze a wide-field image', async ({
+        page,
+        carta,
+    }) => {
+        await carta.loadImage('outside-sky.fits');
+        const tolerance = await openTolerance(page);
+        await tolerance.fill('0.1');
+        await tolerance.press('Enter');
+        await expect(tolerance).toHaveValue('0.1');
+
+        // The grid width redraws the overlay, also if the tolerance alone does not.
+        // The timer returns before the redraw, which would block the page.
+        await page.evaluate(() => {
+            setTimeout(() =>
+                (window as any).app.overlaySettings.grid.setWidth(3),
+            );
+        });
+        const answer = await Promise.race([
+            page
+                .evaluate(
+                    () =>
+                        new Promise((resolve) =>
+                            setTimeout(
+                                () =>
+                                    requestAnimationFrame(() =>
+                                        resolve('drawn'),
+                                    ),
+                                500,
+                            ),
+                        ),
+                )
+                .catch(() => 'closed'),
+            new Promise((resolve) =>
+                setTimeout(() => resolve('frozen'), 10_000),
+            ),
+        ]);
+
+        expect(answer).toBe('drawn');
+        await tolerance.fill('2');
+        await tolerance.press('Enter');
+        await expect(tolerance).toHaveValue('2');
+    });
+
     test('Image viewer settings: title and ticks', async ({
         page,
         carta,
