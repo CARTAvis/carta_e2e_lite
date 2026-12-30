@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from '../fixtures';
-import { open } from '../utilities';
+import { open, PlaywrightDevPage } from '../utilities';
 
 const files = (page: Page) =>
     page.evaluate(() =>
@@ -239,6 +239,8 @@ test.describe('The last session', () => {
             messages.push(leave.type());
             await leave.accept();
         });
+        // The first start asks about telemetry, in front of the file browser.
+        await new PlaywrightDevPage(page).goto();
         await page.goto('/');
         // The browser asks only on a page that the user has used.
         await page.getByTestId('file-browser-dialog').click();
