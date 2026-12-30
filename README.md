@@ -48,4 +48,4 @@ Before pushing a new or changed test, run it several times with no retries:
 npm run check-flaky
 ```
 
-See [`test-plans/README.md`](test-plans/README.md) for test coverage and detailed test plans.
+Use the [test guideline](BUG_TESTING.md) to choose regression cases and review widget assertions. See [`test-plans/README.md`](test-plans/README.md) for test coverage and detailed test plans.
