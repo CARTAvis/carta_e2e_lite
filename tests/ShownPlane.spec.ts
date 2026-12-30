@@ -32,6 +32,13 @@ async function openImage(page: Page) {
     await carta.goto();
     await carta.loadImage('iquv.fits');
     await useGray(page);
+    await expect
+        .poll(() =>
+            page.evaluate(
+                () => !!(window as any).app.frames[0].renderConfig.histogram,
+            ),
+        )
+        .toBe(true);
     await page.evaluate(
         ({ point, value }) => {
             const w = window as any;
