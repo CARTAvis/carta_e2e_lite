@@ -821,8 +821,8 @@ test.describe('Contours', () => {
                 const [reference, target] = app.frames;
                 return {
                     active: app.activeFrame?.filename,
-                    referenceChannel: reference.channel,
-                    targetChannel: target.channel,
+                    referenceChannel: reference.shown?.channel,
+                    targetChannel: target.shown?.channel,
                     spatial: target.spatialReference?.filename ?? null,
                     spectral: target.spectralReference?.filename ?? null,
                     onReference: app.contourFrames
@@ -938,8 +938,8 @@ test.describe('Contours', () => {
                 const [reference, target] = app.frames;
                 return {
                     active: app.activeFrame?.filename,
-                    referenceChannel: reference.channel,
-                    targetChannel: target.channel,
+                    referenceChannel: reference.shown?.channel,
+                    targetChannel: target.shown?.channel,
                     spatial: target.spatialReference?.filename ?? null,
                     spectral: target.spectralReference?.filename ?? null,
                     onReference: app.contourFrames

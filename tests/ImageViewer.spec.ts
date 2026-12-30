@@ -299,8 +299,8 @@ test.describe('Image Viewer Controls', () => {
             page.evaluate(() => {
                 const [reference, matched] = (window as any).app.frames;
                 return {
-                    referenceChannel: reference.channel,
-                    channel: matched.channel,
+                    referenceChannel: reference.shown?.channel,
+                    channel: matched.shown?.channel,
                     center: matched.center,
                 };
             });

@@ -2477,7 +2477,7 @@ test.describe('Profiler Matching', () => {
                     const target = (window as any).app.frames[1];
                     return {
                         reference: target.spectralReference?.filename,
-                        channel: target.channel,
+                        channel: target.shown?.channel,
                     };
                 }),
             )
