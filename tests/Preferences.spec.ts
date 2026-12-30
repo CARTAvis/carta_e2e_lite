@@ -2113,6 +2113,24 @@ preferencesTest(
         await dropdown.click();
         await expect(items.nth(2)).toHaveText('cividis');
         expect(await colormap()).toBe('okabe_ito');
+        // Escape only closes the menu after the search field has the focus.
+        await expect(search).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(popover).toBeHidden();
+
+        // A colormap from far down the menu is added at the top, and the menu stays there.
+        await page.evaluate(() =>
+            (window as any).app.activeFrame.renderConfig.setColorMap('tab20'),
+        );
+        await dropdown.click();
+        await expect(search).toBeFocused();
+        await popover.getByText('Add to favorites').click();
+        await expect(items.nth(2)).toHaveText('tab20');
+        // Wait for the scroll that must not come.
+        await page.waitForTimeout(500);
+        await expect(items.nth(2)).toBeInViewport();
+        await expect(items.filter({ hasText: /^tab20$/ })).toHaveCount(2);
+        expect(await colormap()).toBe('tab20');
     },
 );
 
@@ -2223,7 +2241,7 @@ preferencesTest(
         await items.nth(0).click();
         await expect.poll(reds).toEqual(brightGrays);
 
-        // The menu stays where it is when a favorite goes back to its own group.
+        // The menu stays where it is when a favorite is removed.
         await page.evaluate(() =>
             (window as any).app.preferenceStore.setFavoriteColormap(
                 { colormap: 'gray' },
