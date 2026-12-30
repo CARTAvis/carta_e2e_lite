@@ -265,10 +265,14 @@ function formGroup(page: Page, label: string) {
         .first();
 }
 
-async function openFitting(page: Page, carta: PlaywrightDevPage) {
+async function openFitting(
+    page: Page,
+    carta: PlaywrightDevPage,
+    filename = 'gaussian-pair.fits',
+) {
     await carta.goto();
     await carta.setTestPreferences();
-    await carta.loadImage('gaussian-pair.fits');
+    await carta.loadImage(filename);
     await carta.selectMenuItem('View', 'Image Fitting');
     await expect(fittingDialog(page)).toBeVisible();
     for (const name of ['Model', 'Residual']) {
@@ -476,6 +480,29 @@ test.describe('Image fitting controls', () => {
             'gaussian-pair-fitted-ellipse.png',
             { maxDiffPixelRatio: 0.02 },
         );
+    });
+
+    test('An image with non-square pixels lists the sizes on the sky and in the image apart', async ({
+        page,
+    }) => {
+        page.setDefaultTimeout(10_000);
+        const carta = new PlaywrightDevPage(page);
+        // Pixels of 1 x 0.5 arcsec
+        await openFitting(page, carta, 'gaussian-pair-wide-pixels.fits');
+        await addRectangle(page, 44, 42, 16, 16); // G2 only
+        await formGroup(page, 'Region')
+            .locator('select')
+            .selectOption({ label: 'Region 1' });
+        await setNumber(fittingDialog(page).getByPlaceholder('Offset'), 1);
+        const text = await fitAndWait(page);
+        // The circle of 5 pixels is an ellipse on the sky, with its major axis from east to west.
+        expectNear(resultNumbers(text, 'FWHM Major Axis')[0], 5, 0.05);
+        expectNear(resultNumbers(text, 'FWHM Minor Axis')[0], 2.5, 0.05);
+        expectNear(resultNumbers(text, 'P\\.A\\. \\(N to E\\)')[0], 90, 1);
+        expect(text).toContain('In image pixels:');
+        expectNear(resultNumbers(text, 'FWHM along the angle')[0], 5, 0.05);
+        expectNear(resultNumbers(text, 'FWHM across the angle')[0], 5, 0.05);
+        await expectLog(page, 'In image pixels:');
     });
 
     test('Locked parameters, solver, background, components and Clear', async ({

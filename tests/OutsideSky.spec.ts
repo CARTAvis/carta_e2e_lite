@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '../fixtures';
 import { PlaywrightDevPage, waitForPaint, waitForTiles } from '../utilities';
+import { openWorkspace, save, WorkspaceDatabase } from './helpers/workspace';
 
 // carta-frontend #3106: the corners of an all-sky image have no world coordinate. AST gives
 // "<bad>" or -Number.MAX_VALUE there, which CARTA used as a coordinate. The sky of
@@ -441,5 +442,62 @@ test.describe('Positions Outside the Sky', () => {
 
         await clickWithPointTool({ x: 32, y: 32 });
         await expect.poll(centers).toEqual([7]);
+    });
+
+    test('Regions that the reference cannot show come back when the matching stops, also from a workspace', async ({
+        page,
+    }) => {
+        const database = new WorkspaceDatabase();
+        await database.install(page);
+        const carta = await open(page);
+        await carta.loadImage('outside-sky-60.fits', true);
+        // Pixel 32 is RA 240, pixel 7 of the reference. Pixel 10 is RA 290, which it does not show.
+        await addRegion(page, regionType.point, [inside]);
+        await addRegion(page, regionType.ruler, [inside, { x: 10, y: 32 }]);
+        await addRegion(page, regionType.rectangle, [
+            { x: 10, y: 32 },
+            { x: 4, y: 4 },
+        ]);
+        const shown = (index: number) =>
+            page.evaluate(
+                (index) =>
+                    (window as any).app.frames[index].regionSet.regions
+                        .slice(1)
+                        .map((region: any) => [
+                            region.regionType,
+                            Math.round(region.controlPoints.at(-1).x),
+                        ]),
+                index,
+            );
+        const setMatched = (isMatched: boolean) =>
+            page.evaluate(async (isMatched) => {
+                const { app } = window as any;
+                app.setSpatialReference(app.frames[0]);
+                await app.setSpatialMatchingEnabled(app.frames[1], isMatched);
+            }, isMatched);
+        const all = [
+            [regionType.point, 32],
+            [regionType.ruler, 10],
+            [regionType.rectangle, 4],
+        ];
+        expect(await shown(1)).toEqual(all);
+
+        await setMatched(true);
+
+        await expect(
+            page.locator('.bp6-toast').filter({
+                hasText:
+                    '2 regions of outside-sky-60.fits cannot be shown in the reference image. They come back when matching stops.',
+            }),
+        ).toBeVisible();
+        expect(await shown(0)).toEqual([[regionType.point, 7]]);
+
+        await save(page, database);
+        await openWorkspace(page);
+        expect(await shown(0)).toEqual([[regionType.point, 7]]);
+
+        await setMatched(false);
+        expect((await shown(1)).sort()).toEqual([...all].sort());
+        expect(await shown(0)).toEqual([[regionType.point, 7]]);
     });
 });

@@ -27,26 +27,28 @@ const card = (key, value) =>
     }`.padEnd(80);
 
 const size = 64;
-const cards = [
-    card('SIMPLE', true),
-    card('BITPIX', -32),
-    card('NAXIS', 2),
-    card('NAXIS1', size),
-    card('NAXIS2', size),
-    card('CTYPE1', 'RA---SIN'),
-    card('CTYPE2', 'DEC--SIN'),
-    card('CRPIX1', 33.0),
-    card('CRPIX2', 33.0),
-    card('CRVAL1', 180.0),
-    card('CRVAL2', -30.0),
-    card('CDELT1', -2.777777777778e-4),
-    card('CDELT2', 2.777777777778e-4),
-    card('CUNIT1', 'deg'),
-    card('CUNIT2', 'deg'),
-    card('BUNIT', 'Jy/pixel'),
-    'END'.padEnd(80),
-].join('');
-const header = Buffer.from(cards.padEnd(Math.ceil(cards.length / 2880) * 2880));
+const headerWith = (cdelt2) => {
+    const cards = [
+        card('SIMPLE', true),
+        card('BITPIX', -32),
+        card('NAXIS', 2),
+        card('NAXIS1', size),
+        card('NAXIS2', size),
+        card('CTYPE1', 'RA---SIN'),
+        card('CTYPE2', 'DEC--SIN'),
+        card('CRPIX1', 33.0),
+        card('CRPIX2', 33.0),
+        card('CRVAL1', 180.0),
+        card('CRVAL2', -30.0),
+        card('CDELT1', -2.777777777778e-4),
+        card('CDELT2', cdelt2),
+        card('CUNIT1', 'deg'),
+        card('CUNIT2', 'deg'),
+        card('BUNIT', 'Jy/pixel'),
+        'END'.padEnd(80),
+    ].join('');
+    return Buffer.from(cards.padEnd(Math.ceil(cards.length / 2880) * 2880));
+};
 const data = Buffer.alloc(Math.ceil((size * size * 4) / 2880) * 2880);
 // Deterministic LCG so the fixture is identical on every run.
 let seed = 12345;
@@ -68,7 +70,12 @@ for (let y = 0; y < size; y++)
                 );
         data.writeFloatBE(value, 4 * (y * size + x));
     }
-writeFileSync(
-    new URL('gaussian-pair.fits', import.meta.url),
-    Buffer.concat([header, data]),
-);
+// The second image has pixels of 1 x 0.5 arcsec.
+for (const [name, cdelt2] of [
+    ['gaussian-pair.fits', 2.777777777778e-4],
+    ['gaussian-pair-wide-pixels.fits', 1.388888888889e-4],
+])
+    writeFileSync(
+        new URL(name, import.meta.url),
+        Buffer.concat([headerWith(cdelt2), data]),
+    );
