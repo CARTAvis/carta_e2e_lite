@@ -1,6 +1,6 @@
 # Histogram test plan
 
-**Source:** [`tests/Histogram.spec.ts`](../tests/Histogram.spec.ts) · **Cases:** 4
+**Source:** [`tests/Histogram.spec.ts`](../tests/Histogram.spec.ts) · **Cases:** 5 (1 expected failure)
 
 Channel-dependent histogram and pixel-bound validation.
 
@@ -17,7 +17,7 @@ Channel-dependent histogram and pixel-bound validation.
 
 | Test (source line)                                                                                   | Action                                                                                                          | Expected result                                                                                                                                         |
 | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [histogram widget follows the image channel](../tests/Histogram.spec.ts#L5)                          | Open histogram on cube.fits, jump from channel 0 to 4, then set invalid and valid fixed pixel bounds and reset. | Bin counts and graph change with channel; viewer/profiler follow; equal bounds disable generation, valid bounds crop counts, reset restores all pixels. |
+| [histogram widget follows the image channel](../tests/Histogram.spec.ts#L11)                         | Open histogram on cube.fits, jump from channel 0 to 4, then set invalid and valid fixed pixel bounds and reset. | Bin counts and graph change with channel; viewer/profiler follow; equal bounds disable generation, valid bounds crop counts, reset restores all pixels. |
 | [histogram mean/RMS markers render vertically, export, refresh and hide](../tests/Histogram.spec.ts) | Toggle markers, export PNG, zoom away, change channel and hide markers.                                         | Mean and RMS pixels agree between screen/export; zoom excludes them; refreshed markers reappear and disabling removes them.                             |
 | [histogram exports zero-centered and single selected bins](../tests/Histogram.spec.ts)               | Set zero-centered bins, export TSV, then select exactly the first bin.                                          | All 16 unique centers export, including zero, with the counts 0 and 239 of the first two bins; selecting one bin exports exactly that one point.        |
 
@@ -34,6 +34,12 @@ Channel-dependent histogram and pixel-bound validation.
 | Case              | Interaction                                         | Expected result                                                          |
 | ----------------- | --------------------------------------------------- | ------------------------------------------------------------------------ |
 | Log scale below 1 | Zoom the count axis to 0.05–0.9 and then 0.51–0.59. | The first range shows 0.1 and 0.2. The narrower range shows both bounds. |
+
+## Regression checks
+
+| Case                      | Action                                                                                                                                                        | Expected result and known behavior                                                                                                                                                                                                                              |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Manual bins after restore | On `cube.fits`, change 16 automatic bins to 15 manual bins. Save and open in a fresh session. Delay histogram data until widget creation, then open settings. | The saved count is 15 and the slider should show 15. [#3257](https://github.com/CARTAvis/carta-frontend/issues/3257) is an expected failure. `HistogramWidgetStore.ts:416` initializes the maximum to NaN before data arrives and Blueprint rejects the slider. |
 
 ## Run
 

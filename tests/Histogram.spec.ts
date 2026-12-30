@@ -1,6 +1,12 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '../fixtures';
 import { LayoutName, PlaywrightDevPage } from '../utilities';
+import {
+    WorkspaceDatabase,
+    save,
+    openWorkspace,
+    PreferenceStore,
+} from './helpers/workspace';
 
 test('Histogram widget follows the image channel', async ({
     page,
@@ -457,4 +463,100 @@ test('Histogram with a log scale has ticks when it is zoomed in below 1', async 
     await expect
         .poll(() => labels.jsonValue())
         .toEqual(expect.arrayContaining(['5.10e-1', '5.90e-1']));
+});
+
+test('Manual histogram bins survive opening settings after a fresh workspace restore', async ({
+    page,
+    baseURL,
+}, info) => {
+    test.setTimeout(60000);
+    const database = new WorkspaceDatabase();
+    await database.install(page);
+    await new PreferenceStore().install(page);
+    // Delay REGION_HISTOGRAM_DATA until the saved widget has been created.
+    const histogramData = 23;
+    let hold = false;
+    const delayed: Array<() => void> = [];
+    await page.routeWebSocket(
+        new RegExp('localhost:' + new URL(baseURL!).port + '/'),
+        (ws) => {
+            const backend = ws.connectToServer();
+            backend.onMessage((data) => {
+                if (
+                    hold &&
+                    Buffer.isBuffer(data) &&
+                    data.length >= 8 &&
+                    data.readUInt16LE(0) === histogramData
+                )
+                    delayed.push(() => ws.send(data));
+                else ws.send(data);
+            });
+        },
+    );
+    const { carta, plot } = await openRegressionHistogram(page);
+    const settings = page.getByTestId('histogram-0-header-settings-button');
+    await settings.click();
+    const panel = page.locator('.histogram-settings-panel');
+    await panel
+        .locator('.bp6-form-group')
+        .filter({ hasText: 'Auto bins' })
+        .locator('.bp6-control-indicator')
+        .click();
+    const bins = panel.getByRole('slider');
+    await expect(bins).toHaveAttribute('aria-valuenow', '16');
+    await bins.press('ArrowLeft');
+    await expect(bins).toHaveAttribute('aria-valuenow', '15');
+    await carta.closeWidget('histogram-0-floating-settings');
+    await save(page, database);
+
+    hold = true;
+    const releaseAfterCreation = async () => {
+        await expect.poll(() => delayed.length).toBeGreaterThan(0);
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () =>
+                        (window as any).app?.widgetsStore.histogramWidgets.size,
+                ),
+            )
+            .toBe(1);
+        hold = false;
+        delayed.forEach((send) => send());
+    };
+    const [recoveries] = await Promise.all([
+        openWorkspace(page, 'roundtrip', { checkSave: false }),
+        releaseAfterCreation(),
+    ]);
+    expect(recoveries).toBe(0);
+    await expect(plot).toBeVisible();
+    await expect
+        .poll(() =>
+            page.evaluate(
+                () =>
+                    (window as any).app.widgetsStore.histogramWidgets.get(
+                        'histogram-0',
+                    ).currentNumBins,
+            ),
+        )
+        .toBe(15);
+    await info.attach('restored-histogram.png', {
+        body: await plot.screenshot(),
+        contentType: 'image/png',
+    });
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await settings.click();
+    await expect
+        .poll(async () => errors.length > 0 || (await bins.isVisible()))
+        .toBe(true);
+    // carta-frontend#3257, HistogramWidgetStore.ts:416 initializes the slider
+    // maximum before histogram data arrives. Remove when the slider recovers.
+    if (errors.length)
+        expect(errors).toEqual([
+            '[Blueprint] <Slider> max prop must be a finite number.',
+        ]);
+    if (!errors.length)
+        await expect(bins).toHaveAttribute('aria-valuenow', '15');
+    test.fail();
+    expect(errors).toEqual([]);
 });
