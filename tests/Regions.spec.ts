@@ -1380,6 +1380,14 @@ test.describe('Regions', () => {
                 await exportButton.click();
                 await expect(browser).toBeHidden();
                 await expect.poll(() => existsSync(file.path)).toBe(true);
+                if (file.type === 'CRTF') {
+                    const notice = page.locator('.bp6-toast').filter({
+                        hasText:
+                            'The file has a polyline. Only CARTA can read this shape in CRTF files.',
+                    });
+                    await notice.getByRole('button', { name: 'Close' }).click();
+                    await expect(notice).toBeHidden();
+                }
             }
             await page.getByTestId('region-list-0-header-title').click();
             const deleteAll = async () => {
