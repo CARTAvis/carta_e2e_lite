@@ -783,4 +783,44 @@ test.describe('Problems that users have reported', () => {
 
         await expect.poll(overlays).toEqual(each('colored'));
     });
+
+    test('No line without pixels is between the tiles of an image', async ({
+        page,
+    }) => {
+        // The tiles are 256 pixels wide.
+        write('large.fits', {}, [1100, 800, 0], () => 1);
+        await start(page, 'large.fits');
+        await run(page, (app) =>
+            app.preferenceStore.preferences.set('pixelGridVisible', false),
+        );
+        // At the zoom 4.2, the edge between two tiles is almost on a whole pixel of the screen for some centers.
+        for (const zoom of [2.1, 4.2])
+            for (const seventh of [2, 4, 9, 14]) {
+                await page.evaluate(
+                    ({ zoom, seventh }) => {
+                        const [frame] = (window as any).app.frames;
+                        frame.setZoom(zoom);
+                        frame.setCenter(512 + seventh / 7, 400, false);
+                    },
+                    { zoom, seventh },
+                );
+                await expect
+                    .poll(
+                        () =>
+                            page
+                                .locator('#raster-canvas')
+                                .evaluate((canvas: HTMLCanvasElement) => {
+                                    const { width, height } = canvas;
+                                    const { data } = canvas
+                                        .getContext('2d')!
+                                        .getImageData(0, height / 2, width, 1);
+                                    return data.filter(
+                                        (value, i) => i % 4 === 3 && !value,
+                                    ).length;
+                                }),
+                        { message: `zoom ${zoom}, center ${seventh}` },
+                    )
+                    .toBe(0);
+            }
+    });
 });
