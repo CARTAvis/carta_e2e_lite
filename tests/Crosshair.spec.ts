@@ -150,6 +150,8 @@ test.describe('Crosshair annotations', () => {
         await page
             .getByTestId(`region-dialog-point-shape-button-option-${CROSSHAIR}`)
             .click();
+        // The menu gives the focus back to its button when it closes.
+        await expect(shape).toBeFocused();
         const size = page.getByTestId('region-dialog-point-size-input');
         await expect(size).toHaveValue('80');
         await size.press('ArrowDown');
@@ -373,7 +375,9 @@ test('The analysis widgets do not ask for results of a selected annotation', asy
         }
         const askedForAnnotations = [...asked];
         // The widgets do follow a region.
-        regionSet.setFocusedRegion(regionSet.addRectangularRegion(center, 4, 4));
+        regionSet.setFocusedRegion(
+            regionSet.addRectangularRegion(center, 4, 4),
+        );
         await wait();
         return [askedForAnnotations, asked.length > askedForAnnotations.length];
     });

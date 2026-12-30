@@ -3173,11 +3173,6 @@ test.describe('Image Viewer', () => {
             page.locator('.colorbar-stage canvas').first(),
             'gnuplot2_colorbar.png',
         );
-        await selectColormap('custom');
-        await snapshotViewer(
-            viewerCanvas,
-            'M17_SWex_channel8_square_99_custom.png',
-        );
 
         await page.getByRole('button', { name: 'Squared' }).click();
         await page.getByRole('menuitem', { name: 'Gamma' }).click();

@@ -1304,11 +1304,6 @@ test.describe('Regions', () => {
         );
         await page.locator('#SpectralProfilerButton').click();
         await page.getByTestId('spectral-profiler-region-dropdown').click();
-        // RegionStore.isClosedRegion includes ANNTEXT, so the profiler currently offers it.
-        test.fail(
-            true,
-            'Text annotations leak into spectral region choices; the backend only accepts data regions',
-        );
         await expect(
             page.getByRole('menuitem', { name: 'Annotation 1', exact: true }),
         ).toHaveCount(0);
