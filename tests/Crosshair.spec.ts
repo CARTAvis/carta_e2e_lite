@@ -150,11 +150,16 @@ test.describe('Crosshair annotations', () => {
         await page
             .getByTestId(`region-dialog-point-shape-button-option-${CROSSHAIR}`)
             .click();
-        await expect(
-            page.getByTestId('region-dialog-point-size-input'),
-        ).toHaveValue('80');
+        const size = page.getByTestId('region-dialog-point-size-input');
+        await expect(size).toHaveValue('80');
+        await size.press('ArrowDown');
+        await expect(size).toHaveValue('75');
+        await size.press('ArrowUp');
+        await expect(size).toHaveValue('80');
         const gap = page.getByTestId('region-dialog-point-gap-input');
         await expect(gap).toHaveValue('33');
+        await gap.press('ArrowUp');
+        await expect(gap).toHaveValue('38');
         await gap.fill('50');
         await gap.press('Enter');
         const corner = page.getByTestId('region-dialog-point-corner-select');
