@@ -1552,8 +1552,8 @@ test.describe('Image Viewer', () => {
         await expect(page.getByRole('textbox', { name: 'Width' })).toBeEmpty();
 
         await settingsField(pan, /^Offset coordinates$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await pan.getByRole('combobox').selectOption('GALACTIC');
         const xCoordinates = page.getByRole('textbox', {
             name: 'X WCS coordinate',
@@ -1668,8 +1668,8 @@ test.describe('Image Viewer', () => {
           `);
 
         await settingsField(global, /^Enable multi-panel$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await expect(page.getByLabel('Global')).toMatchAriaSnapshot(`
             - tabpanel "Global":
               - text: Enable multi-panel
@@ -1720,8 +1720,8 @@ test.describe('Image Viewer', () => {
         );
 
         await settingsField(global, /^Enable multi-panel$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await settingsField(global, /^Multi-panel mode$/)
             .getByRole('combobox')
             .selectOption('fixed');
@@ -1823,8 +1823,8 @@ test.describe('Image Viewer', () => {
           `);
 
         await settingsField(title, /^Visible$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await expect(page.getByLabel('Title')).toMatchAriaSnapshot(`
           - text: Visible
           - checkbox [checked]
@@ -1846,8 +1846,8 @@ test.describe('Image Viewer', () => {
             'M17_SWex_viewer_settings_title_on.png',
         );
         await settingsField(title, /^Custom text$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await page
             .getByRole('textbox', { name: 'Enter title text' })
             .fill('I am Title');
@@ -1870,8 +1870,8 @@ test.describe('Image Viewer', () => {
         );
 
         await settingsField(title, /^Visible$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
 
         await page.getByRole('tab', { name: 'Ticks' }).click();
         await expect(page.getByLabel('Ticks')).toMatchAriaSnapshot(`
@@ -1899,15 +1899,15 @@ test.describe('Image Viewer', () => {
               - button "decrement"
           `);
         await settingsField(ticks, /^Draw on all edges$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await snapshotViewer(
             viewerCanvas,
             'M17_SWex_viewer_settings_ticks_all_edges_off.png',
         );
         await settingsField(ticks, /^Custom density$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await ticks
             .getByRole('spinbutton', { name: 'Density' })
             .nth(0)
@@ -1921,8 +1921,8 @@ test.describe('Image Viewer', () => {
             'M17_SWex_viewer_settings_ticks_custom_density.png',
         );
         await settingsField(ticks, /^Custom color$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await settingsField(ticks, /^Color$/)
             .getByRole('button')
             .click();
@@ -1984,13 +1984,13 @@ test.describe('Image Viewer', () => {
           `);
 
         await settingsField(grids, /^WCS grid$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await snapshotViewer(viewerCanvas, 'M17_SWex_viewer_settings_grid.png');
 
         await settingsField(grids, /^Custom color$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await settingsField(grids, /^Color$/)
             .getByRole('button')
             .click();
@@ -2015,8 +2015,8 @@ test.describe('Image Viewer', () => {
 
         await carta.setSystem('CARTESIAN');
         await settingsField(grids, /^Custom gap$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await grids.getByRole('spinbutton', { name: 'Gap' }).nth(0).fill('100');
         await grids.getByRole('spinbutton', { name: 'Gap' }).nth(1).fill('50');
         await snapshotViewer(
@@ -2025,11 +2025,11 @@ test.describe('Image Viewer', () => {
         );
 
         await settingsField(grids, /^WCS grid$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await settingsField(grids, /^Pixel grid$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await settingsField(grids, /^Pixel grid color$/)
             .getByRole('button')
             .click();
@@ -2074,8 +2074,8 @@ test.describe('Image Viewer', () => {
             - button "decrement"
           `);
         await settingsField(border, /^Custom color$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await settingsField(border, /^Color$/)
             .getByRole('button')
             .click();
@@ -2113,8 +2113,8 @@ test.describe('Image Viewer', () => {
 
         await carta.setLabelType('Interior');
         await settingsField(axes, /^Visible$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await expect(page.getByLabel('Axes')).toMatchAriaSnapshot(`
           - text: Visible
           - checkbox [checked]
@@ -2127,8 +2127,8 @@ test.describe('Image Viewer', () => {
             - button "decrement"
           `);
         await settingsField(axes, /^Custom color$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await settingsField(axes, /^Color$/)
             .getByRole('button')
             .click();
@@ -2186,15 +2186,15 @@ test.describe('Image Viewer', () => {
           `);
 
         await settingsField(numbers, /^Custom color$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await settingsField(numbers, /^Color$/)
             .getByRole('button')
             .click();
         await page.locator('li:nth-child(2) > .bp6-menu-item').click();
         await settingsField(numbers, /^Custom format$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await settingsField(numbers, /^Format \(X\)$/)
             .getByRole('combobox')
             .selectOption('d');
@@ -2251,8 +2251,8 @@ test.describe('Image Viewer', () => {
             .getByRole('checkbox')
             .click({ force: true });
         await settingsField(labels, /^Custom text$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await page
             .getByRole('textbox', { name: 'Enter label text' })
             .first()
@@ -2545,8 +2545,8 @@ test.describe('Image Viewer', () => {
           `);
 
         await settingsField(colorbar, /^Interactive$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await page
             .getByLabel('Colorbar')
             .getByRole('combobox')
@@ -2565,8 +2565,8 @@ test.describe('Image Viewer', () => {
         await page.getByRole('spinbutton', { name: 'Offset' }).fill('10');
         await page.getByRole('spinbutton', { name: 'Ticks density' }).fill('2');
         await settingsField(colorbar, /^Custom color$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await settingsField(colorbar, /^color$/)
             .getByRole('button')
             .click();
@@ -2588,18 +2588,18 @@ test.describe('Image Viewer', () => {
         await page.getByTestId('image-view-header-settings-button').click();
         await page.getByRole('tab', { name: 'Colorbar', exact: true }).click();
         await settingsField(colorbar, /^Label$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await settingsField(colorbar, /^Label custom text$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await page.getByRole('textbox', { name: 'Enter label text' }).click();
         await page
             .getByRole('textbox', { name: 'Enter label text' })
             .fill('LabelLabel');
         await settingsField(colorbar, /^Label custom color$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await settingsField(colorbar, /^Label color$/)
             .getByRole('button')
             .click();
@@ -2622,8 +2622,8 @@ test.describe('Image Viewer', () => {
             .getByRole('combobox')
             .selectOption('0');
         await settingsField(colorbar, /^Numbers custom precision$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         const colorbarPrecision = page
             .getByLabel('Colorbar')
             .locator('.bp6-form-group')
@@ -2635,8 +2635,8 @@ test.describe('Image Viewer', () => {
             '2',
         );
         await settingsField(colorbar, /^Numbers custom color$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await settingsField(colorbar, /^Numbers color$/)
             .getByRole('button')
             .click();
@@ -2651,8 +2651,8 @@ test.describe('Image Viewer', () => {
         await page.getByTestId('image-view-header-settings-button').click();
         await page.getByRole('tab', { name: 'Colorbar', exact: true }).click();
         await settingsField(colorbar, /^Numbers$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await expect(page.getByText('Numbers rotation -90090Open'))
             .toMatchAriaSnapshot(`
           - text: Numbers rotation
@@ -2761,8 +2761,8 @@ test.describe('Image Viewer', () => {
         await snapshotViewer(viewerCanvas, 'M17_SWex_viewer_settings_beam.png');
 
         await settingsField(beam, /^Visible$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await expect(
             settingsField(beam, /^Visible$/).getByRole('checkbox'),
         ).not.toBeChecked();
@@ -3145,8 +3145,8 @@ test.describe('Image Viewer', () => {
             'M17_SWex_channel8_square_root_99.png',
         );
         await settingsField(renderConfigContent, /^Invert colormap$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+            .locator('.bp6-control-indicator')
+            .click();
         await snapshotViewer(
             viewerCanvas,
             'M17_SWex_channel8_square_root_99_invert.png',
