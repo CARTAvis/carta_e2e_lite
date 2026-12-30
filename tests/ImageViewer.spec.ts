@@ -2870,7 +2870,9 @@ test.describe('Image Viewer', () => {
         const autoArcsec =
             [5, 2, 1].map((step) => step * power).find((v) => v <= maxArcsec) ??
             power;
-        await expect(lengthHelper).toHaveText(`Now ${autoArcsec}".`);
+        await expect(lengthHelper).toHaveText(
+            `Now ${autoArcsec}". Uses the pixel scale at the reference pixel of the image.`,
+        );
         await expectBarWidth(autoArcsec);
         expect((await barExtent()).width).toBeLessThan(
             autoArcsec * pixelsPerArcsec + 2 + 2,
@@ -2911,7 +2913,9 @@ test.describe('Image Viewer', () => {
         );
         await distance.fill('1000');
         await distance.press('Tab');
-        await expect(lengthHelper).toHaveCount(0);
+        await expect(lengthHelper).toHaveText(
+            'Uses the pixel scale at the reference pixel of the image.',
+        );
         await expectBarWidth(5);
         expect((await barExtent()).width).toBeLessThan(5 * pixelsPerArcsec + 4);
 
