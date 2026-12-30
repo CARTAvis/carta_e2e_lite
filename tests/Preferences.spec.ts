@@ -2185,7 +2185,7 @@ preferencesTest(
             .click({ force: true });
         await expect.poll(reds).toEqual(invertedGrays);
         await dropdown.click();
-        await popover.getByText('Add current to favorites').click();
+        await popover.getByText('Add to favorites').click();
         await expect
             .poll(() => saved.favoriteColormaps)
             .toEqual([
