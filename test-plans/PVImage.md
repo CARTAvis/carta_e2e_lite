@@ -1,6 +1,6 @@
 # PVImage test plan
 
-**Source:** [`tests/PVImage.spec.ts`](../tests/PVImage.spec.ts) · **Cases:** 28
+**Source:** [`tests/PVImage.spec.ts`](../tests/PVImage.spec.ts) · **Cases:** 29
 
 PV generator validation, output, preview and cancellation.
 
@@ -43,6 +43,7 @@ PV generator validation, output, preview and cancellation.
 | Generate a preview within a rectangle region                    | Select a line cut and rectangle preview region.                                                                                                                                                                                                                     | Preview remains eligible and renders.                                                                                                                                                                                                                                                          |
 | Generate a full PV image while preview remains open             | Generate a full image with preview active.                                                                                                                                                                                                                          | A full PV frame appears and preview remains open.                                                                                                                                                                                                                                              |
 | PV preview renders all slices without repeating adjacent pixels | Open un-downsampled PV previews of `HD163296_13CO_2-1_subimage.fits` (110 channels) and `M17_SWex.fits` (25 channels, default `115x25` and transposed `25x115`), apply linear grayscale, and compare every finite rendered canvas pixel with `previewPVRasterData`. | The expected dimensions are present, every pixel center is on the canvas, all three color channels of each finite sample match the expected grayscale value within 3 levels with full opacity, and no row or column whose underlying data differs from its neighbor renders identically to it. |
+| Image and preview are drawn when the color maps load after them | Hold the color map picture back, open the cube and start a preview, then let the picture load.                                                                                                                                                                      | Both rasters are blank before it loads and drawn after it, without a zoom ([carta-frontend #2294](https://github.com/CARTAvis/carta-frontend/issues/2294)).                                                                                                                                    |
 
 ## Run
 
