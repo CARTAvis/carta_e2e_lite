@@ -653,4 +653,51 @@ test.describe('Problems that users have reported', () => {
         await page.getByTestId('animator-play-stop-button').click();
         for (const button of buttons) await expect(button).toBeEnabled();
     });
+
+    test('The value at the cursor follows the channel while a region with an area is selected', async ({
+        page,
+    }) => {
+        await start(page, 'cube.fits');
+        const cursor = () =>
+            run(page, ({ activeFrame }) => ({
+                channel: activeFrame.cursorValue.channel,
+                isCurrent: activeFrame.isCursorValueCurrent,
+            }));
+        await expect.poll(cursor).toEqual({ channel: 0, isCurrent: true });
+        await run(page, ({ activeFrame }) => {
+            const region = activeFrame.regionSet.addEllipticalRegion(
+                { x: 30, y: 30 },
+                { x: 10, y: 5 },
+            );
+            activeFrame.regionSet.setFocusedRegion(region);
+        });
+        await run(page, ({ activeFrame }) =>
+            activeFrame.setChannels(1, activeFrame.requiredStokes, true),
+        );
+        await expect.poll(cursor).toEqual({ channel: 1, isCurrent: true });
+    });
+
+    test('A notice tells the user which stored preference a script changes', async ({
+        page,
+    }) => {
+        await start(page, 'image.fits');
+        const notice = page.getByText('A script changed your preferences.');
+        await run(page, (app) =>
+            app.scripting.setPreference('regionLineWidth', 5, {
+                isSessionOnly: true,
+            }),
+        );
+        await run(page, (app) =>
+            app.scripting.resetPreferences(['regionLineWidth'], {
+                isSessionOnly: true,
+            }),
+        );
+        await expect(notice).toHaveCount(0);
+        await run(page, (app) =>
+            app.scripting.setPreference('regionLineWidth', 4),
+        );
+        await expect(notice).toHaveText(
+            /Region: line width, from [\d.]+ to 4$/,
+        );
+    });
 });
