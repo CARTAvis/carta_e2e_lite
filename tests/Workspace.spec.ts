@@ -7323,10 +7323,8 @@ blend.addSelectedFrame(app.frames[1]);
             await expect
                 .poll(() => centreRgb(page, maximum), { timeout: 30_000 })
                 .toEqual(value);
-            // Only the moment settings of the spectral profiler named the deleted region.
-            expect(await workspaceWarnings(page)).toEqual([
-                'Could not fully restore the widget spectral-profiler-0: the region that its moments were made from was not restored, so the moments are made from the whole image',
-            ]);
+            // The moment settings of the spectral profiler went back to the active region when the region was deleted.
+            expect(await workspaceWarnings(page)).toEqual([]);
         });
 
         test('Skips making moment images again and restores the rest', async ({
