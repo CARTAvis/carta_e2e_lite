@@ -1948,3 +1948,45 @@ preferencesTest(
         await expect(message).not.toContainText('beta');
     },
 );
+
+preferencesTest(
+    'The new functions of a version are offered once, and stay in the Help menu',
+    async ({ page, saved }) => {
+        Object.assign(saved, {
+            telemetryMode: 'none',
+            telemetryConsentShown: true,
+            checkNewRelease: false,
+            seenVersion: '6.0.1',
+        });
+        const button = page.getByTestId('whats-new');
+        await page.goto('/');
+        await expect(button).toBeVisible();
+        await expect(
+            button.getByRole('button', { name: "What's new", exact: true }),
+        ).toHaveAttribute('href', 'https://cartavis.org');
+
+        const other = await page.context().newPage();
+        await other.goto('/');
+        await expect(other.getByTestId('whats-new')).toBeVisible();
+        await button.getByRole('button', { name: "Close what's new" }).click();
+        await expect(button).toBeHidden();
+        await expect(other.getByTestId('whats-new')).toBeHidden();
+        await other.close();
+        const version = await page.evaluate(
+            () => (window as any).app.preferenceStore.seenVersion,
+        );
+        expect(version).not.toBe('6.0.1');
+        await expect.poll(() => saved.seenVersion).toBe(version);
+
+        await page.reload();
+        await expect(page.locator('.root-menu')).toBeVisible();
+        await page.waitForFunction(
+            () => (window as any).app.whatsNewStore?.isStarted,
+        );
+        await expect(button).toBeHidden();
+        await page.locator('.root-menu').getByText('Help').click();
+        await expect(
+            page.getByRole('menuitem', { name: "What's New" }),
+        ).toHaveAttribute('href', 'https://cartavis.org');
+    },
+);
