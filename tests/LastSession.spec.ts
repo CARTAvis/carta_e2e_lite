@@ -230,4 +230,139 @@ test.describe('The last session', () => {
         await page.getByRole('menuitem', { name: 'Recently Closed' }).hover();
         await expect(page.getByText('No closed sessions')).toBeVisible();
     });
+
+    test.describe('With a sign-in', () => {
+        let user = '';
+
+        /** Signs in as the user, as with the token of carta-controller. The server of the tests takes any token. */
+        const tokenOf = (username: string) =>
+            [{ alg: 'none' }, { username }]
+                .map((part) =>
+                    Buffer.from(JSON.stringify(part)).toString('base64url'),
+                )
+                .join('.') + '.';
+
+        test.beforeEach(async ({ context }) => {
+            user = 'ann';
+            await context.route('**/config', async (route) => {
+                const json = await (await route.fetch()).json();
+                await route.fulfill({
+                    json: {
+                        ...json,
+                        tokenRefreshAddress: '/api/auth/refresh',
+                        logoutAddress: '/signed-out',
+                    },
+                });
+            });
+            await context.route('**/api/auth/refresh', (route) =>
+                route.fulfill({
+                    json: { access_token: tokenOf(user), expires_in: 3600 },
+                }),
+            );
+            // The answer takes a while, as over a network. The page still runs then.
+            await context.route('**/signed-out', async (route) => {
+                await new Promise((resolve) => setTimeout(resolve, 6000));
+                await route.fulfill({
+                    contentType: 'text/html',
+                    body: 'Signed out',
+                });
+            });
+        });
+
+        /** The owners of all copies in the browser, also of those that CARTA does not show */
+        const owners = (page: Page): Promise<string[]> =>
+            page.evaluate(
+                () =>
+                    new Promise((resolve) => {
+                        const request = indexedDB.open('carta-sessions');
+                        request.onsuccess = () => {
+                            const all = request.result
+                                .transaction('sessions')
+                                .objectStore('sessions')
+                                .getAll();
+                            all.onsuccess = () => {
+                                resolve(all.result.map((s) => s.owner));
+                                request.result.close();
+                            };
+                        };
+                    }),
+            );
+
+        async function expectNoSessions(page: Page) {
+            await expect
+                .poll(() =>
+                    page.evaluate(
+                        () =>
+                            (window as any).app?.lastSessionStore?.isKeeping ??
+                            false,
+                    ),
+                )
+                .toBe(true);
+            await expect(dialog(page)).toBeHidden();
+            await page.evaluate(() =>
+                (window as any).app.fileBrowserStore.hideFileBrowser(),
+            );
+            await page.getByText('File', { exact: true }).first().click();
+            await page
+                .getByRole('menuitem', { name: 'Recently Closed' })
+                .hover();
+            // The list comes a moment after the menu opens.
+            await page.waitForTimeout(1000);
+            await expect(page.getByText('No closed sessions')).toBeVisible();
+        }
+
+        test('A sign-out removes the sessions of the user from the browser', async ({
+            page,
+            context,
+        }) => {
+            await makeSession(page, 'cube.fits', 2);
+            const address = page.url();
+            // Another tab of the same user stays open.
+            const tab = await openWindow(context, address);
+            await makeSession(tab, 'single.fits', 0);
+            expect(await owners(page)).toEqual(['ann', 'ann']);
+            await page.bringToFront();
+            // A change that has no copy yet
+            await page.evaluate(() =>
+                (window as any).app.activeFrame.setChannel(1),
+            );
+            page.on('dialog', (leave) => leave.accept());
+            await page.getByText('File', { exact: true }).first().click();
+            await page.getByRole('menuitem', { name: 'Server' }).hover();
+            await page.getByRole('menuitem', { name: 'Logout' }).click();
+            await tab.evaluate(() =>
+                (window as any).app.activeFrame.regionSet.addPointRegion({
+                    x: 3,
+                    y: 3,
+                }),
+            );
+            await page.waitForURL('**/signed-out');
+            await page.waitForTimeout(1000);
+            expect(await owners(page)).toEqual([]);
+            await tab.close();
+            expect(await owners(page)).toEqual([]);
+
+            user = 'bob';
+            await expectNoSessions(await openWindow(context, address));
+        });
+
+        test('Another user does not see the sessions of a user who did not sign out', async ({
+            page,
+            context,
+        }) => {
+            await makeSession(page, 'cube.fits', 2);
+            const address = page.url();
+            await page.close();
+
+            user = 'bob';
+            const other = await openWindow(context, address);
+            await expectNoSessions(other);
+            expect(await owners(other)).toEqual(['ann']);
+            await other.close();
+
+            user = 'ann';
+            const again = await openWindow(context, address);
+            await expect(dialog(again)).toContainText('cube.fits');
+        });
+    });
 });
