@@ -102,8 +102,10 @@ test('The clip range follows a region, until the region is deleted', async ({
     await page.getByTestId('clip-button-100').click();
     await expectClip(page, null, LINEAR, -1, 100);
 
-    const select = page.getByTestId('clip-region-select');
-    await select.selectOption({ label: 'Noise' });
+    const select = page.getByTestId('clip-region-dropdown');
+    await select.click();
+    await page.getByRole('menuitem', { name: 'Noise' }).click();
+    await expect(select).toHaveText('Noise');
     await expectClip(page, null, LINEAR, -1, 1);
     await expect(page.getByTestId('histogram-mode-dropdown')).toBeDisabled();
 
@@ -143,6 +145,6 @@ test('The clip range follows a region, until the region is deleted', async ({
             ),
         );
     });
-    await expect(select).toHaveValue('-1');
+    await expect(select).toHaveText('Image');
     await expectClip(page, null, LINEAR, -1, 1);
 });
