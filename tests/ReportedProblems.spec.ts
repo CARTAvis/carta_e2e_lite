@@ -700,4 +700,87 @@ test.describe('Problems that users have reported', () => {
             /Region: line width, from [\d.]+ to 4$/,
         );
     });
+
+    test('Overlays get their colors when the color maps load after them', async ({
+        page,
+    }) => {
+        // Holds the picture of the color maps back.
+        await page.addInitScript(() => {
+            const held: (() => void)[] = [];
+            (window as any).loadColorMaps = () =>
+                held.forEach((load) => load());
+            const src = Object.getOwnPropertyDescriptor(
+                HTMLImageElement.prototype,
+                'src',
+            )!;
+            Object.defineProperty(HTMLImageElement.prototype, 'src', {
+                ...src,
+                set(url: string) {
+                    const load = () => src.set!.call(this, url);
+                    if (url.includes('allmaps')) held.push(load);
+                    else load();
+                },
+            });
+        });
+        writeFileSync(
+            path.join(folder, 'sources.vot'),
+            `<?xml version="1.0"?>
+<VOTABLE version="1.4" xmlns="http://www.ivoa.net/xml/VOTable/v1.3"><RESOURCE>
+<COOSYS ID="sky" system="ICRS"/><TABLE>
+<FIELD name="RA" datatype="double" unit="deg" ucd="pos.eq.ra;meta.main" ref="sky"/>
+<FIELD name="Dec" datatype="double" unit="deg" ucd="pos.eq.dec;meta.main" ref="sky"/>
+<FIELD name="Flux" datatype="double" unit="Jy"/>
+<DATA><TABLEDATA>
+<TR><TD>150</TD><TD>40</TD><TD>1</TD></TR>
+<TR><TD>150.002</TD><TD>40.002</TD><TD>2</TD></TR>
+<TR><TD>149.998</TD><TD>39.998</TD><TD>3</TD></TR>
+</TABLEDATA></DATA></TABLE></RESOURCE></VOTABLE>`,
+        );
+        await start(page, 'image.fits');
+        await page.evaluate(async (folder) => {
+            const { app } = window as any;
+            const { activeFrame: frame, catalogStore } = app;
+            frame.contourConfig.setContourConfiguration([0.8, 1.5, 2.2], 0, 1);
+            frame.contourConfig.setColormapEnabled(true);
+            frame.applyContours();
+            frame.vectorOverlayConfig.setColormapEnabled(true);
+            frame.applyVectorOverlay();
+            const id = await app.appendCatalog(folder, 'sources.vot', 50);
+            const display = catalogStore.getCatalogDisplayStore(id);
+            display.setCatalogShape(2);
+            display.setColorMapColumn('Flux');
+            await catalogStore.plotImageOverlay(id);
+        }, inBrowser());
+        /** Whether each overlay is drawn, and in color. */
+        const overlays = () =>
+            page.evaluate(() =>
+                ['contour', 'vector-overlay', 'catalog'].map((name) => {
+                    const canvas = document.querySelector<HTMLCanvasElement>(
+                        `#${name}-canvas`,
+                    );
+                    if (!canvas?.width) return `${name}: nothing`;
+                    const { data } = canvas
+                        .getContext('2d')!
+                        .getImageData(0, 0, canvas.width, canvas.height);
+                    let drawn = 0;
+                    let colored = 0;
+                    for (let i = 0; i < data.length; i += 4) {
+                        const rgb = data.slice(i, i + 3);
+                        if (data[i + 3]) drawn++;
+                        if (Math.max(...rgb) - Math.min(...rgb) > 50) colored++;
+                    }
+                    return `${name}: ${colored ? 'colored' : drawn ? 'black' : 'nothing'}`;
+                }),
+            );
+        const each = (look: string) =>
+            ['contour', 'vector-overlay', 'catalog'].map(
+                (name) => `${name}: ${look}`,
+            );
+        await page.mouse.move(0, 0);
+        await expect.poll(overlays).toEqual(each('black'));
+
+        await page.evaluate(() => (window as any).loadColorMaps());
+
+        await expect.poll(overlays).toEqual(each('colored'));
+    });
 });

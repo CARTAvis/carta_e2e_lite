@@ -1843,4 +1843,56 @@ test.describe('PV Preview', () => {
         );
         await verifyPreviewPixels(25, 115, 'M17_SWex 25ch transposed');
     });
+
+    test('Image and preview are drawn when the color maps load after them', async ({
+        page,
+    }) => {
+        // carta-frontend #2294: nothing drew them again until the next zoom.
+        // The page waits for requests that start with it, so hold the image elements back.
+        await page.addInitScript(() => {
+            const held: (() => void)[] = [];
+            (window as any).loadColorMaps = () =>
+                held.forEach((load) => load());
+            const src = Object.getOwnPropertyDescriptor(
+                HTMLImageElement.prototype,
+                'src',
+            )!;
+            Object.defineProperty(HTMLImageElement.prototype, 'src', {
+                ...src,
+                set(url: string) {
+                    const load = () => src.set!.call(this, url);
+                    if (url.includes('allmaps')) held.push(load);
+                    else load();
+                },
+            });
+        });
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('HD163296_13CO_2-1_subimage.fits');
+        await createLineAndOpenGenerator(page);
+        await previewButton(page).click();
+        await expect(previewWidget(page)).toBeVisible();
+        const rasters = page.locator('#raster-canvas');
+        await expect(rasters).toHaveCount(2);
+        const drawnRasters = () =>
+            rasters.evaluateAll(
+                (canvases) =>
+                    (canvases as HTMLCanvasElement[]).filter((canvas) => {
+                        const { width, height } = canvas;
+                        return canvas
+                            .getContext('2d')!
+                            .getImageData(0, 0, width, height)
+                            .data.some((value) => value > 0);
+                    }).length,
+            );
+        await page.mouse.move(0, 0);
+        await waitForPaint(page);
+        // Let the last tiles and the preview data arrive
+        await page.waitForTimeout(1000);
+        expect(await drawnRasters()).toBe(0);
+
+        await page.evaluate(() => (window as any).loadColorMaps());
+
+        await expect.poll(drawnRasters).toBe(2);
+    });
 });
