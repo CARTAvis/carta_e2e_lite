@@ -1990,3 +1990,62 @@ preferencesTest(
         ).toHaveAttribute('href', 'https://cartavis.org');
     },
 );
+
+preferencesTest(
+    'An update of the desktop app is offered at the top right and in the Help menu, also in a narrow window',
+    async ({ page, saved }) => {
+        Object.assign(saved, {
+            telemetryMode: 'none',
+            telemetryConsentShown: true,
+            seenVersion: '6.0.1',
+        });
+        // The desktop app gives these functions to the page.
+        await page.addInitScript(() => {
+            const calls: string[] = [];
+            let tell: (update: object) => void = () => {};
+            Object.assign(window, {
+                updateCalls: calls,
+                cartaUpdates: {
+                    onChange: (listener: typeof tell) => {
+                        tell = listener;
+                        tell({ version: '99.0.0', isDismissed: false });
+                    },
+                    install: () => calls.push('install'),
+                    dismiss: () => {
+                        calls.push('dismiss');
+                        tell({ version: '99.0.0', isDismissed: true });
+                    },
+                },
+            });
+        });
+        const calls = () => page.evaluate(() => (window as any).updateCalls);
+        const button = page.getByTestId('desktop-update');
+        const whatsNew = page.getByTestId('whats-new');
+        await page.setViewportSize({ width: 1600, height: 800 });
+        await page.goto('/');
+        await expect(button).toContainText('Update to 99.0.0');
+        await expect(whatsNew).toBeHidden();
+
+        await page.setViewportSize({ width: 900, height: 800 });
+        await expect(button.getByText('Update to 99.0.0')).toBeHidden();
+        for (const item of [button, page.locator('.connectivity-icon')]) {
+            await expect(item).toBeInViewport({ ratio: 1 });
+        }
+        // The last tool is still in reach.
+        const lastTool = page.getByTestId('online-data-query-dialog-button');
+        await lastTool.scrollIntoViewIfNeeded();
+        await expect(lastTool).toBeInViewport({ ratio: 1 });
+
+        await button.getByRole('button', { name: 'Update to 99.0.0' }).click();
+        expect(await calls()).toEqual(['install']);
+        await button.getByRole('button', { name: 'Close the update' }).click();
+        await expect(
+            page.getByText('You can update later from the Help menu.'),
+        ).toBeVisible();
+        await expect(button).toBeHidden();
+        await expect(whatsNew).toBeVisible();
+        await page.locator('.root-menu').getByText('Help').click();
+        await page.getByRole('menuitem', { name: 'Update to 99.0.0' }).click();
+        expect(await calls()).toEqual(['install', 'dismiss', 'install']);
+    },
+);
