@@ -83,6 +83,7 @@ const testGroups = [
         testMatch: [
             '**/ChannelMap.spec.ts',
             '**/ScaleBar.spec.ts',
+            '**/Beam.spec.ts',
             '**/ChannelMapLines.spec.ts',
             '**/ImageAxes.spec.ts',
             '**/LightCurve.spec.ts',
