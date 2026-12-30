@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Produced with astropy.io.votable version 8.0.3
+     http://www.astropy.org/ -->
+<VOTABLE version="1.4" xmlns="http://www.ivoa.net/xml/VOTable/v1.3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/VOTable-1.4.xsd">
+ <RESOURCE type="results">
+  <TABLE>
+   <FIELD ID="name" arraysize="1" datatype="unicodeChar" name="name"/>
+   <FIELD ID="ra" datatype="double" name="ra" unit="deg"/>
+   <FIELD ID="dec" datatype="double" name="dec" unit="deg"/>
+   <FIELD ID="count" datatype="long" name="count"/>
+   <FIELD ID="flux" datatype="double" name="flux" unit="mJy">
+    <DESCRIPTION>
+     Flux density
+    </DESCRIPTION>
+   </FIELD>
+   <DATA>
+    <TABLEDATA>
+     <TR>
+      <TD>A</TD>
+      <TD>180.001</TD>
+      <TD>-30.002</TD>
+      <TD>3</TD>
+      <TD>1.5</TD>
+     </TR>
+     <TR>
+      <TD>B</TD>
+      <TD>180.002</TD>
+      <TD>-29.999</TD>
+      <TD>-5</TD>
+      <TD>2.5</TD>
+     </TR>
+     <TR>
+      <TD/>
+      <TD>180</TD>
+      <TD>-30</TD>
+      <TD/>
+      <TD/>
+     </TR>
+     <TR>
+      <TD>D</TD>
+      <TD>179.999</TD>
+      <TD>-29.998</TD>
+      <TD>7</TD>
+      <TD>4.5</TD>
+     </TR>
+     <TR>
+      <TD>E</TD>
+      <TD>179.998</TD>
+      <TD>-30.001</TD>
+      <TD>11</TD>
+      <TD>0.25</TD>
+     </TR>
+    </TABLEDATA>
+   </DATA>
+  </TABLE>
+ </RESOURCE>
+</VOTABLE>

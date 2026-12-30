@@ -1,0 +1,9 @@
+|name|     ra|    dec|count|  flux|
+|char| double| double| long|double|
+|    |    deg|    deg|     |   mJy|
+|null|   null|   null| null|  null|
+    A 180.001 -30.002     3    1.5 
+    B 180.002 -29.999    -5    2.5 
+ null   180.0   -30.0  null   null 
+    D 179.999 -29.998     7    4.5 
+    E 179.998 -30.001    11   0.25 

@@ -14,6 +14,7 @@ const testGroups = [
             '**/AnalysisWidgets.spec.ts',
             '**/Catalog.spec.ts',
             '**/CatalogSave.spec.ts',
+            '**/CatalogFormats.spec.ts',
             '**/ClipRules.spec.ts',
             '**/Mask.spec.ts',
             '**/NumberFormat.spec.ts',

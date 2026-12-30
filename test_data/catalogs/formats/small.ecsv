@@ -1,0 +1,15 @@
+# %ECSV 1.0
+# ---
+# datatype:
+# - {name: name, datatype: string}
+# - {name: ra, unit: deg, datatype: float64}
+# - {name: dec, unit: deg, datatype: float64}
+# - {name: count, datatype: int64}
+# - {name: flux, unit: mJy, datatype: float64, description: Flux density}
+# schema: astropy-2.0
+name ra dec count flux
+A 180.001 -30.002 3 1.5
+B 180.002 -29.999 -5 2.5
+"" 180.0 -30.0 "" ""
+D 179.999 -29.998 7 4.5
+E 179.998 -30.001 11 0.25
