@@ -3341,3 +3341,58 @@ for (const mode of ['Steps', 'Lines']) {
         });
     });
 }
+
+test('Point profiles display separate Q and U values for the same region', async ({
+    page,
+}, info) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('stokes-varying.fits');
+    await carta.applyLayout(LayoutName.CubeView);
+    const id = await page.evaluate(async () => {
+        const frame = (window as any).app.activeFrame;
+        const region = await frame.regionSet.addRegionAsync(0, [
+            { x: 8, y: 8 },
+        ]);
+        frame.regionSet.setFocusedRegion(region);
+        return region.regionId;
+    });
+    for (const [i, stokes] of ['Q', 'U'].entries()) {
+        const widget = page.getByTestId('spatial-profiler-' + i + '-content');
+        await widget.getByTestId('region-dropdown').selectOption(String(id));
+        await widget.getByTestId('polarization-dropdown').selectOption(stokes);
+    }
+    await page.mouse.move(0, 0);
+    await waitForSpatialProfile(page, 'Qx', id);
+    await waitForSpatialProfile(page, 'Uy', id);
+    await waitForPaint(page);
+    // Channel 0 at (8,8) has I=1+8/16, Q=2I, U=3I. Both traces
+    // already contain the right sample even when the readouts disagree.
+    const samples = await page.evaluate((id) => {
+        const app = (window as any).app;
+        const profile = app.spatialProfiles.get(
+            `${app.activeFrame.frameInfo.fileId}-${id}`,
+        );
+        return ['Qx', 'Uy'].map((key) => profile.getProfile(key).values[8]);
+    }, id);
+    expect(samples).toEqual([3, 4.5]);
+    const labels = [];
+    for (const [i, axis] of ['x', 'y'].entries()) {
+        const label = page.getByTestId(axis + '-profiler-info').locator('pre');
+        await expect(label).toContainText('Image: 8 px');
+        const match = (await label.innerText()).match(/8 px, ([^,)]+)/);
+        expect(match).not.toBeNull();
+        labels.push(Number(match![1]));
+        await info.attach(axis + '.png', {
+            body: await page
+                .getByTestId('spatial-profiler-' + i + '-content')
+                .screenshot(),
+            contentType: 'image/png',
+        });
+    }
+    // carta-frontend#3265, SpatialProfileStore.ts:30 stores one value for
+    // both polarizations. Remove when each readout uses its own sample.
+    expect([[3, 3], [4.5, 4.5], samples]).toContainEqual(labels);
+    test.fail();
+    expect(labels).toEqual(samples);
+});

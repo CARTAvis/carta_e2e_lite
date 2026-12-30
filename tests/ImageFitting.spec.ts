@@ -242,10 +242,14 @@ function formGroup(page: Page, label: string) {
         .first();
 }
 
-async function openFitting(page: Page, carta: PlaywrightDevPage) {
+async function openFitting(
+    page: Page,
+    carta: PlaywrightDevPage,
+    file = 'gaussian-pair.fits',
+) {
     await carta.goto();
     await carta.setTestPreferences();
-    await carta.loadImage('gaussian-pair.fits');
+    await carta.loadImage(file);
     await carta.selectMenuItem('View', 'Image Fitting');
     await expect(fittingDialog(page)).toBeVisible();
     for (const name of ['Model', 'Residual']) {
@@ -692,4 +696,38 @@ test.describe('Image fitting controls', () => {
         const state = await holdFitting(page, baseURL!, false);
         await cancelAndRetry(page, state);
     });
+});
+
+test('Angular widths follow the fitted axes on rectangular pixels', async ({
+    page,
+}) => {
+    await openFitting(
+        page,
+        new PlaywrightDevPage(page),
+        'gaussian-rectangular.fits',
+    );
+    await formGroup(page, 'Region')
+        .locator('select')
+        .selectOption({ label: 'Image' });
+    const text = await fitAndWait(page);
+    const [g1] = await fittedComponents(page);
+    // Allow 0.05 px for solver precision, as for the square-pixel pair.
+    expectNear(g1.fwhm[0], 10, 0.05);
+    expectNear(g1.fwhm[1], 20, 0.05);
+    const widths = ['Major', 'Minor'].map((axis) => {
+        const label = 'FWHM ' + axis + ' Axis';
+        expect(
+            text.split('\n').find((line) => line.startsWith(label)),
+        ).toContain('(arcsec)');
+        return resultNumbers(text, label)[0];
+    });
+    // carta-frontend#3268, ImageFittingStore.ts:507 scales the major axis
+    // by x even when it lies along y. Remove when the fit respects its angle.
+    if (widths.some((width) => Math.abs(width - 10) >= 0.05)) {
+        expectNear(widths[0], 20, 0.05);
+        expectNear(widths[1], 5, 0.05);
+    }
+    test.fail();
+    // 10 px * 1 arcsec/px and 20 px * 0.5 arcsec/px.
+    for (const width of widths) expectNear(width, 10, 0.05);
 });
