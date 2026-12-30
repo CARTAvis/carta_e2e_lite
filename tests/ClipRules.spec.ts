@@ -81,6 +81,52 @@ test('Auto and ZScale choose the scaling and the clip range of each channel', as
     await expectClip(page, null, LINEAR, -1, 100);
 });
 
+test('A new channel and its clip range are shown together', async ({
+    page,
+}) => {
+    await open(page, 'clip-rules.fits');
+    await page.evaluate(() => {
+        const { app } = window as any;
+        app.activeFrame.renderConfig.setClipRule('auto');
+    });
+    await expectClip(page, 'auto', ASINH, -1, 100);
+
+    // The bins of the histogram tell the noise of channel 1. Those of channel 0
+    // are too wide, so the backend calculates it from the pixels.
+    for (const [channel, scaling, min, max] of [
+        [1, LINEAR, -1, 1],
+        [0, ASINH, -1, 100],
+    ]) {
+        const { shown, numRequests } = await page.evaluate(async (channel) => {
+            const { activeFrame, regionAnalyses } = (window as any).app;
+            const { renderConfig } = activeFrame;
+            const calculate = regionAnalyses.calculate;
+            let numRequests = 0;
+            regionAnalyses.calculate = function (wish: { kind: string }) {
+                numRequests += wish.kind === 'quantiles' ? 1 : 0;
+                return calculate.apply(this, arguments);
+            };
+            activeFrame.setChannels(channel, 0, true);
+            while (renderConfig.histChannel !== channel) {
+                await new Promise(requestAnimationFrame);
+            }
+            regionAnalyses.calculate = calculate;
+            return {
+                numRequests,
+                shown: [
+                    renderConfig.isClipRulePending,
+                    Math.round(renderConfig.scaleMaxVal),
+                ],
+            };
+        }, channel);
+        expect({ shown, numRequests }).toEqual({
+            shown: [false, max],
+            numRequests: 0,
+        });
+        await expectClip(page, 'auto', scaling, min, max);
+    }
+});
+
 test('The clip range follows a region, until the region is deleted', async ({
     page,
 }) => {
