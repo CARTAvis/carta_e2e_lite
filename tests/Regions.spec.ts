@@ -1820,3 +1820,39 @@ test.describe('Annotation forms', () => {
         }
     });
 });
+
+test('A rectangle can be drawn from the top of an annotation', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    const canvas = page.locator('.region-stage canvas').first();
+    const regions = () =>
+        page.evaluate(() =>
+            (window as any).app.activeFrame.regionSet.regions
+                .slice(1)
+                .filter((r: any) => !r.isTemporary)
+                .map((r: any) => ({
+                    type: r.regionType,
+                    x: r.center.x,
+                    y: r.center.y,
+                })),
+        );
+    const start = { x: 330, y: 250 };
+    await page.getByTestId('annotation-shortcut-dropdown').click();
+    await page.getByTestId('annotation-shortcut-dropdown-point').click();
+    await canvas.click({ position: start });
+    await expect.poll(async () => (await regions()).length).toBe(1);
+    const [point] = await regions();
+
+    await page.getByTestId('rectangle-region-shortcut-button').click();
+    await canvas.dragTo(canvas, {
+        sourcePosition: start,
+        targetPosition: { x: 430, y: 350 },
+    });
+    await expect.poll(async () => (await regions()).length).toBe(2);
+    const [first, second] = await regions();
+    expect(first).toEqual(point);
+    expect(second.type).toBe(3);
+});

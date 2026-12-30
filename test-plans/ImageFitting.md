@@ -1,6 +1,6 @@
 # ImageFitting test plan
 
-**Source:** [`tests/ImageFitting.spec.ts`](../tests/ImageFitting.spec.ts) · **Cases:** 8 (3 expected failures)
+**Source:** [`tests/ImageFitting.spec.ts`](../tests/ImageFitting.spec.ts) · **Cases:** 9 (2 expected failures)
 
 Fit validation, derived model/residual images, fitting sources (image, region, field of view), parameter locks, solver, background offset, component controls, Clear, fitted-ellipse regions and cancellation.
 
@@ -34,9 +34,10 @@ Fit validation, derived model/residual images, fitting sources (image, region, f
 
 ## Regression checks
 
-| Case                                 | Action                                                                                                                                  | Expected result and known behavior                                                                                                                                                                                                                                                          |
-| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Angular widths on rectangular pixels | Fit the full `gaussian-rectangular.fits` image with automatic guesses. Check both stored pixel widths and the displayed angular widths. | The fit spans 10 × 20 pixels at 1 × 0.5 arcsec per pixel, giving 10 × 10 arcsec. [#3268](https://github.com/CARTAvis/carta-frontend/issues/3268) is an expected failure. `ImageFittingStore.ts:507` maps major and minor axes to x and y regardless of orientation, yielding 20 × 5 arcsec. |
+| Case                                 | Action                                                                                                                                          | Expected result and known behavior                                                                                                                                                                            |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Angular widths on rectangular pixels | Fit the full `gaussian-rectangular.fits` image with automatic guesses. Check the stored pixel widths, the displayed angular widths and the log. | The fit spans 10 × 20 pixels at 1 × 0.5 arcsec per pixel, giving 10 × 10 arcsec. The log lists the pixel widths along and across the angle ([#3268](https://github.com/CARTAvis/carta-frontend/issues/3268)). |
+| Locks and automatic values           | Turn off Auto, fill in and lock every initial value, then turn on Auto.                                                                         | Fit is disabled with every manual value locked and enabled with Auto on ([#3268](https://github.com/CARTAvis/carta-frontend/issues/3268)).                                                                    |
 
 ## Run
 

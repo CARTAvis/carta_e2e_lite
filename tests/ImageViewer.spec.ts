@@ -179,6 +179,10 @@ test.describe('Image Viewer Controls', () => {
             .poll(() => rasterRGBA(raster).then((pixel) => pixel[3]))
             .toBe(255);
         const expectedPixel = await rasterRGBA(raster);
+        // The same picture as after the exports, which must not change the view.
+        await viewerCanvas.hover();
+        await expect(page.locator('.bp6-tooltip')).toHaveCount(0);
+        await expect(raster).toHaveScreenshot('image-viewer-export-raster.png');
         const sizes: Array<[number, number]> = [];
         for (const [index, label] of [
             'Normal (100%)',
@@ -1775,6 +1779,92 @@ test.describe('Image Viewer', () => {
             viewerCanvas,
             'M17_SWex_viewer_settings_fixed_multi_panel_coord_ecliptic.png',
         );
+    });
+
+    // outside-sky.fits is half the sky, so its grid lines are strongly curved.
+    async function openTolerance(page: Page) {
+        await page.evaluate(() =>
+            (window as any).app.overlaySettings.grid.setVisible(true),
+        );
+        await page.getByTestId('image-view-header-settings-button').click();
+        await page.getByRole('tab', { name: 'Global' }).click();
+        return page.getByRole('spinbutton', { name: 'Tolerance' });
+    }
+
+    const overlayPicture = (page: Page) =>
+        page
+            .locator('#overlay-canvas')
+            .evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+
+    test('Image viewer settings: a new tolerance redraws the grid at once', async ({
+        page,
+        carta,
+    }) => {
+        await carta.loadImage('outside-sky.fits');
+        const tolerance = await openTolerance(page);
+        await expect(tolerance).toHaveValue('2');
+        let fine = '';
+        await expect
+            .poll(async () => {
+                const before = fine;
+                fine = await overlayPicture(page);
+                return fine === before;
+            })
+            .toBe(true);
+
+        // A tolerance of 50% draws the curves with a few straight lines.
+        await tolerance.fill('50');
+        await tolerance.press('Enter');
+
+        await expect.poll(() => overlayPicture(page)).not.toBe(fine);
+
+        await tolerance.fill('2');
+        await tolerance.press('Enter');
+
+        await expect.poll(() => overlayPicture(page)).toBe(fine);
+    });
+
+    test('Image viewer settings: the smallest tolerance does not freeze a wide-field image', async ({
+        page,
+        carta,
+    }) => {
+        await carta.loadImage('outside-sky.fits');
+        const tolerance = await openTolerance(page);
+        await tolerance.fill('0.1');
+        await tolerance.press('Enter');
+        await expect(tolerance).toHaveValue('0.1');
+
+        // The grid width redraws the overlay, also if the tolerance alone does not.
+        // The timer returns before the redraw, which would block the page.
+        await page.evaluate(() => {
+            setTimeout(() =>
+                (window as any).app.overlaySettings.grid.setWidth(3),
+            );
+        });
+        const answer = await Promise.race([
+            page
+                .evaluate(
+                    () =>
+                        new Promise((resolve) =>
+                            setTimeout(
+                                () =>
+                                    requestAnimationFrame(() =>
+                                        resolve('drawn'),
+                                    ),
+                                500,
+                            ),
+                        ),
+                )
+                .catch(() => 'closed'),
+            new Promise((resolve) =>
+                setTimeout(() => resolve('frozen'), 10_000),
+            ),
+        ]);
+
+        expect(answer).toBe('drawn');
+        await tolerance.fill('2');
+        await tolerance.press('Enter');
+        await expect(tolerance).toHaveValue('2');
     });
 
     test('Image viewer settings: title and ticks', async ({
@@ -3843,4 +3933,40 @@ test('The colorbar shows no unit for an image without one', async ({
     await expect(viewerCanvas.locator('.colorbar-info')).toHaveText(
         /^Colorscale: -?\d\.\d+e[+-]\d+$/,
     );
+});
+
+test('Zoom to 1x is the same after a high resolution export', async ({
+    page,
+    carta,
+    viewerCanvas,
+}) => {
+    await carta.loadImage('cube.fits');
+    await useSinglePanel(page);
+    await viewerCanvas.hover();
+    // The click comes right after the export. Later updates of the viewer
+    // would hide a ratio that the export leaves behind.
+    const zoomTo1x = async () => {
+        await page.getByTestId('zoom-to-1x-fit-button').click();
+        return page.evaluate(() => {
+            const { requiredFrameView: view, zoomLevel } = (window as any).app
+                .activeFrame;
+            return { zoomLevel, width: view.xMax - view.xMin };
+        });
+    };
+    const before = await zoomTo1x();
+    expect(before.zoomLevel).toBe(1);
+    for (const label of ['High (200%)', 'Highest (400%)']) {
+        await page.getByTestId('export-image-view-button').click();
+        const download = page.waitForEvent('download');
+        await page.getByRole('menuitem', { name: label }).click();
+        await download;
+        await expect
+            .poll(() =>
+                page.evaluate(() => (window as any).app.isExportingImage),
+            )
+            .toBe(false);
+        const after = await zoomTo1x();
+        expect(after.zoomLevel).toBe(1);
+        expect(after.width).toBeCloseTo(before.width, 6);
+    }
 });

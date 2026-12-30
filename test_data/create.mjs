@@ -37,6 +37,7 @@ function write(
     varyingStokes = false,
     spectralProfile,
     spectralFrequencyStep = -1e9 / 299792.458,
+    spectralFrequency = 1e9,
 ) {
     const values = {
         SIMPLE: true,
@@ -67,11 +68,11 @@ function write(
         CTYPE3: 'FREQ',
         CUNIT3: 'Hz',
         CRPIX3: 1,
-        CRVAL3: 1e9 - (spectralShift * 1e9) / 299792.458,
+        CRVAL3: spectralFrequency - (spectralShift * 1e9) / 299792.458,
         CDELT3: spectralFrequencyStep,
         BUNIT: 'K',
         ...(observationMjd === undefined ? {} : { 'MJD-OBS': observationMjd }),
-        ...(metadata ? { RESTFRQ: 1e9, SPECSYS: 'LSRK' } : {}),
+        ...(metadata ? { RESTFRQ: spectralFrequency, SPECSYS: 'LSRK' } : {}),
         ...(swappedAxes
             ? {
                   NAXIS1: channels,
@@ -204,6 +205,23 @@ write(
     false,
     (channel) => 1 + 6 * Math.exp(-0.5 * ((channel - 15) / 3) ** 2),
     -1e6,
+);
+// The same line at 100 GHz with channels of 1 MHz, so that the frequencies are
+// large next to the width of the line.
+write(
+    'gaussian-line-100ghz.fits',
+    31,
+    1,
+    true,
+    1,
+    false,
+    0,
+    0,
+    undefined,
+    false,
+    (channel) => 1 + 6 * Math.exp(-0.5 * ((channel - 15) / 3) ** 2),
+    1e6,
+    1e11,
 );
 writePv('pv-freq.fits');
 

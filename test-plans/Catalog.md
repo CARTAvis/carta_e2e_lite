@@ -1,6 +1,6 @@
 # Catalog test plan
 
-**Source:** [`tests/Catalog.spec.ts`](../tests/Catalog.spec.ts) · **Cases:** 23
+**Source:** [`tests/Catalog.spec.ts`](../tests/Catalog.spec.ts) · **Cases:** 24
 
 Local catalog table, overlay, plot, coordinate and styling behavior.
 
@@ -67,3 +67,9 @@ Coordinate overlay cases compare PNG baselines and exact marker RGB `(0,163,150)
 ## Unit-test boundary
 
 The configured frontend (`carta-frontend`) owns radius/diameter arithmetic in `src/stores/Catalog/CatalogDisplayStore.test.ts`. E2E still maps the real catalog columns and checks their data, then compares the diameter, radius and restored-diameter PNGs. Avoid repeating the factor-of-two store assertions here. Keep coordinate-system transforms, discovery, invalid-row identity, manual correction and streamed loading because these exercise integration beyond parsing.
+
+## Regression checks
+
+| Case                                         | Action                                                                                        | Expected result                                                                                                                                  |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Order of the file and filter without matches | Click a column header three times. Filter a text column for an absent name, then for `Alpha`. | The third click gives the order of the file. The second filter shows one entry ([#3267](https://github.com/CARTAvis/carta-frontend/issues/3267)) |

@@ -1,6 +1,6 @@
 # Animator test plan
 
-**Source:** [`tests/Animator.spec.ts`](../tests/Animator.spec.ts) · **Cases:** 5
+**Source:** [`tests/Animator.spec.ts`](../tests/Animator.spec.ts) · **Cases:** 6
 
 Use the HD163296 cube, the IQUV cube, three dated J0423-0120 images, and the small cube/matching-cube pair with a fresh CARTA page for each case. Compare reviewed PNGs for the image viewer and applicable profiles; the pixel comparisons cover their RGB output. Wait for rendered image pixels to change before capturing a new polarization plane.
 
@@ -21,3 +21,9 @@ npm test -- --project=test-group1 tests/Animator.spec.ts
 ## Coverage additions
 
 Merged dated selection/order/spatial matching into Animator. Reject single selection; select dates out of order; exercise first/next/last. Normalize spatial reference before reusing viewer/profile PNGs and verify exact epoch pixels.
+
+## Regression checks
+
+| Case                     | Action                  | Expected result                                                                                                                |
+| ------------------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Step buttons in playback | Play a cube, then stop. | First, Prev, Next and Last are disabled only during playback ([#3271](https://github.com/CARTAvis/carta-frontend/issues/3271)) |
