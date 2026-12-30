@@ -2025,16 +2025,24 @@ preferencesTest(
         await page.goto('/');
         await expect(button).toContainText('Update to 99.0.0');
         await expect(whatsNew).toBeHidden();
+        await expect(page.locator('.root-menu-toolbar')).not.toHaveClass(
+            /hidden/,
+        );
 
         await page.setViewportSize({ width: 900, height: 800 });
         await expect(button.getByText('Update to 99.0.0')).toBeHidden();
         for (const item of [button, page.locator('.connectivity-icon')]) {
             await expect(item).toBeInViewport({ ratio: 1 });
         }
-        // The last tool is still in reach.
+        // The last tool is still in reach. The toolbar fades out where more tools are hidden.
+        const toolbar = page.locator('.root-menu-toolbar');
+        await expect(toolbar).toHaveClass(/hidden-right/);
+        await expect(toolbar).not.toHaveClass(/hidden-left/);
         const lastTool = page.getByTestId('online-data-query-dialog-button');
         await lastTool.scrollIntoViewIfNeeded();
         await expect(lastTool).toBeInViewport({ ratio: 1 });
+        await expect(toolbar).toHaveClass(/hidden-left/);
+        await expect(toolbar).not.toHaveClass(/hidden-right/);
 
         await button.getByRole('button', { name: 'Update to 99.0.0' }).click();
         expect(await calls()).toEqual(['install']);

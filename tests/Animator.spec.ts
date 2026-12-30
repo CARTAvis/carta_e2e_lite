@@ -5,6 +5,7 @@ import {
     LayoutName,
     PlaywrightDevPage,
     pixel,
+    waitForTiles,
 } from '../utilities';
 
 const cube = 'HD163296_13CO_2-1_subimage.fits';
@@ -561,4 +562,42 @@ test.describe('Animator', () => {
             matched: null,
         });
     });
+});
+
+test('The image changes at a steady rate while the channel slider is dragged with pauses', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('M17_SWex.fits');
+    await waitForTiles(page);
+    await page.getByText('Animator', { exact: true }).first().click();
+    const handle = page
+        .getByTestId('animator-slider')
+        .locator('.bp6-slider-handle');
+    const { x, y, width, height } = (await handle.boundingBox())!;
+    await page.evaluate(() => {
+        const { backendService } = (window as any).app.tileService;
+        const setImageView = backendService.setImageView.bind(backendService);
+        const times: number[] = ((window as any).channelTimes = []);
+        backendService.setImageView = (message: any) => {
+            if (message.newPlane) times.push(performance.now());
+            return setImageView(message);
+        };
+    });
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 25; i++) {
+        await page.mouse.move(x + width / 2 + 15 * i, y + height / 2);
+        // After a pause, the next channel must not come right after the one that had to wait.
+        await page.waitForTimeout(i % 5 ? 40 : 460);
+    }
+    await page.mouse.up();
+    const times: number[] = await page.evaluate(
+        () => (window as any).channelTimes,
+    );
+    const gaps = times.slice(1).map((time, i) => time - times[i]);
+    expect(gaps.length).toBeGreaterThan(3);
+    // Timers can be early by a few milliseconds
+    expect(Math.min(...gaps)).toBeGreaterThan(480);
 });
