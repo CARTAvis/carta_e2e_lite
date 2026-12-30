@@ -4,12 +4,12 @@ This directory maps every currently collected Playwright test to its action and 
 
 ## Shared execution plan
 
-1. Start from a fresh Playwright page with a 1920×1080 viewport and load the fixture used by the test. `goto()` supplies default preferences for the initial server read (including single-panel mode), with Default or the layout supplied by the test, so shared backend preferences cannot choose the startup widget geometry. Later preference writes and reloads still use the real backend. One shared backend serves every spec at `http://localhost:<CARTA_PORT>` (`3102` by default) and reads `test_data`.
+1. Start from a fresh Playwright page with a 1920×1080 viewport and load the fixture used by the test. `goto()` supplies default preferences for the initial server read (including single-panel mode), with Default or the layout supplied by the test, so shared backend preferences cannot choose the startup widget geometry. Later preference writes and reloads still use the real backend. By default each worker starts its own backend with a private home directory. Tests in the same worker can still share saved settings.
 2. Drive each dialog or widget through its visible controls. Assert enabled/disabled state, labels, numeric values, generated frames and error/recovery behavior.
 3. For changes affecting an image or profile, check both the state and rendered output. Review PNG baselines for viewer, profile or overlay changes; use deterministic values for numerical assertions.
 4. At app startup, `goto()` sets `telemetryMode: "none"` and marks telemetry consent as handled before test interactions. Before changing other persisted preferences, call `resetAllPreferences()` and then set only the values needed by the test. Tests that need the shared multi-panel baseline can use `setTestPreferences()`, which resets preferences before applying that baseline. Use the small FITS fixtures in `test_data` or extend `test_data/create.mjs` with bounded, deterministic data. Keep failures explicit, including invalid input and retry paths.
    `fillSnippetInput()` enables Snippets in the current page's preference map before opening its menu, so preference resets in other tests cannot leave the helper dependent on a saved setting.
-5. Run a focused project while developing, then all projects. Review screenshot baselines per platform and inspect that project's HTML report for failures.
+5. Run a focused project while developing, then all projects. Review screenshot baselines per platform and inspect the HTML report for failures.
 
 ```sh
 npm run setup
@@ -20,15 +20,9 @@ npm test
 npm run report
 ```
 
-`npm test` starts or reuses one CARTA backend, then runs the selected projects sequentially with the worker count from `workers` in `setting.env` (default 6; `--workers` overrides it). It writes a separate HTML report to `playwright-report/<project>/` for each project.
+`npm test` runs the selected projects in one Playwright run. Set `workers` in `setting.env` (default 6) or override it with `--workers`. Each worker uses port `CARTA_PORT + N` and writes backend output to `backend-logs/worker-N.log`. Setting `CARTA_BACKEND_URL` shares an external backend instead. See the [runner instructions](../README.md) for details.
 
-Failed project runs make `npm test` exit with an error. Review the failed project's report for details.
-
-Browser console messages and uncaught page errors are written to each test's `page.log` and attached to its report, instead of being printed in the terminal. Repeated `goto()` calls on the same page keep one logger and append to the same file.
-
-When the runner or Playwright starts CARTA, backend stdout/stderr are redirected to the ignored project-root `backend.log`. Each backend launch replaces that file; reusing an existing server does not redirect its output. Backend startup errors point to the log for diagnostics.
-
-The project reports are merged into `playwright-report/combined/`. Use `npm run report` to open the combined report; focused runs include the selected projects. Direct `npx playwright test` runs all five projects in parallel and produces one combined report.
+Use `npm run report` to open the HTML report. Each test's `page.log` attachment includes browser console messages and uncaught errors. See the [test guideline](../BUG_TESTING.md) for widget checks and regression evidence.
 
 ## Test title style
 
