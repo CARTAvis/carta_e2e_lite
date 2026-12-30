@@ -590,7 +590,7 @@ test('The image changes at a steady rate while the channel slider is dragged wit
     for (let i = 1; i <= 25; i++) {
         await page.mouse.move(x + width / 2 + 15 * i, y + height / 2);
         // After a pause, the next channel must not come right after the one that had to wait.
-        await page.waitForTimeout(i % 5 ? 40 : 460);
+        await page.waitForTimeout(i % 5 ? 40 : 540);
     }
     await page.mouse.up();
     const times: number[] = await page.evaluate(
