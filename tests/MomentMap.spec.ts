@@ -724,7 +724,7 @@ test.describe('Injected Failures', () => {
     test('Clears rejected request and retries', async ({ page, baseURL }) => {
         const injected = await fault(page, 'reject', baseURL!);
         await open(page);
-        await control(page, 'generate-button').click();
+        await clickGenerate(page);
         await expect.poll(injected.requests).toBe(1);
         await expect
             .poll(async () => (await getFrames(page))[0].requesting)
@@ -1023,3 +1023,36 @@ for (const move of [false, true]) {
         },
     );
 }
+
+test('The Keep switch and the region choice stay valid', async ({ page }) => {
+    await open(page);
+    const keep = panel(page).getByLabel('Keep previous moment image(s)');
+    await setSwitch(page, 'Keep previous moment image(s)', true);
+    // Open the settings again, as a user who comes back to them.
+    await new PlaywrightDevPage(page).closeWidget(
+        'spectral-profiler-0-floating-settings',
+    );
+    await expect(panel(page)).toHaveCount(0);
+    await page.getByTestId('moment-generator-button').click();
+    await expect(keep).toBeChecked();
+
+    const regionId = await page.evaluate(async () => {
+        const region = await (
+            window as any
+        ).app.activeFrame.regionSet.addRegionAsync(3, [
+            { x: 8, y: 8 },
+            { x: 6, y: 6 },
+        ]);
+        return region.regionId as number;
+    });
+    await control(page, 'region-dropdown').selectOption(String(regionId));
+    await expect(control(page, 'generate-button')).toBeEnabled();
+    await page.evaluate((regionId) => {
+        const { regionSet } = (window as any).app.activeFrame;
+        regionSet.deleteRegion(
+            regionSet.regions.find((r: any) => r.regionId === regionId),
+        );
+    }, regionId);
+    await expect(control(page, 'region-dropdown')).toHaveValue('-3');
+    await expect(control(page, 'generate-button')).toBeEnabled();
+});

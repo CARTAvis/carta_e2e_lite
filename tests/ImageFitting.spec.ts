@@ -721,13 +721,45 @@ test('Angular widths follow the fitted axes on rectangular pixels', async ({
         ).toContain('(arcsec)');
         return resultNumbers(text, label)[0];
     });
-    // carta-frontend#3268, ImageFittingStore.ts:507 scales the major axis
-    // by x even when it lies along y. Remove when the fit respects its angle.
-    if (widths.some((width) => Math.abs(width - 10) >= 0.05)) {
-        expectNear(widths[0], 20, 0.05);
-        expectNear(widths[1], 5, 0.05);
-    }
-    test.fail();
     // 10 px * 1 arcsec/px and 20 px * 0.5 arcsec/px.
     for (const width of widths) expectNear(width, 10, 0.05);
+});
+
+test('Automatic initial values ignore the locks of the manual ones', async ({
+    page,
+}) => {
+    await openFitting(
+        page,
+        new PlaywrightDevPage(page),
+        'gaussian-rectangular.fits',
+    );
+    await formGroup(page, 'Region')
+        .locator('select')
+        .selectOption({ label: 'Image' });
+    const fit = page.getByTestId('image-fitting-fit-button');
+    await expect(fit).toBeEnabled();
+    const auto = page.locator('.fitting-dialog .auto-switch');
+    await auto.click();
+    await page.evaluate(() => {
+        const [component] = (window as any).app.imageFittingStore.components;
+        component.setCenterX(32);
+        component.setCenterY(32);
+        component.setAmplitude(10);
+        component.setFwhmX(10);
+        component.setFwhmY(20);
+        component.setPa(0);
+    });
+    await expect(fit).toBeEnabled();
+    for (const name of [
+        'center-x',
+        'center-y',
+        'amplitude',
+        'fwhm-x',
+        'fwhm-y',
+        'pa',
+    ])
+        await page.getByTestId(`image-fitting-${name}-lock-button`).click();
+    await expect(fit).toBeDisabled();
+    await auto.click();
+    await expect(fit).toBeEnabled();
 });

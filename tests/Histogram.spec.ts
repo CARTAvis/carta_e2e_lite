@@ -25,10 +25,18 @@ test('Histogram widget follows the image channel', async ({
         page.evaluate(() => {
             const app = (window as any).app;
             const frame = app.activeFrame;
-            const data = app.regionHistograms
+            // Frontends with the fix of carta-frontend#3257 keep a histogram
+            // for each configuration.
+            const stored = app.regionHistograms
                 .get(frame.frameInfo.fileId)
                 ?.get(-1)
-                ?.get(frame.requiredStokes)?.histograms;
+                ?.get(frame.requiredStokes);
+            const data = (
+                stored?.get?.(
+                    app.widgetsStore.histogramWidgets.get('histogram-0')
+                        .configKey,
+                ) ?? stored
+            )?.histograms;
             return {
                 channel: frame.channel,
                 binCount: data?.bins?.length,
@@ -162,11 +170,12 @@ async function openRegressionHistogram(page: Page) {
         .poll(() =>
             page.evaluate(() => {
                 const app = (window as any).app;
-                return app.regionHistograms
+                const stored = app.regionHistograms
                     .get(app.activeFrame.frameInfo.fileId)
                     ?.get(-1)
-                    ?.get(app.activeFrame.requiredStokes)?.histograms?.bins
-                    ?.length;
+                    ?.get(app.activeFrame.requiredStokes);
+                return (stored?.get?.('bins:auto;bounds:auto') ?? stored)
+                    ?.histograms?.bins?.length;
             }),
         )
         .toBe(16);
@@ -334,10 +343,12 @@ test('Histogram mean/RMS markers render vertically, export, refresh and hide', a
         .poll(() =>
             page.evaluate(() => {
                 const app = (window as any).app;
-                return app.regionHistograms
+                const stored = app.regionHistograms
                     .get(app.activeFrame.frameInfo.fileId)
                     ?.get(-1)
-                    ?.get(app.activeFrame.requiredStokes)?.histograms?.mean;
+                    ?.get(app.activeFrame.requiredStokes);
+                return (stored?.get?.('bins:auto;bounds:auto') ?? stored)
+                    ?.histograms?.mean;
             }),
         )
         .toBeGreaterThan(10);
@@ -379,10 +390,16 @@ test('Histogram exports zero-centered and single selected bins', async ({
         .poll(() =>
             page.evaluate(() => {
                 const app = (window as any).app;
-                const histogram = app.regionHistograms
+                const stored = app.regionHistograms
                     .get(app.activeFrame.frameInfo.fileId)
                     ?.get(-1)
-                    ?.get(app.activeFrame.requiredStokes)?.histograms;
+                    ?.get(app.activeFrame.requiredStokes);
+                const histogram = (
+                    stored?.get?.(
+                        app.widgetsStore.histogramWidgets.get('histogram-0')
+                            .configKey,
+                    ) ?? stored
+                )?.histograms;
                 return {
                     center: histogram?.firstBinCenter,
                     width: histogram?.binWidth,
@@ -549,14 +566,54 @@ test('Manual histogram bins survive opening settings after a fresh workspace res
     await expect
         .poll(async () => errors.length > 0 || (await bins.isVisible()))
         .toBe(true);
-    // carta-frontend#3257, HistogramWidgetStore.ts:416 initializes the slider
-    // maximum before histogram data arrives. Remove when the slider recovers.
-    if (errors.length)
-        expect(errors).toEqual([
-            '[Blueprint] <Slider> max prop must be a finite number.',
-        ]);
-    if (!errors.length)
-        await expect(bins).toHaveAttribute('aria-valuenow', '15');
-    test.fail();
     expect(errors).toEqual([]);
+    await expect(bins).toHaveAttribute('aria-valuenow', '15');
+});
+
+test('Histogram widgets with different bins both follow the channel', async ({
+    page,
+}) => {
+    const { carta } = await openRegressionHistogram(page);
+    await carta.selectMenuItem('Widgets', 'Histogram Widget');
+    await expect(page.locator('.histogram-widget')).toHaveCount(2);
+    await page.evaluate(() => {
+        const store = (window as any).app.widgetsStore.histogramWidgets.get(
+            'histogram-1',
+        );
+        store.setAutoBins(false);
+        store.setNumBins(4);
+    });
+
+    // What the plots show: every finite pixel of the channel, in 16 and 4 bins.
+    const shown = () =>
+        page.evaluate(() =>
+            ['histogram-0', 'histogram-1'].map((id) => {
+                const app = (window as any).app;
+                const widget = app.widgetsStore.histogramWidgets.get(id);
+                const stored = app.regionHistograms
+                    .get(app.activeFrame.frameInfo.fileId)
+                    ?.get(-1)
+                    ?.get(app.activeFrame.requiredStokes);
+                const data = stored?.get?.(widget.configKey) ?? stored;
+                const bins = Array.from(data?.histograms?.bins ?? []);
+                return {
+                    channel: data?.channel,
+                    bins: bins.length,
+                    pixels: bins.reduce((sum: number, n: any) => sum + n, 0),
+                };
+            }),
+        );
+    for (const channel of [0, 3, 1]) {
+        await page.evaluate(
+            (channel) => (window as any).app.activeFrame.setChannel(channel),
+            channel,
+        );
+        await expect.poll(shown).toEqual([
+            { channel, bins: 16, pixels: 255 },
+            { channel, bins: 4, pixels: 255 },
+        ]);
+        await expect(
+            page.locator('.histogram-widget canvas[role="img"]'),
+        ).toHaveCount(2);
+    }
 });

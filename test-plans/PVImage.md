@@ -1,6 +1,6 @@
 # PVImage test plan
 
-**Source:** [`tests/PVImage.spec.ts`](../tests/PVImage.spec.ts) · **Cases:** 28
+**Source:** [`tests/PVImage.spec.ts`](../tests/PVImage.spec.ts) · **Cases:** 33
 
 PV generator validation, output, preview and cancellation.
 
@@ -57,3 +57,12 @@ Reuse gaussian-emission-line.fits: compare widths 1/5 against the independent pe
 ## PR #2853: preview axis zoom
 
 For both axes orders, start a preview and verify the spectral axis is selected. Use the selected-axis zoom-in button, switch the axis selector, and zoom out on the other axis. Move the source line and wait for an actual raster change. Both zoom values and the chosen axis must survive the streamed preview update. Compare the stretched preview PNG with the volatile cursor readout masked, then clip the raster range and assert opaque white RGB at its center.
+
+## Regression checks
+
+| Case                                    | Action                                                                                                       | Expected result                                                                                                                                        |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Polyline with an unusable first segment | Choose a polyline on `cube.fits` whose first segment is outside the image, or 0.3 pixels long, and generate. | The PV image has 5 channels, and its pixels away from the start are 1.5 in channel 0 ([#3258](https://github.com/CARTAvis/carta-frontend/issues/3258)) |
+| Image without channels                  | Choose a line on `single.fits`.                                                                              | Generate and Start preview are disabled ([#3258](https://github.com/CARTAvis/carta-frontend/issues/3258))                                              |
+| Average width                           | Type 7, 25, 0 and 2.5.                                                                                       | The input shows the width that is used, which is a whole number from 1 to 20 ([#3259](https://github.com/CARTAvis/carta-frontend/issues/3259))         |
+| Cancel the first preview                | Start a preview that never answers and click Cancel.                                                         | The stop message of preview 0 is sent ([#3258](https://github.com/CARTAvis/carta-frontend/issues/3258))                                                |

@@ -1,6 +1,6 @@
 # RegionFiles test plan
 
-**Source:** [`tests/RegionFiles.spec.ts`](../tests/RegionFiles.spec.ts) · **Cases:** 9 (2 expected failures)
+**Source:** [`tests/RegionFiles.spec.ts`](../tests/RegionFiles.spec.ts) · **Cases:** 10 (2 expected failures)
 
 Importing region files written by other tools, editing a region's center in each sky system, and keyboard editing of control points.
 
@@ -41,3 +41,9 @@ npm test -- --project=test-group3 tests/RegionFiles.spec.ts
 ## Unit-test boundary
 
 The side-move and rotation arithmetic for simple shapes is covered by frontend `src/utilities/region/simpleShapePointEdit.test.ts`. The keyboard case checks only that keys reach the region and reach the rendered overlay.
+
+## Regression checks
+
+| Case                              | Action                                                                               | Expected result                                                                                                                      |
+| --------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Select all annotations or regions | With two rectangles and two annotations, untick and tick each of the two checkboxes. | The other kind stays selected and all four are selected at the end ([#3270](https://github.com/CARTAvis/carta-frontend/issues/3270)) |

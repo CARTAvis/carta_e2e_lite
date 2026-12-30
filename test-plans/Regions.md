@@ -1,6 +1,6 @@
 # Regions test plan
 
-**Source:** [`tests/Regions.spec.ts`](../tests/Regions.spec.ts) · **Cases:** 14
+**Source:** [`tests/Regions.spec.ts`](../tests/Regions.spec.ts) · **Cases:** 15
 
 Region and annotation creation, editing and styling, matched frames, the Region List widget, CRTF/DS9 import and export, and connected profiler output.
 
@@ -43,3 +43,9 @@ Region and annotation creation, editing and styling, matched frames, the Region 
 ```sh
 npm test -- --project=test-group3 tests/Regions.spec.ts
 ```
+
+## Regression checks
+
+| Case                    | Action                                                                            | Expected result                                                                                                      |
+| ----------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Draw over an annotation | Add a point annotation, choose the rectangle tool and start to drag on the point. | The rectangle is made and the point stays in place ([#3266](https://github.com/CARTAvis/carta-frontend/issues/3266)) |
