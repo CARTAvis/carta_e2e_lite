@@ -1,5 +1,8 @@
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import path from 'node:path';
+
 import { expect, test, type Page } from '../fixtures';
-import { PlaywrightDevPage } from '../utilities';
+import { fixtureBrowserPath, PlaywrightDevPage } from '../utilities';
 
 // test_data/create-regions.mjs writes the same five shapes in five dialects.
 // CARTA control points: rectangle = [center, full size]; ellipse = [center,
@@ -400,4 +403,98 @@ test.describe('Region files from other tools', () => {
             { maxDiffPixelRatio: 0.01 },
         );
     });
+});
+
+test('Annotations and polylines come back from region files as what they were', async ({
+    page,
+}, info) => {
+    // CARTA.RegionType: each plain shape as a region and as an annotation
+    const POINTS = {
+        line: [
+            [2, 2],
+            [6, 4],
+        ],
+        path: [
+            [2, 2],
+            [6, 4],
+            [9, 3],
+        ],
+        box: [
+            [8, 8],
+            [5, 3],
+        ],
+    };
+    const shapes: [type: number, points: number[][]][] = [
+        [0, [[7, 7]]],
+        [7, [[7, 7]]],
+        [1, POINTS.line],
+        [8, POINTS.line],
+        [2, POINTS.path],
+        [9, POINTS.path],
+        [3, POINTS.box],
+        [10, POINTS.box],
+        [4, POINTS.box],
+        [11, POINTS.box],
+        [6, POINTS.path],
+        [12, POINTS.path],
+        [13, POINTS.line],
+        [15, POINTS.box],
+    ];
+    const name = `regions-${info.workerIndex}-${info.repeatEachIndex}`;
+    const folder = path.resolve(__dirname, '../test_data', name);
+    mkdirSync(folder, { recursive: true });
+    try {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('cube.fits');
+        await page.evaluate((shapes) => {
+            const { regionSet } = (window as any).app.activeFrame;
+            for (const [regionType, points] of shapes)
+                regionSet.addExistingRegion({
+                    points: points.map(([x, y]) => ({ x, y })),
+                    rotation: 0,
+                    regionType,
+                });
+        }, shapes);
+        const types = async () =>
+            (await importedRegions(page)).map(({ type }: any) => type);
+        await expect.poll(types).toEqual(shapes.map(([type]) => type));
+        for (const fileType of ['DS9', 'CRTF'])
+            for (const coordinateType of ['world', 'pixel']) {
+                await page.evaluate(
+                    async ([directory, filename, fileType, coordinateType]) => {
+                        const { app } = window as any;
+                        const { activeFrame } = app;
+                        await app.scripting.exportRegions(
+                            activeFrame.frameInfo.fileId,
+                            { directory, filename, fileType, coordinateType },
+                        );
+                        activeFrame.regionSet.regions
+                            .filter((region: any) => region.regionId > 0)
+                            .forEach((region: any) => app.deleteRegion(region));
+                        await app.importRegion(
+                            directory,
+                            filename,
+                            fileType === 'CRTF' ? 1 : 2,
+                        );
+                    },
+                    [
+                        `${fixtureBrowserPath}/${name}`,
+                        `${fileType}-${coordinateType}`,
+                        fileType,
+                        coordinateType,
+                    ] as const,
+                );
+                await expect
+                    .poll(types, { message: `${fileType}, ${coordinateType}` })
+                    .toEqual(shapes.map(([type]) => type));
+            }
+        // DS9 takes these as comments, and stops at "polyline".
+        const ds9 = readFileSync(path.join(folder, 'DS9-pixel'), 'utf8');
+        expect(ds9).not.toMatch(/^# (point|line|box|ellipse|polygon|segment)/m);
+        expect(ds9).not.toContain('polyline');
+        expect(ds9.match(/tag={CARTA annotation}/g)).toHaveLength(6);
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
+    }
 });
