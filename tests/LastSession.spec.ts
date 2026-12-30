@@ -231,6 +231,27 @@ test.describe('The last session', () => {
         await expect(page.getByText('No closed sessions')).toBeVisible();
     });
 
+    test('The browser asks before the user leaves a page with images, and not for an empty one', async ({
+        page,
+    }) => {
+        const messages: string[] = [];
+        page.on('dialog', async (leave) => {
+            messages.push(leave.type());
+            await leave.accept();
+        });
+        await page.goto('/');
+        // The browser asks only on a page that the user has used.
+        await page.getByTestId('file-browser-dialog').click();
+        await page.reload();
+        await page.waitForFunction(() => (window as any).app?.fileBrowserStore);
+        expect(messages).toEqual([]);
+
+        await open(page, 'cube.fits');
+        await page.getByText('File', { exact: true }).first().click();
+        await page.reload();
+        expect(messages).toEqual(['beforeunload']);
+    });
+
     test.describe('With a sign-in', () => {
         let user = '';
 
@@ -311,39 +332,32 @@ test.describe('The last session', () => {
             await expect(page.getByText('No closed sessions')).toBeVisible();
         }
 
-        test('A sign-out removes the sessions of the user from the browser', async ({
+        test('A sign-out keeps the session with its last change for the same user', async ({
             page,
             context,
         }) => {
             await makeSession(page, 'cube.fits', 2);
             const address = page.url();
-            // Another tab of the same user stays open.
-            const tab = await openWindow(context, address);
-            await makeSession(tab, 'single.fits', 0);
-            expect(await owners(page)).toEqual(['ann', 'ann']);
-            await page.bringToFront();
-            // A change that has no copy yet
             await page.evaluate(() =>
                 (window as any).app.activeFrame.setChannel(1),
             );
-            page.on('dialog', (leave) => leave.accept());
+            // The browser asks nothing here, so there is no answer to it.
             await page.getByText('File', { exact: true }).first().click();
             await page.getByRole('menuitem', { name: 'Server' }).hover();
             await page.getByRole('menuitem', { name: 'Logout' }).click();
-            await tab.evaluate(() =>
-                (window as any).app.activeFrame.regionSet.addPointRegion({
-                    x: 3,
-                    y: 3,
-                }),
-            );
             await page.waitForURL('**/signed-out');
-            await page.waitForTimeout(1000);
-            expect(await owners(page)).toEqual([]);
-            await tab.close();
-            expect(await owners(page)).toEqual([]);
+            await page.close();
 
             user = 'bob';
-            await expectNoSessions(await openWindow(context, address));
+            const other = await openWindow(context, address);
+            await expectNoSessions(other);
+            expect(await owners(other)).toEqual(['ann']);
+            await other.close();
+
+            user = 'ann';
+            const again = await openWindow(context, address);
+            await again.getByTestId('last-session-restore-button').click();
+            await expectSession(again, 'cube.fits', 1);
         });
 
         test('Another user does not see the sessions of a user who did not sign out', async ({
