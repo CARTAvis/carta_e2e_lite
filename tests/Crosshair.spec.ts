@@ -332,3 +332,54 @@ test.describe('Crosshair annotations', () => {
         }
     });
 });
+
+test('The analysis widgets do not ask for results of a selected annotation', async ({
+    page,
+}) => {
+    await open(page, ['stokes-unnamed.fits']);
+    const asked = await page.evaluate(async () => {
+        const { app } = window as any;
+        for (const type of [
+            'stats',
+            'histogram',
+            'spatial-profiler',
+            'spectral-profiler',
+            'stokes',
+        ])
+            app.widgetsStore.createFloatingWidgetOfType(type);
+        const wait = () => new Promise((resolve) => setTimeout(resolve, 700));
+        await wait();
+        const asked: number[] = [];
+        const send = app.backendService.sendRegionAnalysis;
+        app.backendService.sendRegionAnalysis = function (message: any) {
+            asked.push(message.region?.regionType ?? -1);
+            return send.call(this, message);
+        };
+        const { regionSet } = app.activeFrame;
+        const center = { x: 4, y: 4 };
+        const ends = [
+            { x: 2, y: 2 },
+            { x: 5, y: 5 },
+        ];
+        const annotations = [
+            regionSet.addAnnPointRegion(center),
+            regionSet.addAnnLineRegion(ends),
+            regionSet.addAnnRectangularRegion(center, 4, 4),
+            regionSet.addAnnTextRegion(center, 4, 4),
+        ];
+        for (const annotation of annotations) {
+            regionSet.setFocusedRegion(annotation);
+            await wait();
+        }
+        const askedForAnnotations = [...asked];
+        // The widgets do follow a region.
+        regionSet.setFocusedRegion(regionSet.addRectangularRegion(center, 4, 4));
+        await wait();
+        return [askedForAnnotations, asked.length > askedForAnnotations.length];
+    });
+    // A widget can ask again for the image or the cursor.
+    const ANNOTATIONS_START = 7;
+    const [types, isFollowingRegion] = asked as [number[], boolean];
+    expect(types.filter((type) => type >= ANNOTATIONS_START)).toEqual([]);
+    expect(isFollowingRegion).toBe(true);
+});
