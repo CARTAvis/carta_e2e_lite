@@ -120,8 +120,8 @@ function crtfPixelLine(r: RegionSpec) {
         `[${x.toFixed(4)}pix, ${y.toFixed(4)}pix]`;
     const [c, s] = r.points;
     const shape = {
-        // CARTA sends a point annotation style; its default square shape is 's'.
-        point: () => `symbol [${p(c)}, s]`,
+        // A point region has no shape of its own, so it is a dot.
+        point: () => `symbol [${p(c)}, .]`,
         box: () => `centerbox [${p(c)}, ${p(s)}]`,
         rotbox: () => `rotbox [${p(c)}, ${p(s)}, ${r.rotation}deg]`,
         ellipse: () => `ellipse [${p(c)}, ${p(s)}, ${r.rotation}deg]`,
@@ -149,7 +149,7 @@ function crtfWorldLine(r: RegionSpec) {
     const [c, s] = r.points;
     const angle = `${angleText(skyAngle(c, r.rotation ?? 0))}deg`;
     const shape = {
-        point: () => `symbol [${w(c)}, s]`,
+        point: () => `symbol [${w(c)}, .]`,
         box: () => `rotbox [${w(c)}, ${len(s)}, ${angle}]`,
         rotbox: () => `rotbox [${w(c)}, ${len(s)}, ${angle}]`,
         ellipse: () => `ellipse [${w(c)}, ${len(s)}, ${angle}]`,

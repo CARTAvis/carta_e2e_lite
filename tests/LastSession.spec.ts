@@ -70,6 +70,13 @@ async function openWindow(context: BrowserContext, url: string) {
 
 const dialog = (page: Page) => page.getByTestId('last-session-dialog');
 
+/** Opens a session from File > Recently Closed. */
+async function reopen(page: Page, name: string) {
+    await page.getByText('File', { exact: true }).first().click();
+    await page.getByRole('menuitem', { name: 'Recently Closed' }).hover();
+    await page.getByRole('menuitem', { name }).click();
+}
+
 test.describe('The last session', () => {
     // A copy of a session comes every 5 s, and some tests open several windows.
     test.setTimeout(90_000);
@@ -95,10 +102,7 @@ test.describe('The last session', () => {
         await page.evaluate(() =>
             (window as any).app.fileBrowserStore.hideFileBrowser(),
         );
-        await page.getByText('File', { exact: true }).first().click();
-        await page
-            .getByRole('menuitem', { name: 'Restore Previous Session' })
-            .click();
+        await reopen(page, 'cube.fits');
         await expectSession(page, 'cube.fits', 2);
     });
 
@@ -132,10 +136,7 @@ test.describe('The last session', () => {
         await page.evaluate(() =>
             (window as any).app.fileBrowserStore.hideFileBrowser(),
         );
-        await page.getByText('File', { exact: true }).first().click();
-        await page
-            .getByRole('menuitem', { name: 'Restore Previous Session' })
-            .click();
+        await reopen(page, 'cube.fits');
         await expectSession(page, 'cube.fits', 2);
         expect(await map()).toEqual([true, [1, 2]]);
     });
@@ -205,5 +206,28 @@ test.describe('The last session', () => {
         const third = await openWindow(context, address);
         await expectSession(third, 'cube.fits', 3);
         await expect(dialog(third)).toBeHidden();
+    });
+
+    test('A window that was closed by mistake opens again in a new window, and the work in the other one stays', async ({
+        page,
+        context,
+    }) => {
+        await makeSession(page, 'single.fits', 0);
+        const closed = await openWindow(context, page.url());
+        await makeSession(closed, 'cube.fits', 2);
+        await closed.close();
+
+        const opened = context.waitForEvent('page');
+        await reopen(page, 'cube.fits');
+        const again = await opened;
+        await again.waitForFunction(() => (window as any).app?.frames);
+        await expectSession(again, 'cube.fits', 2);
+        await expect(dialog(again)).toBeHidden();
+        expect(await files(page)).toEqual(['single.fits']);
+
+        // The sessions of open windows are not in the list.
+        await page.getByText('File', { exact: true }).first().click();
+        await page.getByRole('menuitem', { name: 'Recently Closed' }).hover();
+        await expect(page.getByText('No closed sessions')).toBeVisible();
     });
 });
