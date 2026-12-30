@@ -1,6 +1,6 @@
 # OutsideSky test plan
 
-**Source:** [`tests/OutsideSky.spec.ts`](../tests/OutsideSky.spec.ts) · **Cases:** 9
+**Source:** [`tests/OutsideSky.spec.ts`](../tests/OutsideSky.spec.ts) · **Cases:** 10
 
 Pixels that have no world coordinate, such as the corners of an all-sky image: annotations, region coordinates, offset coordinates, the Spatial Profiler axis, online catalog queries and regions on matched images ([carta-frontend #3106](https://github.com/CARTAvis/carta-frontend/issues/3106)).
 
@@ -23,6 +23,7 @@ Pixels that have no world coordinate, such as the corners of an all-sky image: a
 | A region that a matched image shows in part is drawn without its center          | Match the image 60° away. Add a rectangle that only reaches into the shared sky, then move it out of it.                            | The region layer has ink, then none.                                                                                                                 |
 | Dragging a region corner on a matched image stops where the reference has no sky | Drag the corner of a rectangle on the matched image over the shared sky and then beyond it.                                         | The rectangle grows, and its center and size stay within the image.                                                                                  |
 | No region is created on a matched image where the reference has no sky           | Click with the point tool beyond the shared sky, then on it.                                                                        | The first click adds no region. The second adds one at the pixel of the reference.                                                                   |
+| Matching says how many regions the reference cannot show                         | Add a point on the shared sky, and a point and a rectangle beyond it, to the image 60° away. Then match it.                         | A warning says that 2 regions were removed. The reference has the first point only.                                                                  |
 
 ## Run
 

@@ -442,4 +442,40 @@ test.describe('Positions Outside the Sky', () => {
         await clickWithPointTool({ x: 32, y: 32 });
         await expect.poll(centers).toEqual([7]);
     });
+
+    test('Matching says how many regions the reference cannot show', async ({
+        page,
+    }) => {
+        const carta = await open(page);
+        await carta.loadImage('outside-sky-60.fits', true);
+        await page.evaluate(() => {
+            const { app } = window as any;
+            app.setSpatialReference(app.frames[0]);
+            return app.setSpatialMatchingEnabled(app.frames[1], false);
+        });
+        // Pixel 32 is RA 240, which the reference shows. Pixel 10 is RA 290, which it does not.
+        await addRegion(page, regionType.point, [inside]);
+        await addRegion(page, regionType.point, [{ x: 10, y: 32 }]);
+        await addRegion(page, regionType.rectangle, [
+            { x: 10, y: 32 },
+            { x: 4, y: 4 },
+        ]);
+
+        await page.evaluate(() => {
+            const { app } = window as any;
+            return app.setSpatialMatchingEnabled(app.frames[1], true);
+        });
+
+        await expect(
+            page.getByText(
+                '2 region(s) of outside-sky-60.fits were removed, because the reference image outside-sky.fits cannot show them.',
+            ),
+        ).toBeVisible();
+        const centers = await page.evaluate(() =>
+            (window as any).app.frames[0].regionSet.regions
+                .slice(1)
+                .map(({ center }: any) => Math.round(center.x)),
+        );
+        expect(centers).toEqual([7]);
+    });
 });
