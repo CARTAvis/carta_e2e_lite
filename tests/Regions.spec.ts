@@ -1383,7 +1383,7 @@ test.describe('Regions', () => {
                 if (file.type === 'CRTF') {
                     const notice = page.locator('.bp6-toast').filter({
                         hasText:
-                            'The file has a polyline. Only CARTA can read this shape in CRTF files.',
+                            'The file has a polyline, a ruler and a compass. Only CARTA can read these shapes in CRTF files.',
                     });
                     await notice.getByRole('button', { name: 'Close' }).click();
                     await expect(notice).toBeHidden();
