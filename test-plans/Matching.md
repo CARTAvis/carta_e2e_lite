@@ -1,6 +1,6 @@
 # Matching test plan
 
-**Source:** [`tests/Matching.spec.ts`](../tests/Matching.spec.ts) · **Cases:** 13 (1 expected failure)
+**Source:** [`tests/Matching.spec.ts`](../tests/Matching.spec.ts) · **Cases:** 14 (1 expected failure)
 
 Spatial matching of wide-field and rotated images, and what follows a matched image: cursor info, catalog and vector overlays, region rendering, region files, region inheritance, moments and PV images.
 
@@ -47,3 +47,9 @@ npm test -- --project=test-group3 tests/Matching.spec.ts
 - Pixel-coordinate region files are always read in the reference image's grid, even with a matched image active. Confirm that this is intended.
 - New moment maps are matched automatically only when the source is the spatial reference.
 - Slanted PV cuts and widths above 1 average along the wrong axis; this is the `LineBoxRegions.cc:118` defect tracked in LineProfiles, so these PV tests use axis-aligned cuts (or check only geometry) with width 1.
+
+## Regression checks
+
+| Case                                 | Action                                                                                                 | Expected result                                                                                                                                                       |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unmatch an image with smaller pixels | Freeze the cursor on `contour-dashes.fits`, match `contour-dashes-matched.fits` to it, and unmatch it. | The cursor value is asked for at the matched position. The view spans the same sky after unmatching ([#3262](https://github.com/CARTAvis/carta-frontend/issues/3262)) |

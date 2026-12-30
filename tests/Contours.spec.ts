@@ -1248,3 +1248,29 @@ test.describe('Contours', () => {
         });
     });
 });
+
+test('The histogram export of the dialog names the image and the channel', async ({
+    page,
+}, testInfo) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    await page.evaluate(() => (window as any).app.frames[0].setChannel(2));
+    await expect
+        .poll(() => page.evaluate(() => (window as any).app.frames[0].channel))
+        .toBe(2);
+    await openDialog(page);
+    const plot = dialog(page).locator('.line-plot-component').first();
+    await plot.hover();
+    const downloading = page.waitForEvent('download');
+    await plot.locator('[data-icon="th"]').click();
+    const download = await downloading;
+    expect(download.suggestedFilename()).toMatch(
+        /^cube\.fits-channel-2-histogram-.*\.tsv$/,
+    );
+    const file = testInfo.outputPath('histogram.tsv');
+    await download.saveAs(file);
+    expect((await readFile(file, 'utf8')).split('\n')[0]).toBe(
+        '# cube.fits channel 2 histogram',
+    );
+});

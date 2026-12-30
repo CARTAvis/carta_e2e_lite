@@ -396,10 +396,12 @@ test.describe('Computed polarization statistics', () => {
                     index >= frame.frameInfo.fileInfoExtended.stokes
                         ? frame.polarizations[index]
                         : index;
-                const data = app.regionHistograms
+                const stored = app.regionHistograms
                     .get(frame.frameInfo.fileId)
                     ?.get(-1)
-                    ?.get(key)?.histograms;
+                    ?.get(key);
+                const data = (stored?.get?.('bins:auto;bounds:auto') ?? stored)
+                    ?.histograms;
                 return data ? (Array.from(data.bins) as number[]) : [];
             });
         await expect

@@ -198,3 +198,27 @@ test.describe('Cursor Info Widget', () => {
         await expect(world).toHaveText(shownWorld!);
     });
 });
+
+test('Spectral text of the cursor needs a rest frequency and keeps small wavelengths', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    const bar = page.getByTestId('viewer-cursor-info-bar');
+    await carta.goto();
+    // 1 GHz without a rest frequency: there is no velocity to show.
+    await carta.loadImage('conv-no-rest.fits');
+    await page.evaluate(() => {
+        const frame = (window as any).app.activeFrame;
+        frame.setCursorPosition({ x: 1, y: 1 });
+    });
+    await expect(bar).toContainText('Frequency (LSRK):');
+    await expect(bar).not.toContainText('elocity');
+
+    // 650 nm in m
+    await carta.loadImage('conv-wave.fits');
+    await page.evaluate(() => {
+        const frame = (window as any).app.activeFrame;
+        frame.setCursorPosition({ x: 1, y: 1 });
+    });
+    await expect(bar).toContainText(/avelength[^:]*: 6\.50*e-7 m/);
+});

@@ -1643,3 +1643,54 @@ test('Malformed numeric comparisons cannot be applied to a catalog', async ({
     await apply.click();
     await expectCatalogInfo(catalog, '3 filtered entries');
 });
+
+test('A table goes back to the order of the file and filters again after no matches', async ({
+    page,
+}) => {
+    await openImage(page);
+    const catalog = await openCatalog(page, 'catalog-sky.vot');
+    const firstNames = () =>
+        page.evaluate(() => {
+            const [profile] = (
+                window as any
+            ).app.catalogStore.catalogProfileStores.values();
+            return Array.from(profile.rows.data.get(0).data).slice(0, 5);
+        });
+    const original = await firstNames();
+    expect(original[0]).toBe('Alpha');
+    // Neither order of the right ascension is the order of the file.
+    const header = catalog.getByTestId('filterable-table-header-1').last();
+    const orders = [];
+    for (let click = 0; click < 3; click++) {
+        await header.click();
+        await expectCatalogInfo(catalog, 'total 5 entries');
+        await expect
+            .poll(() =>
+                page.evaluate(() => {
+                    const [profile] = (
+                        window as any
+                    ).app.catalogStore.catalogProfileStores.values();
+                    return profile.rows.isLoading;
+                }),
+            )
+            .toBe(false);
+        orders.push(await firstNames());
+    }
+    // One of the first two orders is the reverse of the other.
+    expect(orders[1]).toEqual([...orders[0]].reverse());
+    expect(orders[2]).toEqual(original);
+
+    const filter = catalog
+        .getByTestId('filterable-table-filter-input-0')
+        .first();
+    const apply = catalog.getByTestId('catalog-filter-button');
+    await filter.fill('No such source');
+    await apply.click();
+    await expectCatalogInfo(catalog, '0 filtered entries');
+    await filter.fill('Alpha');
+    await apply.click();
+    await expectCatalogInfo(catalog, '1 filtered entries');
+    await expect(catalog.getByTestId('filterable-table-0-0')).toHaveText(
+        'Alpha',
+    );
+});

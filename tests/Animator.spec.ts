@@ -493,3 +493,22 @@ test.describe('Animator', () => {
         });
     });
 });
+
+test('The step buttons are off during playback', async ({ page }) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage(cube);
+    await carta.applyLayout(LayoutName.CubeView);
+    const buttons = ['first', 'previous', 'next', 'last'].map((name) =>
+        page.getByTestId(`animator-${name}-button`),
+    );
+    const play = page.getByTestId('animator-play-stop-button');
+    for (const button of buttons) await expect(button).toBeEnabled();
+    await play.click();
+    await expect.poll(() => currentChannel(page)).toBeGreaterThan(0);
+    for (const button of buttons) await expect(button).toBeDisabled();
+    await play.click();
+    for (const button of buttons) await expect(button).toBeEnabled();
+    await buttons[0].click();
+    await expectChannel(page, 0);
+});

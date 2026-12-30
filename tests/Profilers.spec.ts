@@ -3390,9 +3390,72 @@ test('Point profiles display separate Q and U values for the same region', async
             contentType: 'image/png',
         });
     }
-    // carta-frontend#3265, SpatialProfileStore.ts:30 stores one value for
-    // both polarizations. Remove when each readout uses its own sample.
-    expect([[3, 3], [4.5, 4.5], samples]).toContainEqual(labels);
-    test.fail();
     expect(labels).toEqual(samples);
+});
+
+test('Savitzky-Golay smoothing of a frequency profile uses the fitting order', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    const filename = 'gaussian-line-100ghz.fits';
+    await carta.goto();
+    await carta.loadImage(filename);
+    await page.evaluate(async () => {
+        const frame = (window as any).app.activeFrame;
+        await frame.regionSet.addRegionAsync(0, [{ x: 8, y: 8 }]);
+    });
+    await page.locator('#SpectralProfilerButton').click();
+    const profiler = page.getByTestId('spectral-profiler-0-content');
+    await profiler.getByTestId('spectral-profiler-region-dropdown').click();
+    await page
+        .getByTestId('spectral-profiler-region-dropdown-region-1')
+        .click();
+    await waitForSpectralProfile(page, filename);
+    await page
+        .getByTestId('spectral-profiler-0-header-settings-button')
+        .click();
+    await page
+        .getByTestId('spectral-profiler-coordinate-dropdown')
+        .first()
+        .selectOption('Frequency (GHz)');
+    await page.getByRole('tab', { name: 'Smoothing' }).click();
+    await page
+        .getByTestId('smoothing-settings-method-dropdown')
+        .selectOption('Savitzky-Golay');
+    const kernel = page.getByTestId('smoothing-settings-kernel-input');
+    await kernel.fill('9');
+    await kernel.press('Tab');
+    const order = page.getByTestId('smoothing-settings-fitting-order-input');
+    // The published weights of a window of nine samples, from its center.
+    const weights: Record<number, number[]> = {
+        2: [59, 54, 39, 14, -21].map((w) => w / 231),
+        4: [179, 135, 30, -55, 15].map((w) => w / 429),
+    };
+    // The line has a continuum of 1 K, a peak of 6 K and a sigma of 3 channels.
+    const line = (offset: number) => 1 + 6 * Math.exp(-(offset ** 2) / 18);
+    for (const fittingOrder of [2, 4]) {
+        await order.fill(String(fittingOrder));
+        await order.press('Tab');
+        const peak = weights[fittingOrder].reduce(
+            (sum, w, i) => sum + (i ? 2 : 1) * w * line(i),
+            0,
+        );
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    (peak) =>
+                        Math.abs(
+                            Math.max(
+                                ...((
+                                    window as any
+                                ).app.widgetsStore.spectralProfileWidgets.get(
+                                    'spectral-profiler-0',
+                                ).fittingStore.fittingData.y as number[]),
+                            ) - peak,
+                        ),
+                    peak,
+                ),
+            )
+            .toBeLessThan(1e-3);
+    }
 });

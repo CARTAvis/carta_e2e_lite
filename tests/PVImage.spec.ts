@@ -1679,3 +1679,125 @@ test.describe('PV Preview', () => {
         await verifyPreviewPixels(25, 115, 'M17_SWex 25ch transposed');
     });
 });
+
+test.describe('PV generator inputs', () => {
+    const openWithRegion = async (
+        page: Page,
+        image: string,
+        type: number,
+        points: Point[],
+    ) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.loadImage(image);
+        await page.evaluate(
+            async ({ type, points }) => {
+                await (
+                    window as unknown as CartaWindow
+                ).app.activeFrame.regionSet.addRegionAsync(type, points);
+            },
+            { type, points },
+        );
+        await carta.selectMenuItem('Widgets', 'PV Generator');
+        await pvCutDropdown(page).selectOption({ label: 'Region 1' });
+    };
+
+    for (const [name, first] of [
+        ['outside the image', { x: -20, y: 8 }],
+        ['shorter than a pixel', { x: 1.7, y: 8 }],
+    ] as const) {
+        test(`Generates from a polyline whose first segment is ${name}`, async ({
+            page,
+        }) => {
+            const second = name === 'outside the image' ? -10 : 2;
+            await openWithRegion(page, 'cube.fits', 2, [
+                first,
+                { x: second, y: 8 },
+                { x: 13, y: 8 },
+            ]);
+            await expect(generateButton(page)).toBeEnabled();
+            await generateButton(page).click();
+            await expect(
+                page.getByTestId('image-view-header-title'),
+            ).toContainText('cube_pv.fits', { timeout: 30_000 });
+            const pv = (await getFrames(page)).find(
+                (frame) => frame.filename === 'cube_pv.fits',
+            );
+            // Pixel (x, 8) of channel 0 is 1 + 8 / 16, except at x = 2.
+            expect(pv!.height).toBe(5);
+            expect(await pixel(page, pv!.width - 4, 0, true)).toBeCloseTo(
+                1.5,
+                3,
+            );
+        });
+    }
+
+    test('Generation is off for an image without channels', async ({
+        page,
+    }) => {
+        await openWithRegion(page, 'single.fits', 1, [
+            { x: 4, y: 8 },
+            { x: 12, y: 8 },
+        ]);
+        await expect(generateButton(page)).toBeDisabled();
+        await expect(previewButton(page)).toBeDisabled();
+    });
+
+    test('Average width shows the value that is used', async ({ page }) => {
+        await openWithRegion(page, 'cube.fits', 1, [
+            { x: 4, y: 8 },
+            { x: 12, y: 8 },
+        ]);
+        const input = averageWidthInput(page);
+        const used = () =>
+            page.evaluate(
+                () =>
+                    [
+                        ...(
+                            window as any
+                        ).app.widgetsStore.pvGeneratorWidgets.values(),
+                    ][0].width,
+            );
+        await input.fill('7');
+        await input.press('Tab');
+        await expect(input).toHaveValue('7');
+        for (const text of ['25', '0', '2.5']) {
+            await input.fill(text);
+            await input.press('Tab');
+            await expect
+                .poll(async () => Number(await input.inputValue()))
+                .toBe(await used());
+            const width = await used();
+            expect(Number.isInteger(width)).toBe(true);
+            expect(width).toBeGreaterThanOrEqual(1);
+            expect(width).toBeLessThanOrEqual(20);
+        }
+    });
+
+    test('Cancel stops the first preview', async ({ page, baseURL }) => {
+        // PV_REQUEST is 75 and STOP_PV_PREVIEW is 86 in the ICD.
+        const events: number[] = [];
+        const cartaPort = new URL(baseURL!).port;
+        await page.routeWebSocket(
+            new RegExp(`localhost:${cartaPort}/`),
+            (ws) => {
+                const server = ws.connectToServer();
+                ws.onMessage((message) => {
+                    const bytes = Buffer.from(message);
+                    const event = bytes.length >= 8 ? bytes.readUInt16LE(0) : 0;
+                    if (event === 75 || event === 86) events.push(event);
+                    // The preview never answers, so that it is still running.
+                    if (event !== 75) server.send(message);
+                });
+            },
+        );
+        await new PlaywrightDevPage(page).goto();
+        await openWithRegion(page, 'cube.fits', 1, [
+            { x: 4, y: 8 },
+            { x: 12, y: 8 },
+        ]);
+        await previewButton(page).click();
+        await expect.poll(() => events).toEqual([75]);
+        await page.getByRole('button', { name: 'Cancel' }).click();
+        await expect.poll(() => events).toEqual([75, 86]);
+    });
+});
