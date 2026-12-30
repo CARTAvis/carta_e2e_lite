@@ -2057,3 +2057,59 @@ preferencesTest(
         expect(await calls()).toEqual(['install', 'dismiss', 'install']);
     },
 );
+
+preferencesTest(
+    'The favorite colormaps are first in the colormap menu, also after a reload',
+    async ({ page, saved }) => {
+        await tab(page, 'Render Configuration');
+        const favorites = page.getByTestId('favorite-colormaps-dropdown');
+        await expect(favorites).toHaveText('None');
+        await favorites.click();
+        const popover = page.locator('.colormap-select-popover:visible');
+        const choice = (name: string) =>
+            popover.getByRole('menuitemcheckbox', { name, exact: true });
+        await choice('viridis').click();
+        // The menu stays open, and a search finds the others.
+        const search = popover.getByPlaceholder('Filter...');
+        await search.fill('okabe');
+        await choice('okabe_ito').click();
+        await search.fill('');
+        await expect(choice('viridis')).toBeChecked();
+        await expect(favorites).toHaveText('2 selected');
+        expect(saved.favoriteColormaps).toEqual(['viridis', 'okabe_ito']);
+
+        await page.reload();
+        await new PlaywrightDevPage(page).loadImage('cube.fits');
+        const config = page.getByTestId('render-config-0-content');
+        if (!(await config.isVisible()))
+            await page.getByTestId('render-config-0-header-title').click();
+        const colormap = () =>
+            page.evaluate(
+                () => (window as any).app.activeFrame.renderConfig.colorMap,
+            );
+        const before = await colormap();
+        const dropdown = config.getByTestId('colormap-dropdown');
+        await dropdown.click();
+        const items = popover.getByRole('menuitem');
+        await expect(items.nth(0)).toHaveText('viridis');
+        await expect(items.nth(1)).toHaveText('okabe_ito');
+        expect(await colormap()).toBe(before);
+
+        // The first match is shown in the image. Escape takes it back, and Enter keeps it.
+        await search.fill('ylorr');
+        await expect.poll(colormap).toBe('YlOrRd');
+        await page.keyboard.press('Escape');
+        await expect(popover).toBeHidden();
+        await expect.poll(colormap).toBe(before);
+        await dropdown.click();
+        await expect(search).toHaveValue('');
+        await search.fill('okabe');
+        await page.keyboard.press('Enter');
+        await expect(popover).toBeHidden();
+        expect(await colormap()).toBe('okabe_ito');
+        // The next search starts from the whole menu, and does not change the image.
+        await dropdown.click();
+        await expect(items.nth(2)).toHaveText('cividis');
+        expect(await colormap()).toBe('okabe_ito');
+    },
+);
