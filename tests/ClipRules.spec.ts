@@ -253,3 +253,36 @@ test('The buttons of the clip range stay in one row, which the mouse drags', asy
         /bp6-active/,
     );
 });
+
+test('A narrow panel has a menu for the clip range, next to the limits', async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 690, height: 800 });
+    await open(page, 'clip-rules.fits');
+    const config = page.getByTestId('render-config-0-content');
+    if (!(await config.isVisible()))
+        await page.getByTestId('render-config-0-header-title').click();
+    const menu = page.getByTestId('clip-range-select');
+    await expect(menu).toBeInViewport();
+    await expect(page.locator('.percentile-buttons')).toBeHidden();
+    const names = await menu.locator('option').allTextContents();
+    expect([...names.slice(0, 3), names.at(-1)]).toEqual([
+        'Auto',
+        'ZScale',
+        '90%',
+        'Custom',
+    ]);
+    // It is above the limits that it changes, and as wide as they are.
+    const box = (await menu.boundingBox())!;
+    const limit = (await page.getByTestId('clip-min-input').boundingBox())!;
+    expect(box.y).toBeLessThan(limit.y);
+    expect(Math.abs(box.width - limit.width)).toBeLessThan(1);
+    expect(Math.abs(box.x - limit.x)).toBeLessThan(1);
+
+    const previous = await clip(page);
+    await menu.selectOption('ZScale');
+    await expect.poll(async () => (await clip(page)).rule).toBe('zscale');
+    await expect
+        .poll(async () => (await clip(page)).max)
+        .not.toBe(previous.max);
+});
