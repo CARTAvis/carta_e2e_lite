@@ -9,7 +9,7 @@ import {
 } from '../utilities';
 
 for (const database of ['SIMBAD', 'VizieR']) {
-    test(`${database} online catalog query recovers from a failed mirror and plots sources`, async ({
+    test(`${database} online catalog query tries other mirrors when one fails, and plots sources`, async ({
         page,
     }, testInfo) => {
         const carta = new PlaywrightDevPage(page);
@@ -42,7 +42,9 @@ for (const database of ['SIMBAD', 'VizieR']) {
         <TR><TD>179.999</TD><TD>-30</TD><TD>Beta</TD></TR>
         </TABLEDATA></DATA></TABLE></RESOURCE></VOTABLE>`;
         let discoveries = 0;
-        let requests = 0;
+        // The host of each request. The first query fails on three mirrors, and the second one only on its first mirror.
+        const hosts: string[] = [];
+        const isFailing = (url: string) => hosts.push(new URL(url).host) <= 4;
         await page.route('**/viz-bin/votable?**', async (route) => {
             const params = new URL(route.request().url()).searchParams;
             expect(params.get('-c.eq')).toBe('J2000');
@@ -54,21 +56,20 @@ for (const database of ['SIMBAD', 'VizieR']) {
                     body: votable,
                 });
             } else {
-                requests++;
+                const isFailed = isFailing(route.request().url());
                 expect(params.get('-source')).toBe('e2e/sources,');
                 expect(params.get('-out.max')).toBe('2');
                 await route.fulfill({
-                    status: requests === 1 ? 503 : 200,
+                    status: isFailed ? 503 : 200,
                     contentType: 'application/xml',
-                    body: requests === 1 ? 'Mirror unavailable' : votable,
+                    body: isFailed ? 'Mirror unavailable' : votable,
                 });
             }
         });
         await page.route('**/sim-tap/sync?**', async (route) => {
             const url = new URL(route.request().url());
             expect(url.searchParams.get('query')).toContain('FROM basic');
-            requests++;
-            if (requests === 1) {
+            if (isFailing(url.href)) {
                 await route.fulfill({
                     status: 503,
                     headers: { 'access-control-allow-origin': '*' },
@@ -145,9 +146,7 @@ for (const database of ['SIMBAD', 'VizieR']) {
         await expect(submit).toBeEnabled();
         await submit.click();
         await expect(
-            page.getByText(
-                /(?:Request to mirror .* failed|Request failed with status code 503)/,
-            ),
+            page.getByText(/None of the mirrors .* worked/),
         ).toBeVisible();
         await expect(dialog).toBeVisible();
         await expect(query).toBeEnabled();
@@ -155,7 +154,14 @@ for (const database of ['SIMBAD', 'VizieR']) {
 
         await submit.click();
         await expect(dialog).toBeHidden();
-        expect(requests).toBe(2);
+        await expect(
+            page.getByText(
+                `The ${database} mirror ${hosts[3]} did not work, so CARTA uses ${hosts[4]}`,
+            ),
+        ).toBeVisible();
+        expect(hosts).toHaveLength(5);
+        expect(new Set(hosts.slice(0, 3)).size).toBe(3);
+        expect(hosts.slice(3)).toEqual(hosts.slice(0, 2));
 
         const catalog = page.locator('.catalog-overlay');
         await expect(
