@@ -1,6 +1,6 @@
 # PVImage test plan
 
-**Source:** [`tests/PVImage.spec.ts`](../tests/PVImage.spec.ts) · **Cases:** 32
+**Source:** [`tests/PVImage.spec.ts`](../tests/PVImage.spec.ts) · **Cases:** 33
 
 PV generator validation, output, preview and cancellation.
 

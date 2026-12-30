@@ -26,6 +26,8 @@ export class BackendLink {
     private isSilent = false;
     private shouldHold: Matcher = () => false;
     private heldMessages: (() => void)[] = [];
+    private isHoldingAnswers = false;
+    private heldAnswers: { body: Buffer; give: () => void }[] = [];
     /** Changes a message on its way to the backend. */
     changeSent: (message: Buffer) => Buffer = (message) => message;
     /** Changes a message on its way to the page. */
@@ -62,8 +64,13 @@ export class BackendLink {
                         return;
                     }
                     const body = this.changeReceived(message);
-                    this.received.push({ connection, body });
-                    client.send(body);
+                    const give = () => {
+                        this.received.push({ connection, body });
+                        client.send(body);
+                    };
+                    if (this.isHoldingAnswers)
+                        this.heldAnswers.push({ body, give });
+                    else give();
                 });
             },
         );
@@ -85,7 +92,27 @@ export class BackendLink {
         this.shouldHold = () => false;
         this.heldMessages.splice(0).forEach((send) => send());
     }
+    /** Holds everything that the backend sends, in its order, until `releaseAnswers`. A lost connection takes it with it. */
+    holdAnswers() {
+        this.isHoldingAnswers = true;
+    }
+    get heldBodies() {
+        return this.heldAnswers.map(({ body }) => body);
+    }
+    get numHeldAnswers() {
+        return this.heldAnswers.length;
+    }
+    /** Gives the page the first `count` answers that are held, and goes on to hold the others. */
+    releaseFirstAnswers(count: number) {
+        this.heldAnswers.splice(0, count).forEach(({ give }) => give());
+    }
+    releaseAnswers() {
+        this.isHoldingAnswers = false;
+        this.heldAnswers.splice(0).forEach(({ give }) => give());
+    }
     disconnect() {
+        this.isHoldingAnswers = false;
+        this.heldAnswers = [];
         this.heldMessages = [];
         this.shouldHold = () => false;
         this.client!.close({ code: 1012, reason: 'Injected connection loss' });

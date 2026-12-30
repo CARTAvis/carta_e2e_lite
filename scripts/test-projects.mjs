@@ -68,6 +68,7 @@ const testGroups = [
             '**/RegionAnalysis.spec.ts',
             '**/RegionFiles.spec.ts',
             '**/Regions.spec.ts',
+            '**/ShownPlane.spec.ts',
             '**/Snippets.spec.ts',
             '**/Statistics.spec.ts',
             '**/Stokes.spec.ts',
