@@ -7,7 +7,7 @@ import { PlaywrightDevPage, waitForPaint, waitForTiles } from '../utilities';
 const inside = { x: 32, y: 32 };
 const corner = { x: 2, y: 2 };
 
-const regionType = { point: 0, ruler: 14, compass: 16 };
+const regionType = { point: 0, rectangle: 3, ruler: 14, compass: 16 };
 
 async function open(page: Page) {
     const carta = new PlaywrightDevPage(page);
@@ -255,5 +255,191 @@ test.describe('Positions Outside the Sky', () => {
         );
         await expect(query).toBeEnabled();
         expect(queries).toHaveLength(1);
+    });
+
+    /**
+     * Matches a second image to outside-sky.fits, with the view centered on a pixel of
+     * outside-sky.fits, and shows only the second image.
+     */
+    async function openMatched(
+        page: Page,
+        filename: string,
+        center: { x: number; y: number },
+    ) {
+        const carta = await open(page);
+        await page.evaluate(() =>
+            (window as any).app.preferenceStore.setPreference(
+                'imageMultiPanelEnabled',
+                false,
+            ),
+        );
+        await carta.loadImage(filename, true);
+        const isMatched = await page.evaluate(async (center) => {
+            const { app } = window as any;
+            app.frames[0].setCenter(center.x, center.y);
+            app.setSpatialReference(app.frames[0]);
+            await app.setSpatialMatchingEnabled(app.frames[1], true);
+            return !!app.activeFrame.spatialReference;
+        }, center);
+        expect(isMatched).toBe(true);
+        await waitForPaint(page);
+    }
+
+    /** The page position of a pixel of the matched image. */
+    async function toPage(page: Page, point: { x: number; y: number }) {
+        const stage = (await page.locator('.region-stage').boundingBox())!;
+        const { x, y } = await page.evaluate((point) => {
+            const frame = (window as any).app.activeFrame;
+            const view = frame.spatialReference.requiredFrameView;
+            const { x, y } = frame.spatialTransform.transformCoordinate(
+                point,
+                true,
+            );
+            return {
+                x: (x - view.xMin) / (view.xMax - view.xMin),
+                y: (view.yMax - y) / (view.yMax - view.yMin),
+            };
+        }, point);
+        return { x: stage.x + x * stage.width, y: stage.y + y * stage.height };
+    }
+
+    const clearSelection = (page: Page) =>
+        page.evaluate(() =>
+            (window as any).app.activeFrame.regionSet.clearSelection(),
+        );
+
+    test('A matched image keeps its place when the view moves to sky it does not show', async ({
+        page,
+    }) => {
+        // RA 240 is in both images. RA 180, the middle of the reference, is not.
+        await openMatched(page, 'outside-sky-120.fits', { x: 7.2, y: 32 });
+        const transform = () =>
+            page.evaluate(() => {
+                const { spatialTransform } = (window as any).app.activeFrame;
+                return {
+                    scale: spatialTransform.scale,
+                    translation: spatialTransform.translation,
+                };
+            });
+        const matched = await transform();
+        expect(matched.scale).toBeGreaterThan(0.1);
+
+        await page.evaluate(
+            ({ x, y }) => (window as any).app.frames[0].setCenter(x, y),
+            inside,
+        );
+
+        expect(await transform()).toEqual(matched);
+        const center = await page.evaluate(() => {
+            const { x, y } = (window as any).app.activeFrame.center;
+            return { x, y };
+        });
+        // The reference moves by 25 pixels
+        expect(Math.abs(center.x)).toBeLessThan(200);
+        expect(Math.abs(center.y)).toBeLessThan(200);
+    });
+
+    test('A region that a matched image shows in part is drawn without its center', async ({
+        page,
+    }) => {
+        await openMatched(page, 'outside-sky-60.fits', inside);
+        // The matched image shows the sky up to pixel 46.3 of the reference
+        const id = await addRegion(page, regionType.rectangle, [
+            { x: 50, y: 32 },
+            { x: 14, y: 10 },
+        ]);
+        await clearSelection(page);
+        await waitForPaint(page);
+        await expect.poll(() => regionInk(page)).toBeGreaterThan(100);
+
+        await setPoints(page, id, [
+            { x: 58, y: 32 },
+            { x: 2, y: 2 },
+        ]);
+        await waitForPaint(page);
+        await expect.poll(() => regionInk(page)).toBe(0);
+    });
+
+    test('Dragging a region corner on a matched image stops where the reference has no sky', async ({
+        page,
+    }) => {
+        await openMatched(page, 'outside-sky-60.fits', { x: 13.6, y: 32 });
+        await page.evaluate(() =>
+            (window as any).app.preferenceStore.setPreference(
+                'regionCreationMode',
+                'corner',
+            ),
+        );
+        const id = await addRegion(page, regionType.rectangle, [
+            { x: 13.6, y: 32 },
+            { x: 6, y: 6 },
+        ]);
+        await page.evaluate((id) => {
+            const { regionSet } = (window as any).app.activeFrame;
+            regionSet.selectSingleRegion(
+                regionSet.regions.find((r: any) => r.regionId === id),
+            );
+        }, id);
+        await waitForPaint(page);
+        const stage = (await page.locator('.region-stage').boundingBox())!;
+        const points = () =>
+            page.evaluate(
+                (id) =>
+                    (window as any).app.activeFrame
+                        .getRegion(id)
+                        .controlPoints.map(({ x, y }: any) => ({ x, y })) as {
+                        x: number;
+                        y: number;
+                    }[],
+                id,
+            );
+        const before = await points();
+        const start = await page.evaluate(() => {
+            const anchor = (window as any).Konva.stages
+                .flatMap((s: any) => s.find('#top-left'))
+                .find((n: any) => n);
+            const { x, y } = anchor.getAbsolutePosition();
+            return { x: x as number, y: y as number };
+        });
+        await page.mouse.move(stage.x + start.x, stage.y + start.y);
+        await page.mouse.down();
+        // Pixel 25 is RA 254, which the reference shows. Pixel 10 is RA 290, which it does not.
+        const onSky = await toPage(page, { x: 25, y: 40 });
+        await page.mouse.move(onSky.x, onSky.y, { steps: 5 });
+        const resized = await points();
+        expect(resized[1].x).toBeGreaterThan(before[1].x + 1);
+        const outside = await toPage(page, { x: 10, y: 40 });
+        await page.mouse.move(outside.x, outside.y, { steps: 5 });
+        await page.mouse.up();
+
+        for (const { x, y } of await points()) {
+            expect(Math.abs(x)).toBeLessThan(100);
+            expect(Math.abs(y)).toBeLessThan(100);
+        }
+    });
+
+    test('No region is created on a matched image where the reference has no sky', async ({
+        page,
+    }) => {
+        await openMatched(page, 'outside-sky-60.fits', { x: 13.6, y: 32 });
+        const centers = () =>
+            page.evaluate(() =>
+                (window as any).app.activeFrame.regionSet.regions
+                    .slice(1)
+                    .map(({ center }: any) => Math.round(center.x)),
+            );
+        const clickWithPointTool = async (point: { x: number; y: number }) => {
+            await page.getByTestId('point-region-shortcut-button').click();
+            const { x, y } = await toPage(page, point);
+            await page.mouse.click(x, y);
+            await waitForPaint(page);
+        };
+        // Pixel 10 is RA 290, which the reference does not show. Pixel 32 is RA 240, its pixel 7.
+        await clickWithPointTool({ x: 10, y: 32 });
+        expect(await centers()).toEqual([]);
+        await page.keyboard.press('Escape');
+
+        await clickWithPointTool({ x: 32, y: 32 });
+        await expect.poll(centers).toEqual([7]);
     });
 });
