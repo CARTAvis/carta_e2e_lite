@@ -890,7 +890,7 @@ export class PlaywrightDevPage {
             await this.page
                 .getByRole('textbox', { name: 'Filter by filename with fuzzy' })
                 .press('Enter');
-            await this.page.getByText(folder, { exact: true }).first().click();
+            await fbDialog.getByText(folder, { exact: true }).first().click();
             // wait for filter input to be ready again or clear it
             const filterBox = this.page.getByRole('textbox', {
                 name: 'Filter by filename with fuzzy',
@@ -909,7 +909,9 @@ export class PlaywrightDevPage {
             .press('Enter');
         await this.page.waitForTimeout(100);
 
-        await this.page.getByText(file, { exact: true }).first().click();
+        // Search only the dialog: the name of an open image is also in the page
+        // behind it, and the filter can take longer than the wait above.
+        await fbDialog.getByText(file, { exact: true }).first().click();
         await expect(this.page.getByText(`= ${file}`)).toBeVisible({
             timeout: 1000,
         });

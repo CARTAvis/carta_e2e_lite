@@ -69,6 +69,7 @@ const testGroups = [
     {
         name: 'test-group5',
         testMatch: [
+            '**/AutoScaling.spec.ts',
             '**/ChannelMap.spec.ts',
             '**/Conversions.spec.ts',
             '**/BackendConnection.spec.ts',
