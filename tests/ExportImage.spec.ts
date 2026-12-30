@@ -132,7 +132,6 @@ for (const [bg, rgba, svgFill] of [
         carta: _c,
     }, testInfo) => {
         await setPreference(page, 'exportBackgroundColor', bg);
-        await setPreference(page, 'vectorGraphicFormat', 'svg');
 
         const png = await exportVia(
             page,
@@ -169,7 +168,6 @@ test('exports a PDF with page size matching the view', async ({
     page,
     carta: _c,
 }, testInfo) => {
-    await setPreference(page, 'vectorGraphicFormat', 'pdf');
     const png = await exportVia(page, 'PNG', testInfo.outputPath('view.png'));
     const { width, height } = await pngPixel(page, png.bytes, 0, 0);
     const pdf = await exportVia(page, 'PDF', testInfo.outputPath('view.pdf'));
@@ -189,7 +187,6 @@ test('200% PNG export doubles the pixel size', async ({
     carta: _c,
 }, testInfo) => {
     const carta = new PlaywrightDevPage(page);
-    await setPreference(page, 'vectorGraphicFormat', 'svg');
     const base = await pngPixel(
         page,
         (await exportVia(page, 'PNG', testInfo.outputPath('1x.png'))).bytes,
@@ -222,31 +219,12 @@ test('legacy transparent-background preference still exports transparent', async
     expect((await pngPixel(page, png.bytes, 1, 1)).rgba[3]).toBe(0);
 });
 
-test('menu shows the vector format chosen in preferences', async ({
-    page,
-    carta: _c,
-}) => {
-    const carta = new PlaywrightDevPage(page);
-    for (const [pref, shown, hidden] of [
-        ['svg', 'SVG', 'PDF'],
-        ['pdf', 'PDF', 'SVG'],
-    ] as const) {
-        await setPreference(page, 'vectorGraphicFormat', pref);
-        await openExportMenu(page);
+test('menu shows PNG, SVG and PDF', async ({ page, carta: _c }) => {
+    await openExportMenu(page);
+    for (const name of ['PNG', 'SVG', 'PDF'])
         await expect(
-            page.getByRole('button', { name: shown, exact: true }),
+            page.getByRole('button', { name, exact: true }),
         ).toBeVisible();
-        await expect(
-            page.getByRole('button', { name: hidden, exact: true }),
-        ).toHaveCount(0);
-        await page
-            .locator('.root-menu')
-            .getByText('File', { exact: true })
-            .click();
-        await expect(
-            page.getByRole('menuitem', { name: 'Export Image' }),
-        ).toHaveCount(0);
-    }
 });
 
 test('an export closes the toolbar export menu', async ({
@@ -255,11 +233,6 @@ test('an export closes the toolbar export menu', async ({
 }, testInfo) => {
     const menu = toolbarMenu(page);
     for (const button of ['PNG', 'SVG', 'PDF'] as const) {
-        await setPreference(
-            page,
-            'vectorGraphicFormat',
-            button === 'PDF' ? 'pdf' : 'svg',
-        );
         await page.getByTestId('export-image-view-button').click();
         await expect(menu).toBeVisible();
         // Choosing a resolution keeps the menu open.
@@ -367,7 +340,6 @@ for (const format of ['SVG', 'PDF'] as const) {
         page,
         carta: _c,
     }, testInfo) => {
-        await setPreference(page, 'vectorGraphicFormat', format.toLowerCase());
         const menu = toolbarMenu(page);
         await page.mouse.move(...(await imageCenter(page)));
         await page.getByTestId('export-image-view-button').click();

@@ -56,13 +56,6 @@ type Comparison = {
 
 type Exported = { png: Buffer; other: Buffer; otherPng: Buffer };
 
-async function setVectorFormat(page: Page, format: 'svg' | 'pdf') {
-    await page.evaluate(async (value) => {
-        const app = (window as any).app;
-        await app.preferenceStore.setPreference('vectorGraphicFormat', value);
-    }, format);
-}
-
 async function download(
     page: Page,
     button: 'PNG' | 'SVG' | 'PDF',
@@ -90,7 +83,6 @@ async function exportBoth(
     name: string,
     format: 'svg' | 'pdf',
 ): Promise<Exported> {
-    await setVectorFormat(page, format);
     const png = await download(page, 'PNG', testInfo.outputPath(`${name}.png`));
     const otherPath = testInfo.outputPath(`${name}.${format}`);
     const other = await download(
@@ -1656,7 +1648,6 @@ test.describe('Vector export matches the screen', () => {
         await expect(
             page.locator('#image-panel-0-0 .overlay-canvas'),
         ).toHaveCount(0);
-        await setVectorFormat(page, 'svg');
         const svg = await download(
             page,
             'SVG',
@@ -1674,7 +1665,6 @@ test.describe('Vector export matches the screen', () => {
     }, testInfo) => {
         await carta.loadImage('M17_SWex.fits');
         await settle(page);
-        await setVectorFormat(page, 'pdf');
         const pdf = await download(
             page,
             'PDF',
@@ -1798,7 +1788,6 @@ test.describe('Vector export matches the screen', () => {
             }, frame);
             await carta.setZoom(frame, 3);
             await settle(page);
-            await setVectorFormat(page, 'svg');
             const svg = await download(
                 page,
                 'SVG',
@@ -2968,7 +2957,6 @@ async function expectExportToWait(
         whileWaiting?: () => Promise<void>;
     } = {},
 ) {
-    await setVectorFormat(page, 'svg');
     const downloadPromise = page.waitForEvent('download', {
         timeout: 30_000,
     });
@@ -3478,7 +3466,6 @@ test.describe('Exports leave the screen and the selection alone', () => {
         });
         await settle(page);
         const svg = await exportBoth(page, testInfo, 'nan-transparent', 'svg');
-        await setVectorFormat(page, 'pdf');
         const pdfPath = testInfo.outputPath('nan-transparent.pdf');
         await download(page, 'PDF', pdfPath);
         const prefix = testInfo.outputPath('nan-transparent-pdf-transparent');
@@ -3698,7 +3685,6 @@ test.describe('Letters that the base fonts of a PDF lack', () => {
                 .setText(text);
         }, text);
         await settle(page);
-        await setVectorFormat(page, 'pdf');
         const path = testInfo.outputPath('letters.pdf');
         await download(page, 'PDF', path);
         const list = execFileSync('pdfimages', ['-list', path]).toString();
