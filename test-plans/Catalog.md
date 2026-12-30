@@ -73,3 +73,7 @@ The configured frontend (`carta-frontend`) owns radius/diameter arithmetic in `s
 | Case                                         | Action                                                                                        | Expected result                                                                                                                                  |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Order of the file and filter without matches | Click a column header three times. Filter a text column for an absent name, then for `Alpha`. | The third click gives the order of the file. The second filter shows one entry ([#3267](https://github.com/CARTAvis/carta-frontend/issues/3267)) |
+
+## Return to file order and replot after an empty filter
+
+Plot the four on-image sources of `catalog-sky.vot`. Right ascensions are unsorted. Click the RA header three times. Require ascending and descending orders and then the five original rows in the table. Filter to no matches and immediately filter for Alpha. Replot and check one active source at Alpha's original coordinates with the expected teal overlay.

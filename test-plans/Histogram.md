@@ -1,6 +1,6 @@
 # Histogram test plan
 
-**Source:** [`tests/Histogram.spec.ts`](../tests/Histogram.spec.ts) · **Cases:** 6
+**Source:** [`tests/Histogram.spec.ts`](../tests/Histogram.spec.ts) · **Cases:** 8
 
 Channel-dependent histogram and pixel-bound validation.
 
@@ -51,3 +51,7 @@ npm test -- --project=test-group1 tests/Histogram.spec.ts
 ## Coverage additions
 
 Compute all 255 finite pixels independently and compare every histogram bin for channels 0 and 4, including the distinct x=2 spectrum. Attach the final-channel plot PNG.
+
+## Manual bounds after zoom (two cases)
+
+Run on channel 0 of `cube.fits` and on `faint.fits` at one millionth the amplitude. Zoom the X axis to 1–1.25 K or µK. Turn off Auto pixel bounds. Require the first and last bin centers of the entire 16-bin histogram. Enter −1 and 1.5 in the corresponding units. Verify the accepted bounds, first center, bin width and all 16 counts including the upper edge.

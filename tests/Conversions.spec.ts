@@ -1374,6 +1374,22 @@ test.describe('Time Conversions', () => {
             '+28.000000000 h',
         ]);
 
+        const iso = page.getByTestId('animator-relative-reference-iso');
+        const before = await labels.allTextContents();
+        await iso.fill('2024-02-30T16:00:00');
+        await iso.press('Enter');
+        await expect(page.getByText(/Enter a UTC date-time/)).toBeVisible();
+        await expect(labels).toHaveText(before);
+        await iso.fill('2024-02-29T16:00:00');
+        await iso.press('Enter');
+        await expect(page.getByText(/Enter a UTC date-time/)).toBeHidden();
+        const hours = (Date.UTC(2026, 0, 1) - Date.UTC(2024, 1, 29)) / 3600000;
+        await expect(labels).toHaveText(
+            [0, 24, 48].map(
+                (offset) => '+' + (hours + offset).toFixed(9) + ' h',
+            ),
+        );
+
         // Stepping through the series loads each epoch's pixels.
         await carta.closeWidget('animator-0-floating-settings');
         await page.getByTestId('animator-first-button').click();

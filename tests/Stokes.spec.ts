@@ -785,6 +785,7 @@ async function smoothedScatter(page: Page) {
                 colors,
                 rgbCounts,
                 indicator: props.indicatorInteractionChannel,
+                nearest: props.cursorNearestPoint,
             };
         });
 }
@@ -985,4 +986,108 @@ test.describe('Stokes smoothing channel colors', () => {
             });
         });
     }
+});
+
+async function openFractionalGaps(page: Page) {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('stokes-gaps.fits');
+    await carta.selectMenuItem('Widgets', 'Stokes Analysis Widget');
+    const widget = page.getByTestId('stokes-0-content');
+    const id = await page.evaluate(async () => {
+        const f = (window as any).app.activeFrame;
+        const r = await f.regionSet.addRegionAsync(0, [{ x: 8, y: 8 }]);
+        f.regionSet.setFocusedRegion(r);
+        return r.regionId;
+    });
+    await widget.getByTestId('region-dropdown').selectOption(String(id));
+    await page.getByTestId('stokes-0-header-settings-button').click();
+    await page
+        .getByTestId('stokes-0-floating-settings-0-content')
+        .getByTestId('spectral-profiler-coordinate-dropdown')
+        .selectOption('Channel');
+    await carta.closeWidget('stokes-0-floating-settings');
+    const fractional = widget.locator(
+        '.stokes-analysis-toolbar input[type="checkbox"]',
+    );
+    const points = async () =>
+        (await smoothedScatter(page))?.data.map((p: any) => [p.z, p.x, p.y]);
+    const absolute = [
+        [0, 3, 4.5],
+        [1, 6.75, 8.25],
+        [2, 15, 15],
+        [3, 33, 27],
+        [4, 72, 48],
+    ];
+    await expect.poll(points).toEqual(absolute);
+    await fractional.check({ force: true });
+    await expect.poll(async () => (await points())?.[0]).toEqual([0, 200, 300]);
+    const result = await points();
+
+    return { widget, fractional, points, absolute, result };
+}
+
+test('Fractional scatter leaves gaps for zero and blank intensity', async ({
+    page,
+}) => {
+    const { result } = await openFractionalGaps(page);
+    expect(result.filter(([z]: number[]) => z !== 1)).toEqual([
+        [0, 200, 300],
+        [2, 250, 250],
+        [3, NaN, NaN],
+        [4, 300, 200],
+    ]);
+    expect(result).toHaveLength(5);
+    // Remove this guard and marker when zero I produces the same gap as blank I.
+    const gap = [1, NaN, NaN];
+    if (!result[1].slice(1).every(Number.isNaN)) {
+        expect(result[1]).toEqual([1, Infinity, Infinity]);
+    }
+    test.fail(true, 'Fractional Q and U divide by zero at channel 1');
+    expect(result[1]).toEqual(gap);
+});
+
+test('Fractional scatter retains channel indices across zero and blank intensity', async ({
+    page,
+}, info) => {
+    const { widget, fractional, points, absolute, result } =
+        await openFractionalGaps(page);
+    expect(result.map(([z]: number[]) => z)).toEqual([0, 1, 2, 3, 4]);
+    expect(result[2]).toEqual([2, 250, 250]);
+    expect(result[3]).toEqual([3, NaN, NaN]);
+    expect(result[4]).toEqual([4, 300, 200]);
+    await info.attach('fractional-gaps.png', {
+        body: await widget.screenshot(),
+        contentType: 'image/png',
+    });
+    const pos = await widget
+        .locator('.profile-plot-qvsu canvas[role="img"]')
+        .evaluate((c) => {
+            let f = (c as any)[
+                Object.keys(c).find((k) => k.startsWith('__reactFiber$'))!
+            ];
+            while (f && !f.stateNode?.chartArea) f = f.return;
+            const { chartArea: a, props: p } = f.stateNode;
+            const r = c.getBoundingClientRect();
+            return [
+                r.left +
+                    a.left +
+                    ((250 - p.xMin) / (p.xMax - p.xMin)) * (a.right - a.left),
+                r.top +
+                    a.bottom -
+                    ((250 - p.yMin) / (p.yMax - p.yMin)) * (a.bottom - a.top),
+            ];
+        });
+    await page.mouse.move(pos[0], pos[1]);
+    await expect
+        .poll(async () => (await smoothedScatter(page))?.nearest)
+        .toEqual({ x: 250, y: 250 });
+    await page.mouse.click(pos[0], pos[1]);
+    await expect
+        .poll(() =>
+            page.evaluate(() => (window as any).app.activeFrame.channel),
+        )
+        .toBe(2);
+    await fractional.uncheck({ force: true });
+    await expect.poll(points).toEqual(absolute);
 });

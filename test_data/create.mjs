@@ -109,7 +109,7 @@ function write(
                     const source = Math.exp(
                         -(((x - 8) / 3.2) ** 2 + ((y - 8) / 3.2) ** 2) / 2,
                     );
-                    const value =
+                    let value =
                         x === 1 && y === 1 && !spectralProfile
                             ? NaN
                             : spectralProfile
@@ -122,6 +122,11 @@ function write(
                                     : varyingStokes && s === 2
                                       ? 3 - z / 4
                                       : s + 1);
+                    // Preserve finite Q and U even where the denominator is missing.
+                    if (varyingStokes === 'gaps' && s === 0) {
+                        if (z === 1) value = 0;
+                        if (z === 3) value = NaN;
+                    }
                     data.writeFloatBE(
                         value,
                         4 * (((s * channels + z) * 16 + y) * 16 + x),
@@ -186,6 +191,8 @@ write('no-rest.fits', 5, 1, false);
 write('incompatible-spectral.fits', 5, 1, true, 1, true);
 write('iquv.fits', 5, 4);
 write('stokes-varying.fits', 5, 4, true, 1, false, 0, 0, undefined, true);
+write('stokes-gaps.fits', 5, 4, true, 1, false, 0, 0, undefined, 'gaps');
+write('faint.fits', 4, 1, true, 1e-6);
 write('stokes.I.fits');
 write('stokes.Q.fits', 5, 1, true, 2);
 write('stokes.U.fits', 5, 1, true, 3);

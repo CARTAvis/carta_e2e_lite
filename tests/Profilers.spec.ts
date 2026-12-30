@@ -3518,3 +3518,115 @@ test('Spatial profile clears a peak on a blank row and recovers the next row', a
         });
     }
 });
+
+test('Delayed Q cannot replace a U spectrum, channel marker or TSV', async ({
+    page,
+}, info) => {
+    let hold = true;
+    const delayed: Buffer[] = [];
+    let release = () => {};
+    await page.routeWebSocket(
+        (url) => url.hostname === 'localhost',
+        (ws) => {
+            const server = ws.connectToServer();
+            server.onMessage((msg) => {
+                // SPECTRAL_PROFILE_DATA carries the coordinate string in each profile.
+                if (
+                    hold &&
+                    Buffer.isBuffer(msg) &&
+                    msg.length >= 8 &&
+                    msg.readUInt16LE(0) === 26 &&
+                    msg.includes(Buffer.from('Qz'))
+                ) {
+                    delayed.push(msg);
+                    release = () => {
+                        hold = false;
+                        for (const data of delayed) ws.send(data);
+                    };
+                    return;
+                }
+                ws.send(msg);
+            });
+        },
+    );
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('stokes-varying.fits');
+    await carta.applyLayout(LayoutName.CubeView);
+    await page.evaluate(async () => {
+        const f = (window as any).app.activeFrame;
+        f.setChannel(1);
+        const r = await f.regionSet.addRegionAsync(0, [{ x: 8, y: 8 }]);
+        f.regionSet.setFocusedRegion(r);
+    });
+    const widget = page.getByTestId('spectral-profiler-0-content');
+    const select = async (s: string) => {
+        await widget
+            .getByTestId('spectral-profiler-polarization-dropdown')
+            .click();
+        await page
+            .getByRole('menuitem', { name: 'Stokes ' + s, exact: true })
+            .click();
+        await page.keyboard.press('Escape');
+    };
+    const plot = widget.locator('.line-plot-component');
+    const series = () =>
+        page.evaluate(() =>
+            (window as any).app.widgetsStore.spectralProfileWidgets
+                .get('spectral-profiler-0')
+                .plotData?.data.map((row: any[]) => row.map((p) => p.y)),
+        );
+    await select('Q');
+    await expect.poll(() => delayed.length).toBeGreaterThan(0);
+    await select('U');
+    // I=1.5*2^z, Q/I=2+z/4, U/I=3-z/4 at (8,8).
+    const u = [4.5, 8.25, 15, 27, 48],
+        q = [3, 6.75, 15, 33, 72];
+    await expect.poll(series).toEqual([u]);
+    release();
+    // Wait for the late Q data to reach the point's profile cache.
+    await expect
+        .poll(() =>
+            page.evaluate(() => {
+                const app = (window as any).app;
+                const profile = app.spectralProfiles
+                    .get(app.activeFrame.frameInfo.fileId)
+                    ?.get(1)
+                    ?.profiles.get('Qz')
+                    ?.values()
+                    .next().value;
+                return Array.from(profile?.values ?? []);
+            }),
+        )
+        .toEqual(q);
+    await waitForPaint(page);
+    await expect.poll(series).toEqual([u]);
+    const marker = await plot.locator('canvas[role="img"]').evaluate((c) => {
+        let f = (c as any)[
+            Object.keys(c).find((k) => k.startsWith('__reactFiber$'))!
+        ];
+        while (f && !f.stateNode?.props?.markers) f = f.return;
+        return f.stateNode.props.markers
+            .filter((m: any) => m.id === 'marker-channel-current')
+            .map((m: any) => m.value);
+    });
+    // Native GHz frequency at channel one (1 km/s radio velocity).
+    expect(marker).toEqual([expect.closeTo(1 - 1 / 299792.458, 9)]);
+    await info.attach('u-after-q.png', {
+        body: await plot.screenshot(),
+        contentType: 'image/png',
+    });
+    await plot.hover();
+    const pending = page.waitForEvent('download');
+    await plot
+        .locator('.profiler-toolbar a')
+        .filter({ has: page.locator('[data-icon="th"]') })
+        .click();
+    const rows = (await readFile((await (await pending).path())!, 'utf8'))
+        .trim()
+        .split('\n')
+        .filter((l) => !l.startsWith('#'));
+    expect(rows.map((l) => Number(l.split('\t')[1]))).toEqual(u);
+    await select('Q');
+    await expect.poll(series).toEqual([q]);
+});

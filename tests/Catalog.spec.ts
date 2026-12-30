@@ -1657,7 +1657,9 @@ test('A table goes back to the order of the file and filters again after no matc
             return Array.from(profile.rows.data.get(0).data).slice(0, 5);
         });
     const original = await firstNames();
-    expect(original[0]).toBe('Alpha');
+    expect(original).toEqual(['Alpha', 'Beta', 'Gamma', 'Delta', 'Outside']);
+    await plotOverlay(page, catalog, 4);
+    const alpha = (await coordinatePoints(page))[0];
     // Neither order of the right ascension is the order of the file.
     const header = catalog.getByTestId('filterable-table-header-1').last();
     const orders = [];
@@ -1679,6 +1681,17 @@ test('A table goes back to the order of the file and filters again after no matc
     // One of the first two orders is the reverse of the other.
     expect(orders[1]).toEqual([...orders[0]].reverse());
     expect(orders[2]).toEqual(original);
+    expect(orders.slice(0, 2)).toContainEqual([
+        'Outside',
+        'Gamma',
+        'Beta',
+        'Delta',
+        'Alpha',
+    ]);
+    for (const [i, name] of original.entries())
+        await expect(
+            catalog.getByTestId('filterable-table-' + i + '-0'),
+        ).toHaveText(String(name));
 
     const filter = catalog
         .getByTestId('filterable-table-filter-input-0')
@@ -1693,4 +1706,18 @@ test('A table goes back to the order of the file and filters again after no matc
     await expect(catalog.getByTestId('filterable-table-0-0')).toHaveText(
         'Alpha',
     );
+    await catalog.getByTestId('catalog-plot-button').click();
+    // The GPU buffer retains its original capacity after filtering.
+    await expect
+        .poll(() =>
+            page.evaluate(() => {
+                const store = (window as any).app.catalogStore;
+                return store.catalogCounts.get(store.activeCatalogFiles.at(-1));
+            }),
+        )
+        .toBe(1);
+    await expect
+        .poll(async () => (await coordinatePoints(page))[0])
+        .toEqual(alpha);
+    await expectCanvasRgb(page, '#catalog-canvas', [0, 163, 150]);
 });

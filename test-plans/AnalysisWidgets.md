@@ -1,6 +1,6 @@
 # AnalysisWidgets test plan
 
-**Source:** [`tests/AnalysisWidgets.spec.ts`](../tests/AnalysisWidgets.spec.ts) · **Cases:** 10
+**Source:** [`tests/AnalysisWidgets.spec.ts`](../tests/AnalysisWidgets.spec.ts) · **Cases:** 11
 
 Histogram widget selection, cube histograms of Stokes and HDF5 cubes, smoothing of overlaid spectral profiles, spectral line query column and frequency-shift controls, and moment generation from an HDF5 cube with a region and mask, and from a rest-frame spectral range.
 
@@ -44,3 +44,7 @@ npm test -- --project=test-group1 tests/AnalysisWidgets.spec.ts
 ## Blank and flat planes
 
 Open `conv-blank-rows.fits`. Change the manual bin count and clipping percentile as the display moves from an all-NaN plane through constant zero to two ramps. Check 0, 256, 240 and 240 finite samples, finite display bounds and blank color #137CBD. The two ramps differ by 100 K and must render the same gray and white reference pixels.
+
+## Render Configuration with an empty histogram interval
+
+Use channel 0 of `cube.fits`, linear gray and a 0–3 K clip. Zoom the plot to −1 through 0.5 K. Check zero plotted counts and a finite, increasing Y axis. Double-click to restore the axes and 255 samples. The clip and gray pixel at (8, 8) must be unchanged. Choosing 100% then sets −3.875 to 1.9375 K and changes the pixel.

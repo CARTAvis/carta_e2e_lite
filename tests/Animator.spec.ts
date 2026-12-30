@@ -510,8 +510,15 @@ test('The step buttons are off during playback', async ({ page }) => {
     for (const button of buttons) await expect(button).toBeDisabled();
     await play.click();
     for (const button of buttons) await expect(button).toBeEnabled();
-    await buttons[0].click();
-    await expectChannel(page, 0);
+    for (const [button, channel] of [
+        [0, 0],
+        [2, 1],
+        [3, 109],
+        [1, 108],
+    ]) {
+        await buttons[button].click();
+        await expectChannel(page, channel);
+    }
 });
 
 test('Closing a playing cube ignores its delayed tile and paints the next cube', async ({
