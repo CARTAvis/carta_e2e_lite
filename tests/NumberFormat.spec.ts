@@ -133,3 +133,28 @@ test('Coordinates have more digits, and change between degrees and sexagesimal',
         .poll(async () => (await coordinates()).wcs[0])
         .toMatch(/^17:56:/);
 });
+
+test('Offset coordinates do not offer a number format, because their unit follows the view', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('HD163296_13CO_2-1_subimage.fits');
+    const button = page.getByTestId('overlay-coordinate-button');
+    const formats = ['degrees', 'sexagesimal'].map((format) =>
+        page.getByTestId(`coordinate-format-${format}`),
+    );
+    const offset = page.locator('.offset-switch');
+    await button.click();
+    for (const format of formats)
+        await expect(format).not.toHaveClass(/bp6-disabled/);
+    await offset.click();
+    for (const format of formats) {
+        await expect(format).toHaveClass(/bp6-disabled/);
+        await expect(format.locator('.bp6-icon-tick')).toHaveCount(0);
+    }
+    await offset.click();
+    for (const format of formats)
+        await expect(format).not.toHaveClass(/bp6-disabled/);
+    await expect(formats[1].locator('.bp6-icon-tick')).toHaveCount(1);
+});
