@@ -19,6 +19,7 @@ const testGroups = [
             '**/Mask.spec.ts',
             '**/NumberFormat.spec.ts',
             '**/RasterDisplay.spec.ts',
+            '**/SettingsPanels.spec.ts',
             '**/Contours.spec.ts',
             '**/CursorInfo.spec.ts',
             '**/Histogram.spec.ts',

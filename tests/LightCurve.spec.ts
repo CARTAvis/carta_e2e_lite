@@ -202,32 +202,6 @@ test('The source is found in a circle beside it, and measured there on all days'
     ).toBeVisible();
 });
 
-test('The settings show their controls as a whole', async ({ page }) => {
-    await openCurve(page);
-    await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
-    const settings = page.locator('.light-curve-settings');
-    await expect(settings).toBeVisible();
-    /** The controls that reach out of the window, by their class */
-    const cut = () =>
-        settings.evaluate((panel) => {
-            const { left, right } = panel.getBoundingClientRect();
-            return Array.from(panel.querySelectorAll('input, select, button'))
-                .filter((control) => {
-                    const box = control.getBoundingClientRect();
-                    return box.right > right || box.left < left;
-                })
-                .map((control) => control.className || control.tagName);
-        });
-    expect(await cut()).toEqual([]);
-    // Drag the right edge far to the left. The window stops at its least width.
-    const box = (await settings.boundingBox())!;
-    await page.mouse.move(box.x + box.width, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(box.x + 100, box.y + box.height / 2, { steps: 5 });
-    await page.mouse.up();
-    expect(await cut()).toEqual([]);
-});
-
 test('The pixels of the region give the largest value of each day, and the flux density', async ({
     page,
 }) => {
