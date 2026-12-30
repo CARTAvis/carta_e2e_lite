@@ -107,7 +107,7 @@ test('A new channel and its clip range are shown together', async ({
                 return calculate.apply(this, arguments);
             };
             activeFrame.setChannels(channel, 0, true);
-            while (renderConfig.histChannel !== channel) {
+            while (activeFrame.shown?.channel !== channel) {
                 await new Promise(requestAnimationFrame);
             }
             regionAnalyses.calculate = calculate;

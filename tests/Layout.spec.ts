@@ -71,7 +71,7 @@ test('Workspace save retries and restores the image channel', async ({
     await expect(openDialog).toBeHidden();
     await expect
         .poll(() =>
-            page.evaluate(() => (window as any).app.activeFrame.channel),
+            page.evaluate(() => (window as any).app.activeFrame.shown?.channel),
         )
         .toBe(4);
     expect(await pixel(page, 8, 8)).toBeCloseTo(24, 5);

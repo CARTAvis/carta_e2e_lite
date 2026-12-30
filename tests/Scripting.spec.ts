@@ -98,9 +98,9 @@ const seen = (page: Page) =>
             active: app.activeFrame.filename,
             images: app.frames.map((f: any) => ({
                 name: f.filename,
-                channel: f.channel,
+                channel: f.shownChannel,
                 requiredChannel: f.requiredChannel,
-                stokes: f.stokes,
+                stokes: f.shownStokes,
                 regions: f.regionSet.regions.map((r: any) => [
                     r.regionId,
                     r.controlPoints.map(({ x, y }: any) => [x, y]),

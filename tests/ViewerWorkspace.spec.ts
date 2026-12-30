@@ -809,7 +809,9 @@ test.describe('Popout Viewer', () => {
         await page.getByTestId('animator-next-button').click();
         await expect
             .poll(() =>
-                page.evaluate(() => (window as any).app.activeFrame.channel),
+                page.evaluate(
+                    () => (window as any).app.activeFrame.shown?.channel,
+                ),
             )
             .toBe(1);
         for (const [x, y] of [
@@ -1230,7 +1232,7 @@ test.describe('Channel Map Beams', () => {
             await expect
                 .poll(() =>
                     page.evaluate(
-                        () => (window as any).app.activeFrame.channel,
+                        () => (window as any).app.activeFrame.shown?.channel,
                     ),
                 )
                 .toBe(channel);
@@ -1307,7 +1309,7 @@ async function workspaceState(page: Page) {
             frames: app.frames.map((f: any) => ({
                 name: f.filename,
                 hdu: f.frameInfo.hdu,
-                channel: f.channel,
+                channel: f.shownChannel,
                 colormap: f.renderConfig.colorMap,
                 spatial: f.spatialReference?.filename ?? null,
                 spectral: f.spectralReference?.filename ?? null,

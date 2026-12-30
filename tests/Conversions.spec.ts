@@ -915,13 +915,17 @@ test.describe('Spectral Axis Conversions', () => {
         });
         await expect
             .poll(() =>
-                page.evaluate(() => (window as any).app.frames[1].channel),
+                page.evaluate(
+                    () => (window as any).app.frames[1].shown?.channel,
+                ),
             )
             .toBe(15);
         await page.evaluate(() => (window as any).app.frames[0].setChannel(10));
         await expect
             .poll(() =>
-                page.evaluate(() => (window as any).app.frames[1].channel),
+                page.evaluate(
+                    () => (window as any).app.frames[1].shown?.channel,
+                ),
             )
             .toBe(10);
 

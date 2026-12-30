@@ -104,8 +104,7 @@ test.describe('Workspace full state', () => {
         await expect
             .poll(() =>
                 page.evaluate(
-                    () =>
-                        (window as any).app.frames[0].renderConfig.histChannel,
+                    () => (window as any).app.frames[0].shown?.channel,
                 ),
             )
             .toBe(2);

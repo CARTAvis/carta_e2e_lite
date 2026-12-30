@@ -25,8 +25,8 @@ const drawnPixels = (page: Page, index = 0, channel?: number) =>
             const { fileId } = frame.frameInfo;
             const plane = {
                 fileId,
-                channel: channel ?? frame.channel,
-                stokes: frame.stokes,
+                channel: channel ?? frame.shownChannel,
+                stokes: frame.shownStokes,
             };
             // The whole image is one tile.
             const [tile] = frame.requiredTiles[0].map((t: any) => t.encode());

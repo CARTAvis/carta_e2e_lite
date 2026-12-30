@@ -836,7 +836,7 @@ test.describe('Region and Result of Each Moment', () => {
         const PANGLE = 17;
         await page.evaluate((stokes) => {
             const frame = (window as any).app.activeFrame;
-            frame.setChannels(frame.channel, stokes, true);
+            frame.setChannels(frame.requiredChannel, stokes, true);
         }, PANGLE);
         await selectMoments(page, ['-1', '5', '8']);
         await clickGenerate(page);

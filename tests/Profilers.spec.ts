@@ -2462,7 +2462,9 @@ test.describe('Profiler Matching', () => {
         });
         await expect
             .poll(() =>
-                page.evaluate(() => (window as any).app.frames[1].channel),
+                page.evaluate(
+                    () => (window as any).app.frames[1].shown?.channel,
+                ),
             )
             .toBe(0);
 

@@ -371,7 +371,7 @@ test.describe('Computed polarization statistics', () => {
             await expect
                 .poll(() =>
                     page.evaluate(
-                        () => (window as any).app.activeFrame.channel,
+                        () => (window as any).app.activeFrame.shown?.channel,
                     ),
                 )
                 .toBe(channel);

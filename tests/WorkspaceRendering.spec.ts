@@ -96,7 +96,7 @@ function readContours(app: any) {
         channel: frame.requiredChannel,
         stokes: frame.requiredPolarizationIndex,
         rasterUsesCube: config.isUsingCubeHistogram,
-        rasterChannelMean: config.channelHistogram?.mean ?? null,
+        rasterChannelMean: frame.shown?.histogram?.mean ?? null,
         rasterRange: [config.scaleMinVal, config.scaleMaxVal],
         colorMap: config.colorMap,
         contoursUseCube: config.isUsingCubeHistogramContours,

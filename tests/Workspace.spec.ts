@@ -898,7 +898,7 @@ test.describe('Workspace', () => {
                 page.evaluate(() => [
                     (window as any).app.activeFrame.frameInfo.fileInfoExtended
                         .stokes,
-                    (window as any).app.activeFrame.stokes,
+                    (window as any).app.activeFrame.shown?.stokes,
                 ]),
             )
             .toEqual([4, 2]);
@@ -5529,7 +5529,7 @@ blend.addSelectedFrame(app.frames[1]);
             await expect
                 .poll(() =>
                     page.evaluate(
-                        () => (window as any).app.activeFrame.channel,
+                        () => (window as any).app.activeFrame.shown?.channel,
                     ),
                 )
                 .toBe(20);
@@ -5553,7 +5553,7 @@ blend.addSelectedFrame(app.frames[1]);
                         restFrequency: {
                             ...frame.restFreqStore.customRestFreq,
                         },
-                        channel: frame.channel,
+                        channel: frame.shownChannel,
                         beam: frame.beamProperties
                             ? {
                                   visible: beam.isVisible,
