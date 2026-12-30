@@ -1053,3 +1053,35 @@ test('Without a login, the address of an image goes to the dashboard and comes b
     const encoded = new URL(page.url()).searchParams.get('redirectParams')!;
     expect(await page.evaluate((text) => atob(text), encoded)).toBe(search);
 });
+
+test('A file that is chosen while the file browser opens stays selected', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    const browser = page.getByTestId('file-browser-dialog');
+    await browser.getByRole('button', { name: 'Close' }).click();
+    await expect(browser).toBeHidden();
+    const numSelected = await page.evaluate(async (folder) => {
+        const { fileBrowserStore } = (window as any).app;
+        const frame = () => new Promise(requestAnimationFrame);
+        fileBrowserStore.setStartingDirectory(folder);
+        fileBrowserStore.showFileBrowser(0);
+        const file = () =>
+            [
+                ...document.querySelectorAll<HTMLElement>(
+                    '[data-testid="file-list"] .bp6-table-cell div',
+                ),
+            ]
+                .reverse()
+                .find((e) => e.textContent === 'J0423-0120_2015-05-24.fits');
+        while (!file()) await frame();
+        file()!.click();
+        await frame();
+        const before = fileBrowserStore.selectedFiles.length;
+        // The dialog opens with an animation of 0.3 seconds.
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        return [before, fileBrowserStore.selectedFiles.length];
+    }, `${fixtureBrowserPath}/time_series`);
+    expect(numSelected).toEqual([1, 1]);
+});
