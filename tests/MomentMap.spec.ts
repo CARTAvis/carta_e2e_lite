@@ -1,6 +1,7 @@
 import { copyFileSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import type { Page } from '@playwright/test';
 import { test, expect } from '../fixtures';
 import {
     activate,
@@ -660,6 +661,76 @@ test.describe('Regions and Spectral Settings', () => {
         await panel(page).locator('.freq-input select').selectOption('GHz');
         const [map] = await generate(page, ['1'], 'no-rest.fits');
         await checkMap(page, map, '1');
+    });
+
+    const intensityUnit = async (page: Page, unit: string) => {
+        await page
+            .getByRole('tab', { name: 'Conversion', exact: true })
+            .click();
+        await page
+            .getByTestId('spectral-profiler-settings-intensity-unit-dropdown')
+            .selectOption(unit);
+        await page.getByRole('tab', { name: 'Moments', exact: true }).click();
+    };
+
+    test('Warns when the middle channel cannot convert the mask', async ({
+        page,
+    }) => {
+        await open(page, 'conv-zero-frequency.fits');
+        await intensityUnit(page, 'K');
+        await control(page, 'mask-dropdown').selectOption({ label: 'Include' });
+        await range(page, 'spectral', 1, 2);
+        const warning = control(page, 'mask-warning');
+        await expect(warning).toContainText('without conversion');
+        await range(page, 'spectral', 1, 1);
+        await expect(warning).toBeHidden();
+    });
+
+    // conv-perplane-beam.fits is in Jy/beam, with a beam per channel. The factor
+    // to Jy/arcsec^2 goes as 1 / (major * minor), but a moment request holds one
+    // mask range for all channels, converted at the middle channel.
+    test('Warns when the mask unit conversion varies across channels', async ({
+        page,
+    }) => {
+        const areas = [4 * 3, 6 * 4, 3 * 2, 5 * 3.5, 7 * 5];
+        const percents = (from: number, to: number) => {
+            const middle = areas[Math.round((from + to) / 2)];
+            const ratios = areas
+                .slice(from, to + 1)
+                .map((area) => Math.round((middle / area) * 100));
+            return `${Math.min(...ratios)}% to ${Math.max(...ratios)}%`;
+        };
+        await open(page, 'conv-perplane-beam.fits');
+        const warning = control(page, 'mask-warning');
+        await intensityUnit(page, 'Jy/arcsec^2');
+        await expect(control(page, 'mask-range-info')).toHaveText(
+            '(Jy/arcsec^2)',
+        );
+        await expect(warning).toBeHidden();
+        await control(page, 'mask-dropdown').selectOption({ label: 'Include' });
+        await expect(warning).toContainText(percents(0, 4));
+
+        // The text wraps, and does not run out of the settings panel.
+        expect(
+            await panel(page).evaluate((e) => e.scrollWidth - e.clientWidth),
+        ).toBeLessThanOrEqual(0);
+
+        // The warning follows the channel range. One channel has one factor.
+        await range(page, 'spectral', 0, 1);
+        await expect(warning).toContainText(percents(0, 1));
+        await range(page, 'spectral', 1, 1);
+        await expect(warning).toBeHidden();
+        await range(page, 'spectral', 0, 4);
+        await expect(warning).toBeVisible();
+
+        // The unit of the image needs no conversion, so the mask is exact.
+        await intensityUnit(page, 'Jy/beam');
+        await expect(control(page, 'mask-range-info')).toHaveText('(Jy/beam)');
+        await expect(warning).toBeHidden();
+        await intensityUnit(page, 'Jy/arcsec^2');
+        await expect(warning).toBeVisible();
+        await control(page, 'mask-dropdown').selectOption({ label: 'None' });
+        await expect(warning).toBeHidden();
     });
 
     test('Toggles cursor modes and exits on typing', async ({ page }) => {
