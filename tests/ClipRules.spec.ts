@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '../fixtures';
-import { open } from '../utilities';
+import { open, PlaywrightDevPage } from '../utilities';
 
 // The noise of test_data/create-clip-rules.mjs is uniform from -1 to 1. Its
 // median is 0 and its first quartile is -0.5, so sigma is 0.5 / 0.6745.
@@ -102,12 +102,11 @@ test('The clip range follows a region, until the region is deleted', async ({
     await page.getByTestId('clip-button-100').click();
     await expectClip(page, null, LINEAR, -1, 100);
 
-    const select = page.getByTestId('clip-region-dropdown');
+    const select = page.getByTestId('histogram-mode-dropdown');
     await select.click();
     await page.getByRole('menuitem', { name: 'Noise' }).click();
     await expect(select).toHaveText('Noise');
     await expectClip(page, null, LINEAR, -1, 1);
-    await expect(page.getByTestId('histogram-mode-dropdown')).toBeDisabled();
 
     // The region moves over the bright pixel, and back.
     const move = (x: number) =>
@@ -145,6 +144,71 @@ test('The clip range follows a region, until the region is deleted', async ({
             ),
         );
     });
-    await expect(select).toHaveText('Image');
+    await expect(select).toHaveText('Per-channel');
     await expectClip(page, null, LINEAR, -1, 1);
+});
+
+test('The Histogram menu goes between a region, the channel and the cube', async ({
+    page,
+}) => {
+    const select = page.getByTestId('histogram-mode-dropdown');
+    const choose = async (name: string) => {
+        await select.click();
+        await page.getByRole('menuitem', { name, exact: true }).click();
+        await expect(select).toHaveText(name);
+    };
+    const addRegion = () =>
+        page.evaluate(() =>
+            (window as any).app.activeFrame.regionSet.addRegionAsync(
+                3,
+                [
+                    { x: 20, y: 16 },
+                    { x: 22, y: 30 },
+                ],
+                0,
+                'Noise',
+            ),
+        );
+    const isCube = () =>
+        page.evaluate(
+            () =>
+                (window as any).app.activeFrame.renderConfig
+                    .isUsingCubeHistogram,
+        );
+
+    await open(page, 'clip-rules.fits');
+    if (!(await page.getByTestId('render-config-0-content').isVisible()))
+        await page.getByTestId('render-config-0-header-title').click();
+    await addRegion();
+    await page.getByTestId('clip-button-100').click();
+    await choose('Noise');
+    await expectClip(page, null, LINEAR, -1, 1);
+    await choose('Per-channel');
+    await expectClip(page, null, LINEAR, -1, 100);
+
+    await choose('Noise');
+    await select.click();
+    await page.getByRole('menuitem', { name: 'Per-cube' }).click();
+    await page.getByRole('alertdialog').getByText('OK').click();
+    await expect(select).toHaveText('Per-cube');
+    await expect.poll(isCube).toBe(true);
+    await choose('Noise');
+    await expectClip(page, null, LINEAR, -1, 1);
+    expect(await isCube()).toBe(false);
+    await choose('Per-cube');
+    expect(await isCube()).toBe(true);
+
+    // An image of one channel has the menu only with a region.
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('dice_four.fits');
+    if (!(await page.getByTestId('render-config-0-content').isVisible()))
+        await page.getByTestId('render-config-0-header-title').click();
+    await expect(select).toBeHidden();
+    await addRegion();
+    await expect(select).toHaveText('Image');
+    await select.click();
+    await expect(page.getByRole('menuitem', { name: 'Per-cube' })).toBeHidden();
+    await page.getByRole('menuitem', { name: 'Noise' }).click();
+    await expect(select).toHaveText('Noise');
 });
