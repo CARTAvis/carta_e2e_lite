@@ -581,10 +581,10 @@ test('Histogram widgets with different bins both follow the channel', async ({
             'histogram-1',
         );
         store.setAutoBins(false);
-        store.setNumBins(4);
+        store.setNumBins(12);
     });
 
-    // What the plots show: every finite pixel of the channel, in 16 and 4 bins.
+    // What the plots show: every finite pixel of the channel, in 16 and 12 bins.
     const shown = () =>
         page.evaluate(() =>
             ['histogram-0', 'histogram-1'].map((id) => {
@@ -595,11 +595,11 @@ test('Histogram widgets with different bins both follow the channel', async ({
                     ?.get(-1)
                     ?.get(app.activeFrame.requiredStokes);
                 const data = stored?.get?.(widget.configKey) ?? stored;
-                const bins = Array.from(data?.histograms?.bins ?? []);
+                const bins = Array.from<number>(data?.histograms?.bins ?? []);
                 return {
                     channel: data?.channel,
-                    bins: bins.length,
-                    pixels: bins.reduce((sum: number, n: any) => sum + n, 0),
+                    bins,
+                    pixels: bins.reduce((sum, n) => sum + n, 0),
                 };
             }),
         );
@@ -608,12 +608,38 @@ test('Histogram widgets with different bins both follow the channel', async ({
             (channel) => (window as any).app.activeFrame.setChannel(channel),
             channel,
         );
-        await expect.poll(shown).toEqual([
-            { channel, bins: 16, pixels: 255 },
-            { channel, bins: 4, pixels: 255 },
-        ]);
+        // cube.fits has one NaN and a distinct spectral line in column 2.
+        const values = Array.from({ length: 256 }, (_, i) => {
+            const x = i % 16,
+                y = Math.floor(i / 16);
+            return x === 1 && y === 1
+                ? NaN
+                : (x === 2 ? channel - 2 : 2 ** channel) * (1 + y / 16);
+        }).filter(Number.isFinite);
+        const min = Math.min(...values),
+            max = Math.max(...values);
+        const expected = [16, 12].map((count) => {
+            const bins = Array(count).fill(0);
+            for (const value of values)
+                bins[
+                    Math.min(
+                        count - 1,
+                        Math.floor(((value - min) * count) / (max - min)),
+                    )
+                ]++;
+            return { channel, bins, pixels: 255 };
+        });
+        await expect.poll(shown).toEqual(expected);
         await expect(
             page.locator('.histogram-widget canvas[role="img"]'),
         ).toHaveCount(2);
+    }
+    for (const [i, plot] of (
+        await page.locator('.histogram-widget .histogram-plot').all()
+    ).entries()) {
+        await test.info().attach(`histogram-${i}.png`, {
+            body: await plot.screenshot(),
+            contentType: 'image/png',
+        });
     }
 });

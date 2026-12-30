@@ -1056,3 +1056,78 @@ test('The Keep switch and the region choice stay valid', async ({ page }) => {
     await expect(control(page, 'region-dropdown')).toHaveValue('-3');
     await expect(control(page, 'generate-button')).toBeEnabled();
 });
+
+for (const native of [false, true]) {
+    test(
+        native
+            ? 'Entering a rest frequency preserves the velocity range of the moment'
+            : 'A five-channel velocity moment uses the explicit channel range',
+        async ({ page }) => {
+            const file = 'conv-missing-rest.fits';
+            await open(page, file);
+            const axis = panel(page).getByTestId(
+                'spectral-profiler-coordinate-dropdown',
+            );
+            if (native)
+                await axis.selectOption({
+                    label: 'Apparent radial velocity (m/s) (Native WCS)',
+                });
+            const endpoints = async () =>
+                Promise.all(
+                    ['from', 'to'].map(async (side) =>
+                        Number(
+                            await control(
+                                page,
+                                `spectral-range-${side}-input`,
+                            ).inputValue(),
+                        ),
+                    ),
+                );
+            const displayed = native ? [0, 4000] : [0, 4];
+            expect(await endpoints()).toEqual(displayed);
+            await panel(page).locator('.freq-input select').selectOption('GHz');
+            await number(
+                panel(page).getByRole('spinbutton', {
+                    name: 'Rest frequency',
+                    exact: true,
+                }),
+                1.42,
+            );
+            expect(await endpoints()).toEqual(displayed);
+            await page.evaluate(() => {
+                const app = (window as any).app;
+                const service = app.backendService;
+                const request = service.requestMoment.bind(service);
+                service.requestMoment = (message: any) => {
+                    app.sentRange = { ...message.spectralRange };
+                    return request(message);
+                };
+            });
+            // The mean avoids the backend's velocity integration scale on files
+            // without RESTFRQ. Multiply by the number of requested channels.
+            const [map] = await generate(page, ['-1'], file);
+            const sent = await page.evaluate(
+                () => (window as any).app.sentRange,
+            );
+            await activate(page, map.filename);
+            const sum =
+                (await pixel(page, 8, 8, true)) * (sent.max - sent.min + 1);
+            if (native) {
+                // SpectralProfileWidgetStore.requestMoment maps both native
+                // endpoints to the last channel after a rest edit (#3147).
+                // Remove when native and explicit channel requests agree.
+                expect(sent.max).toBe(4);
+                expect([0, 4]).toContain(sent.min);
+                expect(sum).toBeCloseTo(sent.min === 4 ? 5 : 15, 3);
+                test.fail(
+                    true,
+                    'The full velocity range collapses to channel 4',
+                );
+            }
+            expect({ sent, sum }).toEqual({
+                sent: { min: 0, max: 4 },
+                sum: expect.closeTo(15, 3),
+            });
+        },
+    );
+}

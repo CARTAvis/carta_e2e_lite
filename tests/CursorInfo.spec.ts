@@ -205,20 +205,26 @@ test('Spectral text of the cursor needs a rest frequency and keeps small wavelen
     const carta = new PlaywrightDevPage(page);
     const bar = page.getByTestId('viewer-cursor-info-bar');
     await carta.goto();
-    // 1 GHz without a rest frequency: there is no velocity to show.
     await carta.loadImage('conv-no-rest.fits');
-    await page.evaluate(() => {
-        const frame = (window as any).app.activeFrame;
-        frame.setCursorPosition({ x: 1, y: 1 });
-    });
+    await moveCursorToPixel(page, 8, 8);
     await expect(bar).toContainText('Frequency (LSRK):');
-    await expect(bar).not.toContainText('elocity');
+    await expect(bar).not.toContainText(/velocity/i);
+    await carta.loadImage('conv-visible.fits');
+    await moveCursorToPixel(page, 8, 8);
+    await expect(bar).toContainText(/avelength[^:]*: 5(?:\.0+)?e-7 m/);
+});
 
-    // 650 nm in m
-    await carta.loadImage('conv-wave.fits');
-    await page.evaluate(() => {
-        const frame = (window as any).app.activeFrame;
-        frame.setCursorPosition({ x: 1, y: 1 });
-    });
-    await expect(bar).toContainText(/avelength[^:]*: 6\.50*e-7 m/);
+test('Cursor frequency follows X beyond the four image planes', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('conv-frequency-x.fits');
+    for (const x of [8, 12]) {
+        await moveCursorToPixel(page, x, 8);
+        const bar = page.getByTestId('viewer-cursor-info-bar');
+        await expect(bar).toContainText(
+            `Frequency (LSRK): ${1000 + x}.0000 MHz`,
+        );
+    }
 });

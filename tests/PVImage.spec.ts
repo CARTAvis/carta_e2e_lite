@@ -1773,31 +1773,150 @@ test.describe('PV generator inputs', () => {
         }
     });
 
-    test('Cancel stops the first preview', async ({ page, baseURL }) => {
-        // PV_REQUEST is 75 and STOP_PV_PREVIEW is 86 in the ICD.
-        const events: number[] = [];
-        const cartaPort = new URL(baseURL!).port;
-        await page.routeWebSocket(
-            new RegExp(`localhost:${cartaPort}/`),
-            (ws) => {
-                const server = ws.connectToServer();
-                ws.onMessage((message) => {
-                    const bytes = Buffer.from(message);
-                    const event = bytes.length >= 8 ? bytes.readUInt16LE(0) : 0;
-                    if (event === 75 || event === 86) events.push(event);
-                    // The preview never answers, so that it is still running.
-                    if (event !== 75) server.send(message);
+    for (const progress of [false, true]) {
+        test(`Cancel stops the first preview ${progress ? 'after' : 'before'} progress and allows a retry`, async ({
+            page,
+            baseURL,
+        }) => {
+            // ICD events PV_REQUEST, PV_RESPONSE, PV_PROGRESS, STOP_PV_PREVIEW.
+            const request = 75,
+                response = 76,
+                update = 77,
+                stop = 86;
+            let requests = 0;
+            const stops: number[] = [];
+            let release: (() => void) | undefined;
+            await page.routeWebSocket(
+                new RegExp(`localhost:${new URL(baseURL!).port}/`),
+                (ws) => {
+                    const server = ws.connectToServer();
+                    ws.onMessage((message) => {
+                        const bytes = Buffer.from(message);
+                        const event =
+                            bytes.length >= 8 ? bytes.readUInt16LE(0) : 0;
+                        if (event === request) requests++;
+                        // STOP_PV_PREVIEW has one sfixed32 preview ID, default zero.
+                        if (event === stop)
+                            stops.push(
+                                bytes.length === 8 ? 0 : bytes.readInt32LE(9),
+                            );
+                        server.send(message);
+                    });
+                    server.onMessage((message) => {
+                        const bytes = Buffer.from(message);
+                        const event =
+                            bytes.length >= 8 ? bytes.readUInt16LE(0) : 0;
+                        if (requests === 1) {
+                            if (event === update) return;
+                            if (event === response) {
+                                // Hold the real response. File and preview IDs are both zero.
+                                if (progress) {
+                                    const header = Buffer.from(
+                                        bytes.subarray(0, 8),
+                                    );
+                                    header.writeUInt16LE(update, 0);
+                                    ws.send(
+                                        Buffer.concat([
+                                            header,
+                                            // PvProgress field 3, float32 0.5.
+                                            Buffer.from([0x1d, 0, 0, 0, 0x3f]),
+                                        ]),
+                                    );
+                                }
+                                release = () => ws.send(bytes);
+                                return;
+                            }
+                        }
+                        ws.send(message);
+                    });
+                },
+            );
+            await new PlaywrightDevPage(page).goto();
+            await openWithRegion(page, 'cube.fits', 1, [
+                { x: 4, y: 8 },
+                { x: 12, y: 8 },
+            ]);
+            await previewButton(page).click();
+            await expect.poll(() => !!release).toBe(true);
+            if (progress)
+                await expect
+                    .poll(() =>
+                        page.evaluate(
+                            () =>
+                                (window as any).app.activeFrame
+                                    .requestingPVProgress,
+                        ),
+                    )
+                    .toBe(0.5);
+            await page.getByRole('button', { name: 'Cancel' }).click();
+            await expect.poll(() => stops).toEqual([0]);
+            release!();
+            await expect
+                .poll(() =>
+                    page.evaluate(() => (window as any).app.isFileLoading),
+                )
+                .toBe(false);
+            const orphan = await page.evaluate(
+                () => (window as any).app.previewFrames.size,
+            );
+            await expect(previewWidget(page)).toHaveCount(orphan);
+            if (orphan === 1) {
+                await expect(previewWidget(page)).toBeVisible();
+                await previewCloseBtn(page).click();
+                await expect(previewWidget(page)).toHaveCount(0);
+            }
+            // Retry on a different row, so a stale raster cannot pass.
+            await page.evaluate(async () => {
+                await (window as any).app.activeFrame.regionSet.addRegionAsync(
+                    1,
+                    [
+                        { x: 4, y: 4 },
+                        { x: 12, y: 4 },
+                    ],
+                );
+            });
+            await pvCutDropdown(page).selectOption({ label: 'Region 2' });
+            await expect(previewButton(page)).toBeEnabled();
+            await previewButton(page).click();
+            await expect(previewWidget(page)).toHaveCount(1);
+            const raster = () =>
+                page.evaluate(() => {
+                    const app = (window as any).app;
+                    const [frame] = app.previewFrames.values();
+                    return {
+                        loading: app.isFileLoading,
+                        count: app.previewFrames.size,
+                        width: frame?.frameInfo.fileInfoExtended.width,
+                        height: frame?.frameInfo.fileInfoExtended.height,
+                        data: Array.from<number>(
+                            frame?.previewPVRasterData ?? [],
+                        ),
+                    };
                 });
-            },
-        );
-        await new PlaywrightDevPage(page).goto();
-        await openWithRegion(page, 'cube.fits', 1, [
-            { x: 4, y: 8 },
-            { x: 12, y: 8 },
-        ]);
-        await previewButton(page).click();
-        await expect.poll(() => events).toEqual([75]);
-        await page.getByRole('button', { name: 'Cancel' }).click();
-        await expect.poll(() => events).toEqual([75, 86]);
-    });
+            await expect.poll(() => requests).toBe(2);
+            await expect
+                .poll(raster)
+                .toMatchObject({ loading: false, count: 1, height: 5 });
+            // The second line covers x=4..12 at y=4. Allow 0.05 K for
+            // lossy preview compression (less than a fifth of the row change).
+            await expect
+                .poll(async () => (await raster()).data.length)
+                .toBe(45);
+            const result = await raster();
+            expect(result.width).toBe(9);
+            expect(result.data).toHaveLength(45);
+            result.data.forEach((v, i) =>
+                expect(v).toBeCloseTo(1.25 * 2 ** Math.floor(i / 9), 1),
+            );
+            expect(requests).toBe(2);
+            expect([0, 1]).toContain(orphan);
+            // AppStore.requestPreviewPV accepts a delayed successful response
+            // after Cancel (#3258). Remove when cancelled replies are ignored.
+            test.fail(
+                true,
+                'A cancelled first preview opens on a late success',
+            );
+            expect(orphan).toBe(0);
+        });
+    }
 });

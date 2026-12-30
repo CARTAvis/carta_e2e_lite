@@ -385,3 +385,91 @@ image('gaussian-rectangular.fits', {
         2 *
         Math.exp(-4 * Math.LN2 * (((x - 60) / 10) ** 2 + ((y - 50) / 20) ** 2)),
 });
+
+// Same radio velocities in two unit systems. Beam axes are 4" by 3".
+const velocity = {
+    CTYPE3: 'VRAD',
+    CUNIT3: 'm/s',
+    CRPIX3: 1,
+    CRVAL3: 1e6,
+    CDELT3: 1e5,
+    SPECSYS: 'LSRK',
+};
+for (const [name, BUNIT] of [
+    ['ms', 'Jy/beam'],
+    ['kms', 'Jy/beam'],
+    ['area', 'Jy/arcsec^2'],
+    ['mega', 'MJy/beam'],
+]) {
+    image(`conv-intensity-${name}.fits`, {
+        nz: 5,
+        header: {
+            ...spatial,
+            ...velocity,
+            ...(name === 'kms'
+                ? { CUNIT3: 'km/s', CRVAL3: 1000, CDELT3: 100 }
+                : {}),
+            RESTFRQ: 102e9,
+            BMAJ: 4 / 3600,
+            BMIN: 3 / 3600,
+            BPA: 0,
+            BUNIT,
+        },
+        value: (_x, _y, z) => z + 1,
+    });
+}
+cube(
+    'conv-missing-rest.fits',
+    {
+        ...velocity,
+        CTYPE3: 'VELO-LSR',
+        CRVAL3: 0,
+        CDELT3: 1000,
+        OBSFREQ: 1.420406e9,
+    },
+    5,
+    (_x, _y, z) => z + 1,
+);
+cube('conv-visible.fits', {
+    CTYPE3: 'WAVE',
+    CUNIT3: 'm',
+    CRVAL3: 5e-7,
+    CRPIX3: 1,
+    CDELT3: 1e-9,
+    SPECSYS: 'LSRK',
+});
+image('conv-frequency-x.fits', {
+    nz: 4,
+    header: {
+        CTYPE1: 'FREQ',
+        CUNIT1: 'Hz',
+        CRPIX1: 1,
+        CRVAL1: 1e9,
+        CDELT1: 1e6,
+        CTYPE2: 'RA---SIN',
+        CUNIT2: 'deg',
+        CRPIX2: 8,
+        CRVAL2: 150,
+        CDELT2: -0.001,
+        CTYPE3: 'DEC--SIN',
+        CUNIT3: 'deg',
+        CRPIX3: 2,
+        CRVAL3: 20,
+        CDELT3: 0.001,
+        SPECSYS: 'LSRK',
+        BUNIT: 'K',
+    },
+    value: ramp,
+});
+image('conv-quarter-turn.fits', {
+    header: {
+        ...spatial,
+        CRVAL2: 0,
+        PC1_1: 0,
+        PC1_2: -1,
+        PC2_1: 1,
+        PC2_2: 0,
+        BUNIT: 'K',
+    },
+    value: ramp,
+});

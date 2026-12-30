@@ -3869,7 +3869,41 @@ test('Zoom to 1x is the same after a high resolution export', async ({
     };
     const before = await zoomTo1x();
     expect(before.zoomLevel).toBe(1);
-    for (const label of ['High (200%)', 'Highest (400%)']) {
+    const canvas = page.locator('.region-stage canvas').first();
+    const box = (await canvas.boundingBox())!;
+    // Use one screen position throughout. At 1x this is four image
+    // pixels right and two up from the center of the 16 by 16 cube.
+    const position = {
+        x: Math.floor(box.width / 2) + 4,
+        y: Math.floor(box.height / 2) - 2,
+    };
+    const mark = async () => {
+        await page.getByTestId('point-region-shortcut-button').click();
+        await canvas.click({ position });
+        const point = () =>
+            page.evaluate(() => {
+                const set = (window as any).app.activeFrame.regionSet;
+                const region = set.regions[1];
+                if (!region || region.isTemporary) return;
+                return {
+                    x: region.center.x,
+                    y: region.center.y,
+                    selected: set.selectedRegionIds.has(region.regionId),
+                };
+            });
+        await expect.poll(point).toMatchObject({ selected: true });
+        const result = await point();
+
+        await page.keyboard.press('Delete');
+        await expect.poll(point).toBeUndefined();
+        await viewerCanvas.hover();
+        return result;
+    };
+    const initial = await mark();
+    // The center can fall between screen pixels.
+    expect(Math.abs(initial!.x - 11.5)).toBeLessThanOrEqual(0.51);
+    expect(Math.abs(initial!.y - 9.5)).toBeLessThanOrEqual(0.51);
+    for (const label of ['Normal (100%)', 'High (200%)', 'Highest (400%)']) {
         await page.getByTestId('export-image-view-button').click();
         const download = page.waitForEvent('download');
         await page.getByRole('menuitem', { name: label }).click();
@@ -3882,5 +3916,10 @@ test('Zoom to 1x is the same after a high resolution export', async ({
         const after = await zoomTo1x();
         expect(after.zoomLevel).toBe(1);
         expect(after.width).toBeCloseTo(before.width, 6);
+        expect(await mark()).toEqual(initial);
+        await test.info().attach(`view-${label}.png`, {
+            body: await viewerCanvas.screenshot(),
+            contentType: 'image/png',
+        });
     }
 });

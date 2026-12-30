@@ -3433,29 +3433,38 @@ test('Savitzky-Golay smoothing of a frequency profile uses the fitting order', a
     };
     // The line has a continuum of 1 K, a peak of 6 K and a sigma of 3 channels.
     const line = (offset: number) => 1 + 6 * Math.exp(-(offset ** 2) / 18);
+    const peaks: number[] = [];
     for (const fittingOrder of [2, 4]) {
         await order.fill(String(fittingOrder));
         await order.press('Tab');
-        const peak = weights[fittingOrder].reduce(
-            (sum, w, i) => sum + (i ? 2 : 1) * w * line(i),
-            0,
+        // Center the nine-sample window both on the peak and two
+        // channels down the asymmetric shoulder of the line.
+        const expected = [0, 2].map((offset) =>
+            weights[fittingOrder].reduce(
+                (sum, w, i) =>
+                    sum + w * (line(offset + i) + (i ? line(offset - i) : 0)),
+                0,
+            ),
         );
+        const samples = () =>
+            page.evaluate(() => {
+                const { x, y } = (
+                    window as any
+                ).app.widgetsStore.spectralProfileWidgets.get(
+                    'spectral-profiler-0',
+                ).fittingStore.fittingData;
+                const center = Math.floor(x.length / 2);
+                return [y[center], y[center + 2]];
+            });
+        // 0.0005 K allows float32 rounding, well below the order effect.
         await expect
-            .poll(() =>
-                page.evaluate(
-                    (peak) =>
-                        Math.abs(
-                            Math.max(
-                                ...((
-                                    window as any
-                                ).app.widgetsStore.spectralProfileWidgets.get(
-                                    'spectral-profiler-0',
-                                ).fittingStore.fittingData.y as number[]),
-                            ) - peak,
-                        ),
-                    peak,
-                ),
-            )
-            .toBeLessThan(1e-3);
+            .poll(samples)
+            .toEqual(expected.map((v) => expect.closeTo(v, 3)));
+        peaks.push((await samples())[0]);
+        await test.info().attach(`order-${fittingOrder}.png`, {
+            body: await profiler.screenshot(),
+            contentType: 'image/png',
+        });
     }
+    expect(Math.abs(peaks[0] - peaks[1])).toBeGreaterThan(0.01);
 });

@@ -1,6 +1,6 @@
 # Conversions test plan
 
-**Source:** [`tests/Conversions.spec.ts`](../tests/Conversions.spec.ts) · **Cases:** 25 (2 expected failures)
+**Source:** [`tests/Conversions.spec.ts`](../tests/Conversions.spec.ts) · **Cases:** 29 (2 expected failures)
 
 Sky, spectral, intensity and time conversions, including images whose native frame is not FK5, spectral axes that are not FREQ, per-plane beams and time-series time scales.
 
@@ -47,3 +47,7 @@ CARTA_EXTERNAL_BACKEND=1 npx playwright test tests/Conversions.spec.ts --project
 - Not covered: a FITS file with a TIME CTYPE axis. This CARTA build has no conversion for a time axis inside an image (time conversions exist only for time-series image sets, which the last case covers).
 - After the sky system changes, the viewer's cursor bar keeps the old coordinates until the cursor moves again; the tests move the cursor after each change.
 - Backend `FileExtInfoLoader::AddBeamEntry` (history-beam branch) writes the major axis to BMIN and the minor to BMAJ. Not tested here (needs a HISTORY-beam fixture); worth checking.
+
+## Spectral intensity conversion (4 cases)
+
+Open the four `conv-intensity-*.fits` cubes and check the native menu selection and samples 1 through 5. Convert to K and export TSV. For the same velocity grid in m/s and km/s, the two Jy/beam profiles must match the same Rayleigh-Jeans prediction. Repeat with Jy/arcsec² and MJy/beam, accounting for beam area and the mega prefix. Check the axis labels and compare channels 0 and 4 in both plot and file within 0.02% ([#3264](https://github.com/CARTAvis/carta-frontend/issues/3264)).
