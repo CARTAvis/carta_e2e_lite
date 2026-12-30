@@ -218,6 +218,48 @@ test('A drag in the histogram gives the range, and its edge means no limit', asy
     await expect.poll(() => masks(page)).toHaveLength(1);
 });
 
+test('A drag in a histogram that is zoomed in gives limits close to its end', async ({
+    page,
+}) => {
+    await load(page, 'cube.fits');
+    await openMaskTab(page);
+    // The settings float above the histogram. The plot shows the first hundredth of it.
+    const [low, high] = await page.evaluate(() => {
+        const { app } = window as any;
+        app.widgetsStore.floatingWidgets.forEach((widget: any) =>
+            widget.setDefaultPosition?.(0, 0),
+        );
+        const { min, max } = app.activeFrame.renderConfig.histogramMin
+            ? {
+                  min: app.activeFrame.renderConfig.histogramMin,
+                  max: app.activeFrame.renderConfig.histogramMax,
+              }
+            : { min: 0, max: 0 };
+        const end = min + (max - min) / 100;
+        [...app.widgetsStore.renderConfigWidgets.values()].forEach(
+            (store: any) => store.setXBounds(min, end),
+        );
+        return [min, end];
+    });
+    expect(high).toBeGreaterThan(low);
+    await page.getByTestId('image-mask-select').click();
+    const box = (await page
+        .locator('.histogram-plot canvas')
+        .first()
+        .boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width * 0.4, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.8, y, { steps: 5 });
+    await page.mouse.up();
+    const limit = async (name: string) =>
+        Number(await page.getByTestId(`image-mask-${name}`).inputValue());
+    await expect(page.getByTestId('image-mask-min')).not.toHaveValue('');
+    expect(await limit('min')).toBeGreaterThan(low);
+    expect(await limit('max')).toBeGreaterThan(await limit('min'));
+    expect(await limit('max')).toBeLessThan(high);
+});
+
 test('A workspace keeps the mask, and makes a moment image with the mask that it was made with', async ({
     page,
     context,
