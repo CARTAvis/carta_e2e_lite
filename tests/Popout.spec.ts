@@ -943,3 +943,60 @@ test.describe('Widgets in their own window', () => {
         );
     });
 });
+
+test.describe('Windows of their real size', () => {
+    // An emulated viewport ignores the calls that resize a window.
+    // An undefined scale factor needs a function, or else the one of the project stays, which a null viewport refuses.
+    test.use({
+        viewport: null,
+        deviceScaleFactor: async ({}, use) => use(undefined),
+    });
+
+    test('The window of a widget has the shape of the floating widget', async ({
+        page,
+    }) => {
+        await start(page);
+        /** Pops out a widget, and compares its area in the window with a size. */
+        const expectSize = async (
+            id: string,
+            width: number,
+            height: number,
+        ) => {
+            const opened = page.waitForEvent('popup');
+            await page.evaluate(
+                (id) => (window as any).app.widgetsStore.popOutWidget(id),
+                id,
+            );
+            const popup = await opened;
+            await expect
+                .poll(
+                    () =>
+                        popup
+                            .locator('.flexlayout__tab')
+                            .evaluate((tab: HTMLElement) => [
+                                tab.offsetWidth,
+                                tab.offsetHeight,
+                            ]),
+                    { message: id },
+                )
+                .toEqual([width, height]);
+            await popup.close({ runBeforeUnload: true });
+        };
+
+        // A docked widget takes the default size of the floating one.
+        await expectSize('render-config', 650, 225);
+
+        const carta = new PlaywrightDevPage(page);
+        await carta.selectMenuItem('Widgets', 'Statistics Widget');
+        await expect.poll(() => floatingIds(page, 'stats')).toHaveLength(1);
+        const [id] = await floatingIds(page, 'stats');
+        await page.evaluate(
+            (id) =>
+                (window as any).app.widgetsStore.floatingWidgets
+                    .find((widget: any) => widget.id === id)
+                    .setDefaultSize(450, 300),
+            id,
+        );
+        await expectSize(id, 450, 300);
+    });
+});
