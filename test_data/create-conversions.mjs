@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 
-// Fixtures for tests/Conversions.spec.ts (prefix conv-). Every file is small,
+// Coordinate and unit conversion fixtures. Every file is small,
 // uncompressed and deterministic. Expected values in the spec are computed
 // from the cards written here, never from CARTA output.
 
@@ -346,4 +346,42 @@ epoch('conv-time-tt.fits', {
 epoch('conv-time-gps.fits', {
     'DATE-OBS': '2026-01-03T16:00:18',
     TIMESYS: 'GPS',
+});
+
+// 1, 2 and 3 Jy/beam at 100, 200 and 300 GHz. A constant one-arcsecond
+// beam isolates the frequency dependence of the brightness temperature.
+image('conv-mask.fits', {
+    nz: 3,
+    header: {
+        ...spatial,
+        CTYPE3: 'FREQ',
+        CUNIT3: 'Hz',
+        CRPIX3: 1,
+        CRVAL3: 1e11,
+        CDELT3: 1e11,
+        RESTFRQ: 2e11,
+        SPECSYS: 'LSRK',
+        BUNIT: 'Jy/beam',
+        BMAJ: 1 / 3600,
+        BMIN: 1 / 3600,
+        BPA: 0,
+    },
+    value: (x, y, z) => z + 1,
+});
+
+// A circular 10 arcsec source sampled with 1 x 0.5 arcsec pixels.
+image('gaussian-rectangular.fits', {
+    nx: 120,
+    ny: 100,
+    header: {
+        ...spatial,
+        CRPIX1: 61,
+        CRPIX2: 51,
+        CDELT1: -1 / 3600,
+        CDELT2: 0.5 / 3600,
+        BUNIT: 'Jy/pixel',
+    },
+    value: (x, y) =>
+        2 *
+        Math.exp(-4 * Math.LN2 * (((x - 60) / 10) ** 2 + ((y - 50) / 20) ** 2)),
 });

@@ -1,6 +1,6 @@
 # ImageFitting test plan
 
-**Source:** [`tests/ImageFitting.spec.ts`](../tests/ImageFitting.spec.ts) · **Cases:** 7 (2 expected failures)
+**Source:** [`tests/ImageFitting.spec.ts`](../tests/ImageFitting.spec.ts) · **Cases:** 8 (3 expected failures)
 
 Fit validation, derived model/residual images, fitting sources (image, region, field of view), parameter locks, solver, background offset, component controls, Clear, fitted-ellipse regions and cancellation.
 
@@ -10,7 +10,7 @@ Fit validation, derived model/residual images, fitting sources (image, region, f
 - Check the requested widget/dialog state, data or store values, and the effect in the image viewer and applicable profiler. Treat a visible canvas alone as insufficient for a numerical result.
 - For viewer or profile changes, compare a stable PNG with a reviewed baseline; inspect overlay text and numeric readouts as well.
 - For rejected input or a failed operation, verify no unwanted image is created and the user can recover. Exercise every button relevant to the scenario.
-- Referenced FITS fixtures: `dice_four.fits`, `Gaussian_triple.fits`.
+- Referenced FITS fixtures: `dice_four.fits`, `Gaussian_triple.fits`, `gaussian-pair.fits` and `gaussian-rectangular.fits`.
 - Current source contains named PNG baseline checks; the table below describes intended outcomes and does not claim any test has passed.
 
 ## Cases
@@ -31,6 +31,12 @@ Fit validation, derived model/residual images, fitting sources (image, region, f
 | An unlocked background offset is fitted (expected failure)                      | Unlock the background, start it at 0.5 and fit G1.                                                                                                                             | The offset should converge to 1. CARTA returns 0.5 ± 0 and distorts the Gaussian instead: `ImageFitter::FuncF` (`ImageFitter.cc:498`) stores `data - offset` in a `float`, so the finite-difference step on the offset is lost.                                                                                                                                                 |
 | Cancelling a fit after a progress update leaves no result and a retry succeeds  | Hold the FITTING_REQUEST, stream a FITTING_PROGRESS of 0.25, press Cancel, answer STOP_FITTING with a failed response, then fit again.                                         | STOP_FITTING is sent once; the progress dialog closes; the "task cancelled" toast appears; there is no result and no new frame. The retry reaches the real backend and recovers both Gaussians.                                                                                                                                                                                 |
 | Cancelling the first fit before any progress update stops it (expected failure) | Same as above, without the progress message.                                                                                                                                   | Cancel should stop the fit. `ImageFittingStore.progress` (`ImageFittingStore.ts:49`) has no initial value, so `cancelFitting`'s `progress < 1.0` check is false until the first FITTING_PROGRESS. STOP_FITTING is never sent, and the dialog stays at "cancellation in progress" until the fit ends.                                                                            |
+
+## Regression checks
+
+| Case                                 | Action                                                                                                                                  | Expected result and known behavior                                                                                                                                                                                                                                                          |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Angular widths on rectangular pixels | Fit the full `gaussian-rectangular.fits` image with automatic guesses. Check both stored pixel widths and the displayed angular widths. | The fit spans 10 × 20 pixels at 1 × 0.5 arcsec per pixel, giving 10 × 10 arcsec. [#3268](https://github.com/CARTAvis/carta-frontend/issues/3268) is an expected failure. `ImageFittingStore.ts:507` maps major and minor axes to x and y regardless of orientation, yielding 20 × 5 arcsec. |
 
 ## Run
 

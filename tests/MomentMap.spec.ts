@@ -882,3 +882,144 @@ test.describe('Backend Cancellation and Load Failure', () => {
         await generate(page, ['0']);
     });
 });
+
+for (const unit of ['Jy/beam', 'K']) {
+    test(`A ${unit} mask selects the last two channels by intensity`, async ({
+        page,
+    }, info) => {
+        const file = 'conv-mask.fits';
+        await open(page, file);
+        // For a 1" circular beam T[K] = 1.222e6 S[Jy/beam] / frequency[GHz]^2.
+        // The temperatures are 122, 61 and 41 K. Both masks select samples 2 and 3.
+        if (unit === 'K') {
+            await page
+                .getByRole('tab', { name: 'Conversion', exact: true })
+                .click();
+            await page
+                .getByTestId(
+                    'spectral-profiler-settings-intensity-unit-dropdown',
+                )
+                .selectOption('K');
+            await page
+                .getByRole('tab', { name: 'Moments', exact: true })
+                .click();
+        }
+        await expect(control(page, 'mask-range-info')).toContainText(unit);
+        await control(page, 'mask-dropdown').selectOption({ label: 'Include' });
+        if (unit === 'K') await range(page, 'mask', 30, 80);
+        else await range(page, 'mask', 1.5, 3.5);
+        const [map] = await generate(page, ['-1'], file);
+        await activate(page, map.filename);
+        await expect.poll(async () => (await renderedRgb(page))[3]).toBe(255);
+        const value = await pixel(page, 8, 8, true);
+        await info.attach('masked-mean.png', {
+            body: await page.getByTestId('viewer-div').screenshot(),
+            contentType: 'image/png',
+        });
+        if (unit === 'K') {
+            // carta-frontend#3219, SpectralProfileWidgetStore.ts:443 converts both
+            // limits at 200 GHz, selecting channels 0 and 1. Remove for per-plane masks.
+            expect([1.5, 2.5]).toContain(value);
+            test.fail();
+        }
+        expect(value).toBe((2 + 3) / 2);
+    });
+}
+
+// Model the backend reading the region after an edit. Hold the outgoing
+// MOMENT_REQUEST (61), not its reply, until SET_REGION has been acknowledged.
+for (const move of [false, true]) {
+    test(
+        'A pending moment uses the submitted rectangle ' +
+            (move ? 'after the region moves' : 'with no edit'),
+        async ({ page, baseURL }, info) => {
+            let release: (() => void) | undefined;
+            await page.routeWebSocket(
+                new RegExp('localhost:' + new URL(baseURL!).port + '/'),
+                (ws) => {
+                    const server = ws.connectToServer();
+                    ws.onMessage((data) => {
+                        if (
+                            Buffer.isBuffer(data) &&
+                            data.length >= 8 &&
+                            data.readUInt16LE(0) === 61
+                        ) {
+                            release = () => server.send(data);
+                        } else server.send(data);
+                    });
+                },
+            );
+            await open(page);
+            const id = await page.evaluate(async () => {
+                const set = (window as any).app.activeFrame.regionSet;
+                const region = await set.addRegionAsync(
+                    3,
+                    [
+                        { x: 8, y: 4 },
+                        { x: 4, y: 4 },
+                    ],
+                    0,
+                    'Cut',
+                );
+                set.setFocusedRegion(region);
+                return region.regionId;
+            });
+            await control(page, 'region-dropdown').selectOption({
+                label: 'Cut',
+            });
+            await selectMoments(page, ['8']);
+            await clickGenerate(page);
+            await expect.poll(() => !!release).toBe(true);
+            // Apply the same acknowledgement barrier in the control.
+            // Only the submitted center differs between the two cases.
+            await page.evaluate(
+                async ({ id, y }) => {
+                    const app = (window as any).app;
+                    const frame = app.frames[0];
+                    const region = frame.regionSet.regions.find(
+                        (r: any) => r.regionId === id,
+                    );
+                    region.setCenter({ x: 8, y }, true);
+                    const ack = await app.backendService.setRegion(
+                        frame.frameInfo.fileId,
+                        id,
+                        region,
+                    );
+                    if (!ack.success) throw new Error(ack.message);
+                },
+                { id, y: move ? 11 : 4 },
+            );
+            release!();
+            await expect
+                .poll(async () => (await getFrames(page)).length, {
+                    timeout: 30000,
+                })
+                .toBe(2);
+            const map = (await getFrames(page))[1];
+            expect(map.filename).toContain('.moment.maximum');
+            await activate(page, map.filename);
+            const value = await pixel(
+                page,
+                Math.floor(map.width / 2),
+                Math.floor(map.height / 2),
+                true,
+            );
+            expect([map.width, map.height]).toEqual([5, 5]);
+            await expect
+                .poll(async () => (await renderedRgb(page))[3])
+                .toBe(255);
+            await info.attach('region-maximum.png', {
+                body: await page.getByTestId('viewer-div').screenshot(),
+                contentType: 'image/png',
+            });
+            if (move) {
+                // carta-frontend#3173, RegionHandler.cc:785 reads the live region
+                // by ID. Remove when the request retains the submitted geometry.
+                expect([20, 27]).toContain(value);
+                test.fail();
+            }
+            // At x=8 the maximum is channel 4, with value 16*(1+y/16).
+            expect(value).toBe(20);
+        },
+    );
+}
