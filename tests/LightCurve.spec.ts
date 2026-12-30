@@ -62,12 +62,15 @@ async function measured(page: Page, curve = 0) {
     return points(page, curve);
 }
 
-/** Opens the ten images as a time series, with a circle on the source in one of them, and then the widget from the toolbar. */
-async function openCurve(page: Page) {
+/** Opens the ten images as a time series, with a circle on the source or beside it in one of them, and then the widget from the toolbar. */
+async function openCurve(
+    page: Page,
+    { center = { x: 150, y: 150 }, radius = 20 } = {},
+) {
     const carta = new PlaywrightDevPage(page);
     await carta.goto();
     await page.evaluate(
-        async ([folder, files, reference]) => {
+        async ([folder, files, reference, center, radius]) => {
             const { app } = window as any;
             app.fileBrowserStore.hideFileBrowser();
             app.widgetsStore.selectDockedWidgetTab('animator');
@@ -77,9 +80,9 @@ async function openCurve(page: Page) {
             const frame = app.frames[reference];
             app.updateActiveImageByFrame(frame);
             const region = frame.regionSet.addEllipticalRegion(
-                { x: 150, y: 150 },
-                20,
-                20,
+                center,
+                radius,
+                radius,
             );
             region.setName('Quasar');
             frame.regionSet.setFocusedRegion(region);
@@ -88,11 +91,27 @@ async function openCurve(page: Page) {
             fixtureBrowserPath + '/time_series',
             EPOCHS.map(({ date }) => fileOf(date)),
             REFERENCE,
+            center,
+            radius,
         ] as const,
     );
     await page.locator('#LightCurveButton').click();
     await expect(widget(page)).toBeVisible();
     return carta;
+}
+
+/** Chooses where the source is measured, in the settings of the widget. */
+async function choosePosition(
+    page: Page,
+    label: 'Automatic' | 'Region center',
+) {
+    const position = page.getByTestId('light-curve-position');
+    await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
+    await position.selectOption({ label });
+    // The settings can cover the widget.
+    await page
+        .getByTestId(/floating-settings-\d+-header-close-button$/)
+        .click();
 }
 
 /** Moves the pointer over the plot until the line below it tells the day. */
@@ -114,6 +133,10 @@ test('The light curve of a point source has the brightness and the error of each
     page,
 }) => {
     await openCurve(page);
+    await choosePosition(page, 'Region center');
+    await expect(page.getByTestId('light-curve-summary')).toContainText(
+        'Point source at the center of Quasar',
+    );
     const curve = await measured(page);
     // The progress of the curve is not that of the file browser, which hides the regions.
     expect(
@@ -131,12 +154,51 @@ test('The light curve of a point source has the brightness and the error of each
         ).toBeLessThan(0.1);
     });
     const summary = page.getByTestId('light-curve-summary');
-    await expect(summary).toContainText('Point source at the center of Quasar');
     await expect(summary).toContainText('219.548 to 266.325 GHz');
     await expect(summary).toContainText('10 of 10 times');
     await page.getByTestId('light-curve-warnings').hover();
     await expect(
         page.getByText('The images have different frequencies.'),
+    ).toBeVisible();
+});
+
+test('The source is found in a circle beside it, and measured there on all days', async ({
+    page,
+}) => {
+    // 0.47 arcsec from the source. The sharpest image has a beam of 0.02 arcsec.
+    await openCurve(page, { center: { x: 155, y: 153 }, radius: 15 });
+    const summary = page.getByTestId('light-curve-summary');
+    const warnings = page.getByTestId('light-curve-warnings');
+    await expect(summary).toContainText(
+        'Point source in Quasar, position from 10 times, 0.47″ from the center',
+    );
+    const curve = await measured(page);
+    // The expected values are of a pixel center, which is 0.1 pixels or less beside the source.
+    EPOCHS.forEach(({ date, flux }, i) =>
+        expect(
+            Math.abs(curve[i].value! / flux - 1),
+            `${date}: brightness`,
+        ).toBeLessThan(0.003),
+    );
+
+    const sharp = EPOCHS.findIndex(({ date }) => date === '2019-06-06');
+    await choosePosition(page, 'Region center');
+    await expect(summary).toContainText('Point source at the center of Quasar');
+    await expect
+        .poll(async () => Math.abs((await points(page))[sharp].value ?? 9))
+        .toBeLessThan(0.01);
+    await choosePosition(page, 'Automatic');
+    await expect.poll(async () => await points(page)).toEqual(curve);
+
+    // Nothing is in this part of the sky.
+    await page.evaluate(() => {
+        const { app } = window as any;
+        app.activeFrame.regionSet.focusedRegion.setCenter({ x: 210, y: 210 });
+    });
+    await expect(summary).toContainText('Point source at the center of Quasar');
+    await warnings.hover();
+    await expect(
+        page.getByText('No source in the region is bright enough'),
     ).toBeVisible();
 });
 
@@ -212,7 +274,7 @@ test('The table has all days, also a hidden one, and says how they were measured
             return Object.fromEntries(names.map((name, i) => [name, cells[i]]));
         });
     expect(comments.join('\n')).toContain(
-        'Point source at the center of Quasar',
+        'Point source in Quasar, position from 10 times',
     );
     expect(
         rows.map(({ image, time_utc, value, error, unit, hidden }) => [
@@ -240,6 +302,10 @@ test('A workspace restores two curves, the hidden day and the time axis, and mea
 }) => {
     const name = `e2e-light-curve-${test.info().workerIndex}-${Date.now()}`;
     const carta = await openCurve(page);
+    await choosePosition(page, 'Region center');
+    await expect(page.getByTestId('light-curve-summary')).toContainText(
+        'Point source at the center of Quasar',
+    );
     const pointSource = await measured(page);
     await page
         .getByTestId('light-curve-region')
@@ -256,6 +322,9 @@ test('A workspace restores two curves, the hidden day and the time axis, and mea
             return (
                 store && [
                     store.curves.map(({ name }: any) => name),
+                    store.curves.map(
+                        ({ isPositionFitted }: any) => isPositionFitted,
+                    ),
                     store.curves.indexOf(store.selectedCurve),
                     store.hiddenKeys.size,
                     store.timeFormat,
@@ -271,6 +340,7 @@ test('A workspace restores two curves, the hidden day and the time axis, and mea
     const saved = await state();
     expect(saved).toEqual([
         ['Quasar, Point source', 'Quasar, Maximum'],
+        [false, false],
         1,
         1,
         'mjd',
