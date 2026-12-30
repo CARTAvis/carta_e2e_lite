@@ -763,7 +763,9 @@ test.describe('Regions', () => {
                 'Input directory path with respect to the top level folder',
             );
             for (const format of formats) {
-                await page.getByRole('menuitem', { name: 'File' }).click();
+                await page
+                    .getByRole('menuitem', { name: 'File', exact: true })
+                    .click();
                 await page
                     .getByRole('menuitem', { name: 'Export Regions' })
                     .click();
@@ -806,7 +808,9 @@ test.describe('Regions', () => {
                 .toBe(1);
 
             for (const format of formats) {
-                await page.getByRole('menuitem', { name: 'File' }).click();
+                await page
+                    .getByRole('menuitem', { name: 'File', exact: true })
+                    .click();
                 await page
                     .getByRole('menuitem', { name: 'Import Regions' })
                     .click();

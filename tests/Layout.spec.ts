@@ -134,7 +134,7 @@ async function boot(page: Page) {
 }
 
 async function openLayout(page: Page) {
-    await page.getByRole('menuitem', { name: 'View' }).click();
+    await page.getByRole('menuitem', { name: 'View', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Layout' }).click();
     return page.getByTestId('layout-table');
 }
@@ -643,7 +643,7 @@ test.describe('Layout', () => {
             .click();
         await page.getByTestId('layout-dialog-header-close-button').click();
 
-        await page.getByRole('menuitem', { name: 'File' }).click();
+        await page.getByRole('menuitem', { name: 'File', exact: true }).click();
         await page.getByRole('menuitem', { name: 'Preferences' }).click();
         const preferences = page.getByRole('dialog', { name: 'Preferences' });
         await preferences.getByRole('tab', { name: 'Layout' }).click();
@@ -1033,7 +1033,7 @@ test('Menu bar reflects whether an image is loaded', async ({ page }) => {
     const snippetsEnabled = await page.evaluate(
         () => (window as any).app.preferenceStore.isCodeSnippetsEnabled,
     );
-    await page.getByRole('menuitem', { name: 'File' }).click();
+    await page.getByRole('menuitem', { name: 'File', exact: true }).click();
     await expect(
         page.getByRole('menuitem', { name: /Open Image/ }),
     ).toBeEnabled();
@@ -1055,7 +1055,7 @@ test('Menu bar reflects whether an image is loaded', async ({ page }) => {
     for (const name of ['Open Workspace', 'Save Workspace', 'Preferences']) {
         await expect(page.getByRole('menuitem', { name })).toBeEnabled();
     }
-    await page.getByRole('menuitem', { name: 'View' }).click();
+    await page.getByRole('menuitem', { name: 'View', exact: true }).click();
     for (const name of ['Layout', 'Online Data Query']) {
         await expect(page.getByRole('menuitem', { name })).toBeEnabled();
     }
@@ -1078,7 +1078,7 @@ test('Menu bar reflects whether an image is loaded', async ({ page }) => {
     }
 
     await carta.loadImage('single.fits');
-    await page.getByRole('menuitem', { name: 'File' }).click();
+    await page.getByRole('menuitem', { name: 'File', exact: true }).click();
     for (const name of [
         /Append Image/,
         /Save Image/,
@@ -1089,7 +1089,7 @@ test('Menu bar reflects whether an image is loaded', async ({ page }) => {
     ]) {
         await expect(page.getByRole('menuitem', { name })).toBeEnabled();
     }
-    await page.getByRole('menuitem', { name: 'View' }).click();
+    await page.getByRole('menuitem', { name: 'View', exact: true }).click();
     for (const name of [
         'Layout',
         'File Header',
@@ -1109,7 +1109,7 @@ test('Menu bar reflects whether an image is loaded', async ({ page }) => {
             page.getByRole('menuitem', { name: 'Code Snippets' }),
         ).toHaveCount(0);
     }
-    await page.getByRole('menuitem', { name: 'Widgets' }).click();
+    await page.getByRole('menuitem', { name: 'Widgets', exact: true }).click();
     for (const name of [
         'Statistics Widget',
         'Histogram Widget',
@@ -1140,7 +1140,7 @@ test('Menu bar reflects whether an image is loaded', async ({ page }) => {
             page.getByRole('menuitem', { name, exact: true }),
         ).toBeEnabled();
     }
-    await page.getByRole('menuitem', { name: 'Help' }).click();
+    await page.getByRole('menuitem', { name: 'Help', exact: true }).click();
     for (const name of ['Online Manual', /Controls and Shortcuts/, 'About']) {
         await expect(page.getByRole('menuitem', { name })).toBeEnabled();
     }

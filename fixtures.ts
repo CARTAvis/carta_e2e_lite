@@ -148,6 +148,17 @@ export const test = base.extend<{}, { cartaBackend: CartaBackend }>({
     ],
     baseURL: async ({ cartaBackend }, use) => use(cartaBackend.url),
     page: async ({ page }, use) => {
+        // Without transitions, a click does not wait until a menu or a dialog stops moving.
+        await page.context().addInitScript(() => {
+            const sheet = new CSSStyleSheet();
+            sheet.replaceSync(
+                '*, *::before, *::after { transition: none !important; animation-duration: 0s !important; animation-delay: 0s !important; }',
+            );
+            document.adoptedStyleSheets = [
+                ...document.adoptedStyleSheets,
+                sheet,
+            ];
+        });
         const goto = page.goto.bind(page);
         const reload = page.reload.bind(page);
         page.goto = async (...args) => {

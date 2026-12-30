@@ -6844,7 +6844,9 @@ blend.addSelectedFrame(app.frames[1]);
                 'app.overlaySettings.title.setVisible(true);',
             );
 
-            await page.getByRole('menuitem', { name: 'View' }).click();
+            await page
+                .getByRole('menuitem', { name: 'View', exact: true })
+                .click();
             await page.getByRole('menuitem', { name: 'Layout' }).click();
             const table = page.getByTestId('layout-table');
             await table.getByPlaceholder('New layout name').fill('Overlay E2E');

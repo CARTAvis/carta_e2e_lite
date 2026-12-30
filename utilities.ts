@@ -1081,7 +1081,9 @@ export class PlaywrightDevPage {
     }
 
     async applyLayout(layout: LayoutName | number) {
-        await this.page.getByRole('menuitem', { name: 'View' }).click();
+        await this.page
+            .getByRole('menuitem', { name: 'View', exact: true })
+            .click();
         await this.page.getByRole('menuitem', { name: 'Layout' }).click();
         await this.page
             .getByRole('button', { name: 'Apply' })
