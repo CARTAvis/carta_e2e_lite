@@ -240,34 +240,91 @@ test.describe('Compressed FITS', () => {
     test.setTimeout(90_000);
 
     for (const { name, hdu } of compressed) {
-        test(`${name} file info matches the uncompressed header`, async ({
+        test(`${name} matches the ramp header, pixels and statistics`, async ({
             page,
         }) => {
-            await startBrowser(page);
+            const carta = await startBrowser(page);
             await selectFile(page, name);
-            const info = await computedEntries(page);
-            expectRampInfo(info);
-            expect(info.HDU).toBe(hdu);
-            expect(info['Celestial frame']).toBe('FK5, J2000');
-            // The gzip name entry and spectral range are expected failures below.
-            if (name.endsWith('.fz')) {
-                expect(info.Name).toBe(name);
-                expectRampSpectralRange(info);
-            }
-            await expect(infoList(page)).toContainText(
-                'Shape = [16, 16, 3] (RA, DEC, FREQ)',
-            );
-            await browser(page).getByRole('tab', { name: 'Header' }).click();
-            await expect(infoList(page)).toContainText('NAXIS3 = 3');
-            const headers = await headerEntries(page);
-            const numeric = (key: string) =>
-                headers.find((h) => h.name === key)?.numericValue;
-            expect(numeric('NAXIS3')).toBe(3);
-            expect(numeric('CRVAL3')).toBe(ramp.crval3);
-            expect(numeric('CDELT3')).toBe(ramp.cdelt3);
-            expect(numeric('CDELT1')).toBe(-ramp.cdeltDeg);
-            // Tile-compression keywords (ZIMAGE, ZCMPTYPE, ...) are hidden.
-            expect(headers.filter((h) => /^Z[A-Z]/.test(h.name))).toEqual([]);
+            await test.step('Check file information and header', async () => {
+                const info = await computedEntries(page);
+                expectRampInfo(info);
+                expect(info.HDU).toBe(hdu);
+                expect(info['Celestial frame']).toBe('FK5, J2000');
+                // The gzip name entry and spectral range are expected failures below.
+                if (name.endsWith('.fz')) {
+                    expect(info.Name).toBe(name);
+                    expectRampSpectralRange(info);
+                }
+                await expect(infoList(page)).toContainText(
+                    'Shape = [16, 16, 3] (RA, DEC, FREQ)',
+                );
+                await browser(page)
+                    .getByRole('tab', { name: 'Header' })
+                    .click();
+                await expect(infoList(page)).toContainText('NAXIS3 = 3');
+                const headers = await headerEntries(page);
+                const numeric = (key: string) =>
+                    headers.find((h) => h.name === key)?.numericValue;
+                expect(numeric('NAXIS3')).toBe(3);
+                expect(numeric('CRVAL3')).toBe(ramp.crval3);
+                expect(numeric('CDELT3')).toBe(ramp.cdelt3);
+                expect(numeric('CDELT1')).toBe(-ramp.cdeltDeg);
+                // Tile-compression keywords (ZIMAGE, ZCMPTYPE, ...) are hidden.
+                expect(headers.filter((h) => /^Z[A-Z]/.test(h.name))).toEqual(
+                    [],
+                );
+            });
+            await test.step('Load pixels and statistics', async () => {
+                // A frame from a non-primary HDU is named <file>.HDU_<n>.
+                const frameName = hdu === '0' ? name : `${name}.HDU_${hdu}`;
+                await loadSelected(page, name, frameName);
+                expect(await getFrames(page)).toMatchObject([
+                    { filename: frameName, width: 16, height: 16, channels: 3 },
+                ]);
+                expect(await pixel(page, 0, 0)).toBe(rampValue(0, 0, 0));
+                expect(await pixel(page, 13, 4)).toBe(rampValue(13, 4, 0));
+                expect(
+                    await page.evaluate(() =>
+                        Array.from(
+                            (window as any).app.activeFrame.channelInfo.values,
+                        ),
+                    ),
+                ).toEqual([0, 1, 2].map((z) => ramp.crval3 + z * ramp.cdelt3));
+
+                await carta.selectMenuItem('Widgets', 'Statistics Widget');
+                const table = page
+                    .getByTestId('stats-0-content')
+                    .getByTestId('statistics-table');
+                const cell = (row: string) =>
+                    table
+                        .locator('tbody tr')
+                        .filter({
+                            has: page.getByRole('cell', {
+                                name: row,
+                                exact: true,
+                            }),
+                        })
+                        .locator('td')
+                        .nth(1);
+                for (const z of [0, 2]) {
+                    await setChannel(page, z);
+                    // requiredChannel changes before the channel's tiles arrive,
+                    // so wait for the pixel value of the new channel.
+                    await expect
+                        .poll(() => pixel(page, 13, 4))
+                        .toBe(rampValue(13, 4, z));
+                    for (const [row, value] of Object.entries(
+                        rampStatistics(z),
+                    )) {
+                        await expect
+                            .poll(async () =>
+                                Number.parseFloat(await cell(row).innerText()),
+                            )
+                            .toBeCloseTo(value, 6);
+                    }
+                }
+                await expect(cell('Sum')).toContainText(' K');
+            });
         });
     }
 
@@ -302,60 +359,6 @@ test.describe('Compressed FITS', () => {
         await selectFile(page, 'fmt-ramp.fits.gz');
         expectRampSpectralRange(await computedEntries(page));
     });
-
-    for (const { name, hdu } of compressed) {
-        test(`${name} loads its pixels and statistics`, async ({ page }) => {
-            const carta = await startBrowser(page);
-            await selectFile(page, name);
-            // A frame from a non-primary HDU is named <file>.HDU_<n>.
-            const frameName = hdu === '0' ? name : `${name}.HDU_${hdu}`;
-            await loadSelected(page, name, frameName);
-            expect(await getFrames(page)).toMatchObject([
-                { filename: frameName, width: 16, height: 16, channels: 3 },
-            ]);
-            expect(await pixel(page, 0, 0)).toBe(rampValue(0, 0, 0));
-            expect(await pixel(page, 13, 4)).toBe(rampValue(13, 4, 0));
-            expect(
-                await page.evaluate(() =>
-                    Array.from(
-                        (window as any).app.activeFrame.channelInfo.values,
-                    ),
-                ),
-            ).toEqual([0, 1, 2].map((z) => ramp.crval3 + z * ramp.cdelt3));
-
-            await carta.selectMenuItem('Widgets', 'Statistics Widget');
-            const table = page
-                .getByTestId('stats-0-content')
-                .getByTestId('statistics-table');
-            const cell = (row: string) =>
-                table
-                    .locator('tbody tr')
-                    .filter({
-                        has: page.getByRole('cell', {
-                            name: row,
-                            exact: true,
-                        }),
-                    })
-                    .locator('td')
-                    .nth(1);
-            for (const z of [0, 2]) {
-                await setChannel(page, z);
-                // requiredChannel changes before the channel's tiles arrive,
-                // so wait for the pixel value of the new channel.
-                await expect
-                    .poll(() => pixel(page, 13, 4))
-                    .toBe(rampValue(13, 4, z));
-                for (const [row, value] of Object.entries(rampStatistics(z))) {
-                    await expect
-                        .poll(async () =>
-                            Number.parseFloat(await cell(row).innerText()),
-                        )
-                        .toBeCloseTo(value, 6);
-                }
-            }
-            await expect(cell('Sum')).toContainText(' K');
-        });
-    }
 });
 
 test.describe('FITS Header Parsing', () => {

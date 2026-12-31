@@ -1,3 +1,9 @@
+import {
+    WorkspaceDatabase,
+    PreferenceStore,
+    save,
+    openWorkspace,
+} from './helpers/workspace';
 import { expect, test, type Locator, type Page } from '../fixtures';
 import { LayoutName, PlaywrightDevPage, pixel } from '../utilities';
 
@@ -1222,4 +1228,57 @@ test('Failed layout removal keeps the original dynamic mapping', async ({
             () => (window as any).app.preferenceStore.existLayoutMapping.XY,
         ),
     ).toBe('Original');
+});
+
+test('Log severity and tag filters survive clearing the visible rows', async ({
+    page,
+}) => {
+    const db = new WorkspaceDatabase();
+    await db.install(page);
+    await new PreferenceStore().install(page);
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    await carta.selectMenuItem('Widgets', ['Info Panels', 'Log Widget']);
+    const widget = page.locator('.log').last();
+    const rows = widget.locator('.log-content');
+    const level = widget.locator('.log-level select');
+    const warn = widget
+        .locator('.tag-list')
+        .getByText('p2-warn', { exact: true });
+    await level.selectOption({ label: 'Info' });
+    await page.evaluate(() => {
+        const log = (window as any).app.logStore;
+        log.addInfo('Loaded P2', ['p2-info']);
+        log.addWarning('Warning P2', ['p2-warn']);
+        log.addError('Error P2', ['p2-error']);
+    });
+    for (const message of ['Loaded P2', 'Warning P2', 'Error P2'])
+        await expect(rows).toContainText(message);
+    await level.selectOption({ label: 'Warning' });
+    await expect(rows).not.toContainText('Loaded P2');
+    await warn.click();
+    await expect(rows).not.toContainText('Warning P2');
+    await expect(rows).toContainText('Error P2');
+    await save(page, db);
+    await warn.click();
+    await level.selectOption({ label: 'Debug' });
+    expect(await openWorkspace(page)).toBe(0);
+    await expect(level.locator('option:checked')).toHaveText('Warning');
+    await widget.locator('.log-footer-right button').click();
+    await expect(rows).toContainText('No log entries');
+    await page.evaluate(() => {
+        const log = (window as any).app.logStore;
+        log.addWarning('After clear P2', ['p2-warn']);
+        log.addInfo('New info P2', ['p2-info']);
+    });
+    await expect(level.locator('option:checked')).toHaveText('Warning');
+    await expect(widget.locator('.tag-list .tag-hidden')).toHaveText('p2-warn');
+    await expect(rows).not.toContainText('After clear P2');
+    await warn.click();
+    await expect(rows).toContainText('After clear P2');
+    await expect(rows).not.toContainText('New info P2');
+    await level.selectOption({ label: 'Info' });
+    await expect(rows).toContainText('New info P2');
+    await expect(rows).not.toContainText('Loaded P2');
 });

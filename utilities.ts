@@ -658,6 +658,7 @@ export class PlaywrightDevPage {
     async goto(
         layout: LayoutName = LayoutName.Default,
         preferences: Record<string, unknown> = {},
+        url = '/',
     ) {
         const layoutName = [
             'Default',
@@ -714,7 +715,7 @@ export class PlaywrightDevPage {
             },
             { times: 1 },
         );
-        await this.page.goto('/');
+        await this.page.goto(url);
         await this.page.waitForFunction(
             () => (window as any).app?.preferenceStore?.isPreferenceReady,
             { timeout: 3000 },
@@ -848,7 +849,11 @@ export class PlaywrightDevPage {
         }
     }
 
-    async loadImage(fileName: string, isAppended: boolean = false) {
+    async loadImage(
+        fileName: string,
+        isAppended: boolean = false,
+        loadTimeout = 1500,
+    ) {
         if (this.page.url() === 'about:blank') {
             await this.goto();
         }
@@ -919,7 +924,7 @@ export class PlaywrightDevPage {
             : this.page.getByRole('button', { name: 'Load' });
         await expect(loadBtn).toBeEnabled({ timeout: 1000 });
         await loadBtn.click();
-        await expect(fbDialog).toBeHidden({ timeout: 1500 });
+        await expect(fbDialog).toBeHidden({ timeout: loadTimeout });
     }
 
     async dragAndDock(

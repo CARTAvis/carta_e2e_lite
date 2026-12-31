@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '../fixtures';
 import {
     activate,
@@ -10,6 +11,7 @@ import {
     range,
     renderedPixelRgb,
     waitForChannelHistogram,
+    waitForPaint,
 } from '../utilities';
 
 // Fixture formulas (see test_data/create.mjs and test_data/create-analysis.mjs).
@@ -77,10 +79,13 @@ async function regionHistogram(
         ({ file, regionId, stokes }) => {
             const app = (window as any).app;
             const frame = app.frames.find((f: any) => f.filename === file);
-            const data = app.regionHistograms
+            const stored = app.regionHistograms
                 .get(frame?.frameInfo.fileId)
                 ?.get(regionId)
                 ?.get(stokes);
+            // Frontends with the fix of carta-frontend#3257 keep a histogram
+            // for each configuration.
+            const data = stored?.get?.('bins:auto;bounds:auto') ?? stored;
             const h = data?.histograms;
             return h
                 ? {
@@ -891,6 +896,51 @@ async function markerColumns(page: Page) {
     });
 }
 
+async function openLineQuery(page: Page) {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    await page.evaluate(() => {
+        const frame = (window as any).app.activeFrame;
+        frame.setCursorPosition({ x: 8, y: 8 });
+        frame.updateCursorRegion({ x: 8, y: 8 });
+    });
+    await carta.selectMenuItem('Widgets', ['Profiles', 'Spectral Profiler']);
+    await page
+        .getByTestId('spectral-profiler-0-header-settings-button')
+        .click();
+    await page
+        .getByRole('tabpanel', { name: 'Conversion' })
+        .getByTestId('spectral-profiler-coordinate-dropdown')
+        .selectOption({ label: 'Radio velocity (km/s)' });
+    await carta.closeWidget('spectral-profiler-0-floating-settings');
+    await carta.selectMenuItem('Widgets', 'Spectral Line Query');
+    const query = page.locator('.spectral-line-query-widget');
+    // Move the floating query widget off the profiler plot.
+    await page
+        .locator(
+            '[data-testid^="spectral-line-query-"][data-testid$="-header-title"]',
+        )
+        .first()
+        .hover({ position: { x: 20, y: 10 } });
+    await page.mouse.down();
+    await page.mouse.move(700, 560, { steps: 8 });
+    await page.mouse.up();
+    await page
+        .getByTestId('spectral-line-query-mode-dropdown')
+        .selectOption('Range');
+    await page
+        .getByTestId('spectral-line-query-unit-dropdown')
+        .selectOption('MHz');
+    const from = page.getByTestId('spectral-line-query-from-input');
+    const to = page.getByTestId('spectral-line-query-to-input');
+    await from.fill('999.98');
+    await from.press('Tab');
+    await to.fill('1000.01');
+    await to.press('Tab');
+    return { query, carta };
+}
+
 test.describe('Spectral Line Query', () => {
     test('Column display and frequency shift controls move the plotted lines', async ({
         page,
@@ -907,50 +957,7 @@ test.describe('Spectral Line Query', () => {
                 })),
             }),
         );
-        const carta = new PlaywrightDevPage(page);
-        await carta.goto();
-        await carta.loadImage('cube.fits');
-        await page.evaluate(() => {
-            const frame = (window as any).app.activeFrame;
-            frame.setCursorPosition({ x: 8, y: 8 });
-            frame.updateCursorRegion({ x: 8, y: 8 });
-        });
-        await carta.selectMenuItem('Widgets', [
-            'Profiles',
-            'Spectral Profiler',
-        ]);
-        await page
-            .getByTestId('spectral-profiler-0-header-settings-button')
-            .click();
-        await page
-            .getByRole('tabpanel', { name: 'Conversion' })
-            .getByTestId('spectral-profiler-coordinate-dropdown')
-            .selectOption({ label: 'Radio velocity (km/s)' });
-        await carta.closeWidget('spectral-profiler-0-floating-settings');
-        await carta.selectMenuItem('Widgets', 'Spectral Line Query');
-        const query = page.locator('.spectral-line-query-widget');
-        // Move the floating query widget off the profiler plot.
-        await page
-            .locator(
-                '[data-testid^="spectral-line-query-"][data-testid$="-header-title"]',
-            )
-            .first()
-            .hover({ position: { x: 20, y: 10 } });
-        await page.mouse.down();
-        await page.mouse.move(700, 560, { steps: 8 });
-        await page.mouse.up();
-        await page
-            .getByTestId('spectral-line-query-mode-dropdown')
-            .selectOption('Range');
-        await page
-            .getByTestId('spectral-line-query-unit-dropdown')
-            .selectOption('MHz');
-        const from = page.getByTestId('spectral-line-query-from-input');
-        const to = page.getByTestId('spectral-line-query-to-input');
-        await from.fill('999.98');
-        await from.press('Tab');
-        await to.fill('1000.01');
-        await to.press('Tab');
+        const { query, carta } = await openLineQuery(page);
         await query.getByRole('button', { name: 'Query', exact: true }).click();
         await expect(
             page.getByTestId('spectral-line-query-result-info'),
@@ -1238,4 +1245,372 @@ test.describe('Moment Generator', () => {
             expect(await pixel(page, 8, 8), suffix).toBeCloseTo(value, 3);
         }
     });
+});
+
+test('Blank and flat planes recover contrast after percentile and bin edits', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('conv-blank-rows.fits');
+    await carta.selectMenuItem('Widgets', 'Histogram Widget');
+    await page.evaluate(() => {
+        const app = (window as any).app;
+        app.preferenceStore.preferences.set('pixelGridVisible', false);
+        const c = app.activeFrame.renderConfig;
+        c.setColorMap('gray');
+        c.setScaling(0);
+    });
+    for (const channel of [0, 1, 2, 3]) {
+        await page.evaluate((channel) => {
+            const app = (window as any).app;
+            app.activeFrame.setChannel(channel);
+            const w = app.widgetsStore.histogramWidgets.get('histogram-0');
+            w.setAutoBins(false);
+            w.setNumBins(10 + channel);
+        }, channel);
+        await expect
+            .poll(() =>
+                page.evaluate(() => (window as any).app.activeFrame.channel),
+            )
+            .toBe(channel);
+        const v = await pixel(page, 8, 8, true);
+        const state = () =>
+            page.evaluate(() => {
+                const c = (window as any).app.activeFrame.renderConfig;
+                return [
+                    c.scaleMinVal,
+                    c.scaleMaxVal,
+                    c.channelHistogram?.bins?.reduce(
+                        (a: number, b: number) => a + b,
+                        0,
+                    ),
+                ];
+            });
+        await page.evaluate(
+            (channel) =>
+                (window as any).app.activeFrame.renderConfig.setPercentileRank(
+                    channel < 2 ? 95 : 100,
+                ),
+            channel,
+        );
+        if (channel === 0) expect(v).toBeNaN();
+        else expect(v).toBe(channel === 1 ? 0 : 16 + 100 * (channel - 2));
+        await expect.poll(state).toEqual(
+            [
+                [0, 1, 0],
+                [0, 0, 256],
+                [0, 61, 240],
+                [100, 161, 240],
+            ][channel],
+        );
+        if (channel >= 2)
+            await expect
+                .poll(() =>
+                    page.evaluate(() => {
+                        const app = (window as any).app,
+                            f = app.activeFrame;
+                        const w =
+                            app.widgetsStore.histogramWidgets.get(
+                                'histogram-0',
+                            );
+                        const stored = app.regionHistograms
+                            .get(f.frameInfo.fileId)
+                            ?.get(-1)
+                            ?.get(f.requiredStokes);
+                        const data = stored?.get?.(w.configKey) ?? stored;
+                        return [data?.channel, data?.histograms?.bins.length];
+                    }),
+                )
+                .toEqual([channel, 10 + channel]);
+        // Default blank color #137CBD. Linear gray scales the sample 16/61.
+        await expect
+            .poll(() => renderedPixelRgb(page, 8, 7))
+            .toEqual(channel === 1 ? [0, 0, 0, 255] : [19, 124, 189, 255]);
+        if (channel >= 2) {
+            await expect
+                .poll(() => renderedPixelRgb(page, 8, 8))
+                .toEqual([67, 67, 67, 255]);
+            // The gray lookup table can round the white endpoint down one level.
+            await expect
+                .poll(async () =>
+                    Math.min(...(await renderedPixelRgb(page, 5, 6))),
+                )
+                .toBeGreaterThanOrEqual(254);
+        }
+    }
+});
+
+test('Empty histogram tail resets without changing raster clipping', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    const content = await openRenderConfig(page);
+    const canvas = content.locator('.histogram-plot canvas[role="img"]');
+    await expect(canvas).toBeVisible();
+    const axes = () =>
+        canvas.evaluate((element) => {
+            let fiber = (element as any)[
+                Object.keys(element).find((k) => k.startsWith('__reactFiber$'))!
+            ];
+            while (fiber && !fiber.stateNode?.plotRef) fiber = fiber.return;
+            const { x, y } = fiber.stateNode.plotRef.scales;
+            return [x.min, x.max, y.min, y.max];
+        });
+    const clip = () =>
+        page.evaluate(() => {
+            const c = (window as any).app.activeFrame.renderConfig;
+            return [c.scaleMinVal, c.scaleMaxVal];
+        });
+    const plottedCount = () =>
+        canvas.evaluate((element) => {
+            let fiber = (element as any)[
+                Object.keys(element).find((k) => k.startsWith('__reactFiber$'))!
+            ];
+            while (
+                fiber &&
+                !fiber.stateNode?.props?.multiPlotPropsMap?.has('histogram')
+            )
+                fiber = fiber.return;
+            const data =
+                fiber.stateNode.props.multiPlotPropsMap.get('histogram').data;
+            return data.reduce((sum: number, p: any) => sum + p.y, 0);
+        });
+    await expect.poll(async () => (await axes())[0]).toBeLessThan(-3);
+    await page.evaluate(() =>
+        (window as any).app.activeFrame.renderConfig.setCustomScale(0, 3),
+    );
+    await expect
+        .poll(async () =>
+            Math.abs((await renderedPixelRgb(page, 8, 8))[0] - 127.5),
+        )
+        .toBeLessThan(1);
+    const before = await axes();
+    const limits = await clip();
+    const rgb = await renderedPixelRgb(page, 8, 8);
+    // Channel zero has no pixels between the negative stripe and +1 K.
+    await page.evaluate(() =>
+        (window as any).app.widgetsStore.renderConfigWidgets
+            .get('render-config-0')
+            .setXBounds(-1, 0.5),
+    );
+    await expect
+        .poll(async () => (await axes()).slice(0, 2))
+        .toEqual([-1, 0.5]);
+    await expect.poll(plottedCount).toBe(0);
+    const [, , lo, hi] = await axes();
+    expect([lo, hi].every(Number.isFinite)).toBe(true);
+    expect(hi).toBeGreaterThan(lo);
+    expect(await clip()).toEqual(limits);
+    await canvas.dblclick({ force: true });
+    await expect.poll(axes).toEqual(before);
+    await expect.poll(plottedCount).toBe(255);
+    expect(await clip()).toEqual(limits);
+    expect(await renderedPixelRgb(page, 8, 8)).toEqual(rgb);
+    await content.getByTestId('clip-button-100').click();
+    await expect.poll(clip).toEqual([-3.875, 1.9375]);
+    await expect.poll(() => renderedPixelRgb(page, 8, 8)).not.toEqual(rgb);
+});
+
+test('Solid spectral query markers span the exported PNG and clear on the next export', async ({
+    page,
+}, info) => {
+    await page.route('https://splatalogue.online/**', (route) =>
+        route.fulfill({
+            json: restLines.map((mhz, i) => ({
+                species_id: i + 1,
+                name: 'Line ' + i,
+                chemical_name: 'Line ' + i,
+                orderedFreq: String(mhz),
+                resolved_QNs: '1-0',
+                linelist: 'Mock',
+            })),
+        }),
+    );
+    const { query } = await openLineQuery(page);
+    const button = (name: string) =>
+        query.getByRole('button', { name, exact: true });
+    await button('Query').click();
+    await expect(
+        page.getByTestId('spectral-line-query-result-info'),
+    ).toContainText('Showing 2 line(s)');
+    await query
+        .getByTestId('filterable-table-header-checkbox')
+        .last()
+        .locator('..')
+        .click();
+    await button('Plot').click();
+    await expect.poll(async () => (await markerColumns(page)).length).toBe(2);
+    const columns = await markerColumns(page);
+    // A dashed mean is drawn before the solid query lines in the PNG.
+    await page.evaluate(() =>
+        (window as any).app.widgetsStore
+            .getSpectralWidgetStoreByID('spectral-profiler-0')
+            .setMeanRmsVisible(true),
+    );
+    const plot = page
+        .locator('.spectral-profiler-widget .line-plot-component')
+        .first();
+    const coverage = async (base64?: string) =>
+        page.evaluate(
+            async ({ base64, columns }) => {
+                const screen = document.querySelector(
+                    '.spectral-profiler-widget .annotation-stage canvas',
+                ) as HTMLCanvasElement;
+                let c = screen;
+                if (base64) {
+                    const img = new Image();
+                    img.src = 'data:image/png;base64,' + base64;
+                    await img.decode();
+                    c = document.createElement('canvas');
+                    c.width = img.width;
+                    c.height = img.height;
+                    c.getContext('2d')!.drawImage(img, 0, 0);
+                }
+                const data = c
+                    .getContext('2d')!
+                    .getImageData(0, 0, c.width, c.height).data;
+                // Allow antialiasing over a neutral background. A dashed line leaves gaps in this central band.
+                return columns.map((x) => {
+                    let hit = 0,
+                        total = 0;
+                    for (
+                        let y = Math.floor(c.height * 0.25);
+                        y < c.height * 0.7;
+                        y++
+                    ) {
+                        total++;
+                        for (let dx = -2; dx <= 2; dx++) {
+                            const j =
+                                4 *
+                                (y * c.width +
+                                    Math.round(x * devicePixelRatio) +
+                                    dx);
+                            if (
+                                data[j + 3] > 0 &&
+                                data[j + 1] > data[j] + 20 &&
+                                data[j + 1] > data[j + 2] + 10
+                            ) {
+                                hit++;
+                                break;
+                            }
+                        }
+                    }
+                    return hit / total;
+                });
+            },
+            { base64, columns },
+        );
+    await expect
+        .poll(() =>
+            plot.locator('canvas[role="img"]').evaluate((canvas) => {
+                let fiber = (canvas as any)[
+                    Object.keys(canvas).find((k) =>
+                        k.startsWith('__reactFiber$'),
+                    )!
+                ];
+                while (fiber && !fiber.stateNode?.props?.markers)
+                    fiber = fiber.return;
+                return fiber?.stateNode.props.markers.some(
+                    (m: any) => m.id === 'marker-mean',
+                );
+            }),
+        )
+        .toBe(true);
+    const onScreen = await coverage();
+    const exportCoverage = async (name: string) => {
+        await plot.hover();
+        const pending = page.waitForEvent('download');
+        await plot
+            .locator('.profiler-toolbar a')
+            .filter({ has: page.locator('[data-icon="floppy-disk"]') })
+            .click();
+        const bytes = await readFile((await (await pending).path())!);
+        await info.attach(name, { body: bytes, contentType: 'image/png' });
+        return coverage(bytes.toString('base64'));
+    };
+    const marked = await exportCoverage('lines.png');
+    await button('Clear plot').click();
+    await expect.poll(() => markerColumns(page)).toEqual([]);
+    const cleared = await exportCoverage('cleared.png');
+
+    for (const i of [0, 1]) {
+        expect(onScreen[i]).toBeGreaterThan(0.95);
+        expect(marked[i]).toBeGreaterThan(0.95);
+        expect(cleared[i]).toBeLessThan(0.05);
+    }
+});
+
+test('A replaced spectral line query ignores an older reply', async ({
+    page,
+}) => {
+    let old: (() => Promise<void>) | undefined;
+    let requests = 0;
+    await page.route('https://splatalogue.online/**', async (route) => {
+        const i = requests++;
+        const name = i ? 'New molecule' : 'Old molecule';
+        const reply = () =>
+            route.fulfill({
+                json: [
+                    {
+                        species_id: i + 1,
+                        name,
+                        chemical_name: name,
+                        orderedFreq: String(restLines[i]),
+                        resolved_QNs: '1-0',
+                        linelist: 'Mock',
+                    },
+                ],
+            });
+        if (!i) old = reply;
+        else await reply();
+    });
+    const { query } = await openLineQuery(page);
+    // The loading overlay blocks pointer input. Use the same widget's query action
+    // for both ranges so the test can wait for the exact completion of each request.
+    const run = (range: number[]) =>
+        page.evaluateHandle((range) => {
+            const w = (window as any).app.widgetsStore.spectralLineQueryWidgets
+                .values()
+                .next().value;
+            w.setQueryRange(range);
+            return { request: w.query() };
+        }, range);
+    const first = await run([999.995, 999.999]);
+    await expect.poll(() => !!old).toBe(true);
+    const replacement = await run([999.992, 999.994]);
+    await replacement.evaluate(({ request }) => request);
+    await expect(query).toContainText('New molecule');
+    await query
+        .getByTestId('filterable-table-header-checkbox')
+        .last()
+        .locator('..')
+        .click();
+    await query.getByRole('button', { name: 'Plot', exact: true }).click();
+    const lines = () =>
+        page.evaluate(() =>
+            (window as any).app.widgetsStore
+                .getSpectralWidgetStoreByID('spectral-profiler-0')
+                .transformedSpectralLines.map((l: any) => [l.species, l.value]),
+        );
+    const expected = [['New molecule', expect.closeTo(2, 6)]];
+    await expect.poll(lines).toEqual(expected);
+    await expect.poll(async () => (await markerColumns(page)).length).toBe(1);
+    const positions = await markerColumns(page);
+    await old!();
+    await first.evaluate(({ request }) => request);
+    await waitForPaint(page);
+    expect(await lines()).toEqual(expected);
+    expect(await markerColumns(page)).toEqual(positions);
+    // Remove the stale-row guard and marker once superseded replies are ignored.
+    const row = query.getByText(/^(New|Old) molecule$/).first();
+    await expect(row).toHaveText(/^(New|Old) molecule$/);
+    test.fail(
+        true,
+        'The late reply replaces the new table row while its marker stays correct',
+    );
+    await expect(query).toContainText('New molecule', { timeout: 1000 });
+    await expect(query).not.toContainText('Old molecule');
 });

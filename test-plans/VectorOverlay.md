@@ -1,6 +1,6 @@
 # VectorOverlay test plan
 
-**Source:** [`tests/VectorOverlay.spec.ts`](../tests/VectorOverlay.spec.ts) · **Cases:** 4
+**Source:** [`tests/VectorOverlay.spec.ts`](../tests/VectorOverlay.spec.ts) · **Cases:** 6
 
 Vector configuration, rendering, invalid sources and clearing.
 
@@ -27,3 +27,9 @@ Vector configuration, rendering, invalid sources and clearing.
 ```sh
 npm test -- --project=test-group3 tests/VectorOverlay.spec.ts
 ```
+
+## Diagonal vectors on hardware
+
+Run `CARTA_TEST_GPU=1 npm test -- tests/VectorOverlay.spec.ts -g "Diagonal vector edges"` on a machine with hardware WebGL. The two cases use device scale factors 1 and 2. An explicitly requested run fails on a software renderer.
+
+Average iquv.fits in 4 × 4 cells. Set both intensity bounds to 1. The 16 oblique vectors should saturate at a length of 20 CSS pixels and a thickness of 4. Check an opaque center, a gradual fall in alpha toward the background and total opacity within 5% of 1,280 CSS pixels of area, allowing for subpixel sampling.

@@ -1,7 +1,11 @@
+import { readFile, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { expect, test, type Page } from '../fixtures';
 import {
     control,
     fixtureBrowserPath,
+    fixtureFolder,
     generate,
     generateButton,
     generatorCloseBtn,
@@ -1597,4 +1601,397 @@ test.describe('Generators on Matched Cubes', () => {
             );
         }
     });
+});
+
+async function openTwoScales(page: Page) {
+    // Both images cover the same sky. The second has pixels half as wide.
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('contour-dashes.fits');
+    await carta.loadImage('contour-dashes-matched.fits', true);
+    await activateRow(page, 0);
+}
+
+test('A frozen cursor samples the matched image before moving again', async ({
+    page,
+}) => {
+    await openTwoScales(page);
+    await page.evaluate(() => {
+        const app = (window as any).app;
+        const [first] = app.frames;
+        first.setCursorPosition({ x: 40, y: 12 });
+        first.updateCursorRegion({ x: 40, y: 12 });
+        app.setCursorFrozen(true);
+    });
+    // Both CRPIX pairs are one-based. (40,12) projects to (81,25).
+    const checkValue = async (x: number, y: number) => {
+        await expect
+            .poll(() =>
+                page.evaluate(() => {
+                    const frame = (window as any).app.frames[1];
+                    const c = frame.cursorValue;
+                    const pos = frame.cursorInfo?.posImageSpace;
+                    const requested = frame.frameRegionSet.regions[0]?.center;
+                    return [pos, requested, c?.position]
+                        .map((p) => [Math.round(p?.x), Math.round(p?.y)])
+                        .concat([[c?.value]]);
+                }),
+            )
+            .toEqual([[x, y], [x, y], [x, y], [y / 2]]);
+    };
+    await toggleSpatialMatch(page, 1, true);
+    await checkValue(81, 25);
+    await page.evaluate(() => (window as any).app.setCursorFrozen(false));
+    await hover(page, { x: 44, y: 9 });
+    await checkValue(89, 19);
+});
+
+test('Unmatching an image with smaller pixels keeps the sky and landmark in place', async ({
+    page,
+}) => {
+    await openTwoScales(page);
+    await toggleSpatialMatch(page, 1, true);
+    await activateRow(page, 1);
+    // Project the same off-center sky landmark onto the canvas from each
+    // grid. Compare tangent-plane offsets in degrees and canvas fractions.
+    const view = () =>
+        page.evaluate(() => {
+            const f = (window as any).app.frames[1];
+            const ref = f.spatialReference;
+            const v = (ref ?? f).requiredFrameView;
+            const step = ref ? 0.001 : 0.0005;
+            const width = v.xMax - v.xMin,
+                height = v.yMax - v.yMin;
+            return [
+                width * step,
+                ((v.xMin + v.xMax) / 2 - (ref ? 47 : 95)) * step,
+                ((v.yMin + v.yMax) / 2 - (ref ? 11 : 23)) * step,
+                ((ref ? 40 : 81) - v.xMin) / width,
+                (v.yMax - (ref ? 12 : 25)) / height,
+            ];
+        });
+    const before = await view();
+    await toggleSpatialMatch(page, 1, false);
+    const after = await view();
+    // 1e-5 degree is 2% of a fine pixel.
+    after.forEach((value, i) => expect(value).toBeCloseTo(before[i], 5));
+});
+
+for (const format of ['DS9', 'CRTF']) {
+    test(
+        'Matched rotated rectangle exports world coordinates to ' + format,
+        async ({ page }) => {
+            const carta = new PlaywrightDevPage(page);
+            await carta.goto();
+            await carta.loadImage('cube.fits');
+            await carta.loadImage('matching-cube.fits', true);
+            await toggleSpatialMatch(page, 1, true);
+            await activateRow(page, 1);
+            const center = { x: 5, y: 9 },
+                size = { x: 5, y: 3 };
+            await page.evaluate(
+                async ({ center, size }) => {
+                    await (
+                        window as any
+                    ).app.activeFrame.regionSet.addRegionAsync(
+                        3,
+                        [center, size],
+                        30,
+                        'SkyBox',
+                    );
+                },
+                { center, size },
+            );
+            const name =
+                'skybox-' +
+                randomUUID() +
+                (format === 'DS9' ? '.reg' : '.crtf');
+            const output = path.join(fixtureFolder, name);
+            const dialog = page.getByTestId('file-browser-dialog');
+            const directory = dialog.getByPlaceholder(
+                'Input directory path with respect to the top level folder',
+            );
+            try {
+                await carta.selectMenuItem('File', 'Export Regions');
+                await dialog.locator('.edit-path-button').click();
+                await directory.fill(fixtureBrowserPath);
+                await directory.press('Enter');
+                await dialog
+                    .getByTestId('export-region-file-type-dropdown')
+                    .click();
+                await page
+                    .getByRole('menuitem', { name: format + ' region file' })
+                    .click();
+                await dialog
+                    .getByRole('button', { name: /^(World|Pixel)$/ })
+                    .click();
+                await page
+                    .getByRole('menuitem', { name: 'World coordinates' })
+                    .click();
+                await dialog.getByPlaceholder('Enter file name').fill(name);
+                await dialog
+                    .getByRole('button', {
+                        name: 'Export regions',
+                        exact: true,
+                    })
+                    .click();
+                await expect(dialog).toBeHidden();
+                const text = await readFile(output, 'utf8');
+                expect(text).toMatch(/icrs/i);
+                const row = text
+                    .split('\n')
+                    .find((line) =>
+                        line.startsWith(format === 'DS9' ? 'box(' : 'rotbox'),
+                    )!;
+                const [lon, lat, width, height, angle] = row
+                    .match(/-?\d+(?:\.\d+)?/g)!
+                    .map(Number);
+                // Matched regions use the reference grid. Compare ICRS degrees before importing.
+                const expected = sinWorld(center, cubeGrid);
+                expect(lon).toBeCloseTo(expected.lon, 7);
+                expect(lat).toBeCloseTo(expected.lat, 7);
+                expect([width, height, angle]).toEqual([18, 10.8, 30]);
+                await activateRow(page, 0);
+                await page.evaluate(() => {
+                    const f = (window as any).app.activeFrame;
+                    f.regionSet.deleteRegion(f.regionSet.regions[1]);
+                });
+                await carta.selectMenuItem('File', 'Import Regions');
+                await pickFile(
+                    page,
+                    name,
+                    fixtureBrowserPath,
+                    'fileList',
+                    'Load region',
+                );
+                const geometry = () =>
+                    page.evaluate(() => {
+                        const r = (window as any).app.activeFrame.regionSet
+                            .regions[1];
+                        return (
+                            r && {
+                                center: r.center,
+                                size: r.size,
+                                rotation: r.rotation,
+                            }
+                        );
+                    });
+                await expect.poll(geometry).toBeTruthy();
+                const got = await geometry();
+                const sky = sinWorld(got.center, cubeGrid);
+                expect(sky.lon).toBeCloseTo(expected.lon, 7);
+                expect(sky.lat).toBeCloseTo(expected.lat, 7);
+                expect(got.rotation).toBeCloseTo(30, 4);
+                const pixels = (p: Point, s: Point, angle: number) => {
+                    const selected: number[] = [];
+                    const c = Math.cos(angle * rad),
+                        t = Math.sin(angle * rad);
+                    for (let y = 0; y < 16; y++)
+                        for (let x = 0; x < 16; x++) {
+                            const dx = x - p.x,
+                                dy = y - p.y;
+                            if (
+                                Math.abs(dx * c + dy * t) <= s.x / 2 &&
+                                Math.abs(-dx * t + dy * c) <= s.y / 2
+                            )
+                                selected.push(16 * y + x);
+                        }
+                    return selected;
+                };
+                const inside = pixels(center, size, 30);
+                expect(pixels(got.center, got.size, got.rotation)).toEqual(
+                    inside,
+                );
+                // Confirm that the backend samples the same pixels after the import.
+                await carta.selectMenuItem('Widgets', 'Statistics Widget');
+                const widget = page.getByTestId('stats-0-content');
+                const id = await page.evaluate(
+                    () =>
+                        (window as any).app.activeFrame.regionSet.regions[1]
+                            .regionId,
+                );
+                await widget
+                    .getByTestId('region-dropdown')
+                    .selectOption(String(id));
+                const value = async (key: string) =>
+                    parseFloat(
+                        await widget
+                            .getByTestId('statistics-table')
+                            .locator('tbody tr')
+                            .filter({ hasText: new RegExp('^' + key) })
+                            .locator('td')
+                            .nth(1)
+                            .innerText(),
+                    );
+                await expect.poll(() => value('NumPixels')).toBe(inside.length);
+                const mean =
+                    inside.reduce(
+                        (sum, i) =>
+                            sum +
+                            (i % 16 === 2 ? -2 : 1) *
+                                (1 + Math.floor(i / 16) / 16),
+                        0,
+                    ) / inside.length;
+                await expect.poll(() => value('Mean')).toBeCloseTo(mean, 5);
+            } finally {
+                await rm(output, { force: true });
+            }
+        },
+    );
+}
+
+test('Matching keeps regions created at one clock reading and their sampling widths', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    await carta.loadImage('matching-cube.fits', true);
+    if (await reference(page, 1)) await toggleSpatialMatch(page, 1, false);
+    // A browser can round its clock, so that separate actions get the same time.
+    await page.evaluate(async () => {
+        const [first, second] = (window as any).app.frames;
+        const time = performance.now();
+        performance.now = () => time;
+        await first.regionSet.addRegionAsync(0, [{ x: 8, y: 8 }]);
+        await second.regionSet.addRegionAsync(0, [{ x: 6, y: 6 }]);
+        delete (performance as any).now;
+        const line = await second.regionSet.addRegionAsync(1, [
+            { x: 4, y: 4 },
+            { x: 9, y: 4 },
+        ]);
+        line.setLineRegionSampleWidth(7);
+    });
+    await toggleSpatialMatch(page, 1, true);
+    // Region type and sampling width: two points, and the line.
+    const regions = await page.evaluate(() =>
+        (window as any).app.frames[0].regionSet.regions
+            .slice(1)
+            .map((r: any) => [
+                r.regionType,
+                r.regionType === 1 ? r.lineRegionSampleWidth : 0,
+            ]),
+    );
+    expect(regions).toEqual([
+        [0, 0],
+        [0, 0],
+        [1, 7],
+    ]);
+
+    await toggleSpatialMatch(page, 1, false);
+    await page.evaluate(() => {
+        const line = (window as any).app.frames[1].regionSet.regions.find(
+            (r: any) => r.regionType === 1,
+        );
+        line.setLineRegionSampleWidth(9);
+    });
+    await toggleSpatialMatch(page, 1, true);
+    expect(
+        await page.evaluate(() =>
+            (window as any).app.frames[0].regionSet.regions
+                .filter((r: any) => r.regionType === 1)
+                .map((r: any) => r.lineRegionSampleWidth),
+        ),
+    ).toEqual([7, 9]);
+});
+
+test('Image export waits for the vectors of a matched image', async ({
+    page,
+    baseURL,
+}, testInfo) => {
+    // Hold the vectors of the second image, which has file ID 1.
+    const VECTOR_OVERLAY_TILE_DATA = 82;
+    const held: Array<() => void> = [];
+    let hold = true;
+    await page.routeWebSocket(
+        new RegExp('localhost:' + new URL(baseURL!).port + '/'),
+        (ws) => {
+            const server = ws.connectToServer();
+            server.onMessage((message) => {
+                const data = Buffer.from(message);
+                if (
+                    hold &&
+                    data.length >= 13 &&
+                    data.readUInt16LE(0) === VECTOR_OVERLAY_TILE_DATA &&
+                    data[8] === 13 &&
+                    data.readInt32LE(9) === 1
+                )
+                    held.push(() => ws.send(message));
+                else ws.send(message);
+            });
+        },
+    );
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('match-pola.fits');
+    await carta.loadImage('match-rotated.fits', true);
+    await toggleSpatialMatch(page, 1, true);
+    await page.evaluate(() =>
+        (window as any).app.imageViewConfigStore.setMultiPanelEnabled(false),
+    );
+    await activateRow(page, 1);
+    const showVectors = (pixelAveraging: number) =>
+        page.evaluate((pixelAveraging) => {
+            const frame = (window as any).app.frames[1];
+            // The angle is the pixel value, without an intensity.
+            frame.vectorOverlayConfig.setVectorOverlayConfiguration(
+                0,
+                -1,
+                pixelAveraging,
+                false,
+                false,
+                0,
+                false,
+                0,
+                0,
+                1,
+            );
+            frame.applyVectorOverlay();
+        }, pixelAveraging);
+    await showVectors(4);
+    await activateRow(page, 0);
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+
+    const exportPng = async (name: string, afterClick = async () => {}) => {
+        const pending = page.waitForEvent('download');
+        await page.evaluate(() => (window as any).app.exportImage(1));
+        await afterClick();
+        const file = testInfo.outputPath(name);
+        await (await pending).saveAs(file);
+        return readFile(file);
+    };
+    let downloads = 0;
+    page.on('download', () => downloads++);
+    const early = await exportPng('early.png', async () => {
+        // An export takes about 1 s when nothing is loading.
+        await page.waitForTimeout(3000);
+        expect.soft(downloads).toBe(0);
+        hold = false;
+        held.forEach((send) => send());
+    });
+    await expect
+        .poll(() => totalInk(page, '#vector-overlay-canvas'))
+        .toBeGreaterThan(0);
+    await settle(page);
+    const late = await exportPng('late.png');
+    expect(early.equals(late)).toBe(true);
+
+    // An error of the backend ends the wait, also for the next export.
+    hold = true;
+    held.length = 0;
+    await showVectors(8);
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+    downloads = 0;
+    await exportPng('failed.png', async () => {
+        await page.waitForTimeout(3000);
+        expect.soft(downloads).toBe(0);
+        await page.evaluate(() =>
+            (window as any).app.handleErrorStream({
+                severity: 1,
+                tags: ['vector field'],
+                message: 'Error processing vector field image',
+            }),
+        );
+    });
+    await exportPng('after-failed.png');
 });

@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '../fixtures';
 import {
     LayoutName,
@@ -1373,6 +1374,22 @@ test.describe('Time Conversions', () => {
             '+28.000000000 h',
         ]);
 
+        const iso = page.getByTestId('animator-relative-reference-iso');
+        const before = await labels.allTextContents();
+        await iso.fill('2024-02-30T16:00:00');
+        await iso.press('Enter');
+        await expect(page.getByText(/Enter a UTC date-time/)).toBeVisible();
+        await expect(labels).toHaveText(before);
+        await iso.fill('2024-02-29T16:00:00');
+        await iso.press('Enter');
+        await expect(page.getByText(/Enter a UTC date-time/)).toBeHidden();
+        const hours = (Date.UTC(2026, 0, 1) - Date.UTC(2024, 1, 29)) / 3600000;
+        await expect(labels).toHaveText(
+            [0, 24, 48].map(
+                (offset) => '+' + (hours + offset).toFixed(9) + ' h',
+            ),
+        );
+
         // Stepping through the series loads each epoch's pixels.
         await carta.closeWidget('animator-0-floating-settings');
         await page.getByTestId('animator-first-button').click();
@@ -1386,3 +1403,66 @@ test.describe('Time Conversions', () => {
         expect(await pixel(page, 7, 7)).toBe(240);
     });
 });
+
+for (const [suffix, native] of [
+    ['ms', 'Jy/beam'],
+    ['kms', 'Jy/beam'],
+    ['area', 'Jy/arcsec2'],
+    ['mega', 'MJy/beam'],
+]) {
+    test(`Converts ${native} to kelvin and exports the profile (velocity fixture ${suffix})`, async ({
+        page,
+    }) => {
+        const { carta, plot } = await openProfile(
+            page,
+            `conv-intensity-${suffix}.fits`,
+        );
+        const units = page.getByTestId(
+            'spectral-profiler-settings-intensity-unit-dropdown',
+        );
+
+        await expect(units.locator('option:checked')).toHaveText(native);
+        await expect(units.locator('option', { hasText: /^K$/ })).toHaveCount(
+            1,
+        );
+        expect((await profile(page)).y[0]).toEqual([1, 2, 3, 4, 5]);
+        await units.selectOption('K');
+        await expect
+            .poll(async () => (await profile(page)).yLabel)
+            .toContain('(K)');
+        await carta.closeWidget('spectral-profiler-0-floating-settings');
+        await test.info().attach('kelvin-profile.png', {
+            body: await plot.screenshot(),
+            contentType: 'image/png',
+        });
+        await plot.hover();
+        const pending = page.waitForEvent('download');
+        await plot
+            .locator('.profiler-toolbar a')
+            .filter({ has: page.locator('[data-icon="th"]') })
+            .click();
+        const tsv = await readFile((await (await pending).path())!, 'utf8');
+
+        expect(tsv).toContain('# xLabel: [LSRK] Radio velocity (km/s)');
+        expect(tsv).toContain('# yLabel: Value (K)');
+        const rows = tsv
+            .trim()
+            .split('\n')
+            .filter((l) => !l.startsWith('#'))
+            .map((l) => l.split('\t').map(Number));
+        expect(rows).toHaveLength(5);
+        const values = (await profile(page)).y[0];
+        for (const i of [0, 4]) {
+            expect(rows[i][0]).toBeCloseTo(1000 + 100 * i, 4);
+            const hz = 102e9 * (1 - (1e6 + 1e5 * i) / C);
+            const area = suffix === 'area' ? 1 : beamArcsec2([4, 3]);
+            const intensity =
+                ((i + 1) * (suffix === 'mega' ? 1e6 : 1) * 1e-26) /
+                (area * AS2R ** 2);
+            const kelvin = (intensity * C ** 2) / (2 * 1.380649e-23 * hz ** 2);
+            // Allow the rounded Rayleigh-Jeans coefficient used in the viewer.
+            for (const v of [values[i], rows[i][1]])
+                expect(Math.abs(v / kelvin - 1)).toBeLessThan(2e-4);
+        }
+    });
+}

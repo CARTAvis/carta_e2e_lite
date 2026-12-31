@@ -1,6 +1,6 @@
 # Regions test plan
 
-**Source:** [`tests/Regions.spec.ts`](../tests/Regions.spec.ts) · **Cases:** 14
+**Source:** [`tests/Regions.spec.ts`](../tests/Regions.spec.ts) · **Cases:** 16
 
 Region and annotation creation, editing and styling, matched frames, the Region List widget, CRTF/DS9 import and export, and connected profiler output.
 
@@ -43,3 +43,17 @@ Region and annotation creation, editing and styling, matched frames, the Region 
 ```sh
 npm test -- --project=test-group3 tests/Regions.spec.ts
 ```
+
+## Regression checks
+
+| Case                    | Action                                                                            | Expected result                                                                                                      |
+| ----------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Draw over an annotation | Add a point annotation, choose the rectangle tool and start to drag on the point. | The rectangle is made and the point stays in place ([#3266](https://github.com/CARTAvis/carta-frontend/issues/3266)) |
+
+## Point on a rotated grid
+
+On `conv-quarter-turn.fits`, edit the central point's world RA to 10:00:00.5. At zero declination the 90° rotation maps that 7.5 arcsec offset onto Y. Compare the SIN projection with the stored center and rendered anchor, then reopen the dialog and check the RA ([#3266](https://github.com/CARTAvis/carta-frontend/issues/3266)).
+
+## Draw over a point annotation and drag it
+
+Start a rectangle exactly on an existing point annotation. Verify the point stays fixed and the rectangle is a distinct region. Press Escape and drag from the original anchor toward the upper left. Only the point should move, with smaller image X and larger image Y.

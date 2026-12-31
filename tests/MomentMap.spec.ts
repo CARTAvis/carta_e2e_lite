@@ -28,6 +28,12 @@ import {
     tags,
 } from '../utilities';
 
+import {
+    WorkspaceDatabase,
+    PreferenceStore,
+    save,
+    openWorkspace,
+} from './helpers/workspace';
 const MOMENT_TIMEOUT_MS = 90_000;
 test.setTimeout(MOMENT_TIMEOUT_MS);
 test.beforeEach(async ({ page }) => page.setDefaultTimeout(10_000));
@@ -724,7 +730,7 @@ test.describe('Injected Failures', () => {
     test('Clears rejected request and retries', async ({ page, baseURL }) => {
         const injected = await fault(page, 'reject', baseURL!);
         await open(page);
-        await control(page, 'generate-button').click();
+        await clickGenerate(page);
         await expect.poll(injected.requests).toBe(1);
         await expect
             .poll(async () => (await getFrames(page))[0].requesting)
@@ -1023,3 +1029,144 @@ for (const move of [false, true]) {
         },
     );
 }
+
+test('The Keep switch and the region choice stay valid', async ({ page }) => {
+    await open(page);
+    const keep = panel(page).getByLabel('Keep previous moment image(s)');
+    await setSwitch(page, 'Keep previous moment image(s)', true);
+    // Open the settings again, as a user who comes back to them.
+    await new PlaywrightDevPage(page).closeWidget(
+        'spectral-profiler-0-floating-settings',
+    );
+    await expect(panel(page)).toHaveCount(0);
+    await page.getByTestId('moment-generator-button').click();
+    await expect(keep).toBeChecked();
+
+    const regionId = await page.evaluate(async () => {
+        const region = await (
+            window as any
+        ).app.activeFrame.regionSet.addRegionAsync(3, [
+            { x: 8, y: 8 },
+            { x: 6, y: 6 },
+        ]);
+        return region.regionId as number;
+    });
+    await control(page, 'region-dropdown').selectOption(String(regionId));
+    await expect(control(page, 'generate-button')).toBeEnabled();
+    await page.evaluate((regionId) => {
+        const { regionSet } = (window as any).app.activeFrame;
+        regionSet.deleteRegion(
+            regionSet.regions.find((r: any) => r.regionId === regionId),
+        );
+    }, regionId);
+    await expect(control(page, 'region-dropdown')).toHaveValue('-3');
+    await expect(control(page, 'generate-button')).toBeEnabled();
+});
+
+for (const native of [false, true]) {
+    test(
+        native
+            ? 'Entering a rest frequency preserves the velocity range of the moment'
+            : 'A five-channel velocity moment uses the explicit channel range',
+        async ({ page }) => {
+            const file = 'conv-missing-rest.fits';
+            await open(page, file);
+            const axis = panel(page).getByTestId(
+                'spectral-profiler-coordinate-dropdown',
+            );
+            if (native)
+                await axis.selectOption({
+                    label: 'Apparent radial velocity (m/s) (Native WCS)',
+                });
+            const endpoints = async () =>
+                Promise.all(
+                    ['from', 'to'].map(async (side) =>
+                        Number(
+                            await control(
+                                page,
+                                `spectral-range-${side}-input`,
+                            ).inputValue(),
+                        ),
+                    ),
+                );
+            const displayed = native ? [0, 4000] : [0, 4];
+            expect(await endpoints()).toEqual(displayed);
+            await panel(page).locator('.freq-input select').selectOption('GHz');
+            await number(
+                panel(page).getByRole('spinbutton', {
+                    name: 'Rest frequency',
+                    exact: true,
+                }),
+                1.42,
+            );
+            expect(await endpoints()).toEqual(displayed);
+            await page.evaluate(() => {
+                const app = (window as any).app;
+                const service = app.backendService;
+                const request = service.requestMoment.bind(service);
+                service.requestMoment = (message: any) => {
+                    app.sentRange = { ...message.spectralRange };
+                    return request(message);
+                };
+            });
+            // The mean avoids the backend's velocity integration scale on files
+            // without RESTFRQ. Multiply by the number of requested channels.
+            const [map] = await generate(page, ['-1'], file);
+            const sent = await page.evaluate(
+                () => (window as any).app.sentRange,
+            );
+            await activate(page, map.filename);
+            const sum =
+                (await pixel(page, 8, 8, true)) * (sent.max - sent.min + 1);
+            if (native) {
+                // SpectralProfileWidgetStore.requestMoment maps both native
+                // endpoints to the last channel after a rest edit (#3147).
+                // Remove when native and explicit channel requests agree.
+                expect(sent.max).toBe(4);
+                expect([0, 4]).toContain(sent.min);
+                expect(sum).toBeCloseTo(sent.min === 4 ? 5 : 15, 3);
+                test.fail(
+                    true,
+                    'The full velocity range collapses to channel 4',
+                );
+            }
+            expect({ sent, sum }).toEqual({
+                sent: { min: 0, max: 4 },
+                sum: expect.closeTo(15, 3),
+            });
+        },
+    );
+}
+
+test('Keep retains both moment maps after reopening and workspace restore', async ({
+    page,
+}) => {
+    const db = new WorkspaceDatabase();
+    await db.install(page);
+    await new PreferenceStore().install(page);
+    await open(page);
+    const label = 'Keep previous moment image(s)';
+    await setSwitch(page, label, true);
+    await new PlaywrightDevPage(page).closeWidget(
+        'spectral-profiler-0-floating-settings',
+    );
+    await save(page, db);
+    for (const restore of [false, true]) {
+        if (restore) expect(await openWorkspace(page)).toBe(0);
+        await page.getByTestId('moment-generator-button').click();
+        await expect(panel(page).getByLabel(label)).toBeChecked();
+        await moveSettings(page);
+        const [max] = await generate(page, ['8'], 'cube.fits', true);
+        const [min] = await generate(page, ['10'], 'cube.fits', true);
+        expect((await getFrames(page)).map((f) => f.id)).toEqual(
+            expect.arrayContaining([max.id, min.id]),
+        );
+        for (const [map, value] of [
+            [max, 24],
+            [min, 1.5],
+        ] as const) {
+            await activate(page, map.filename);
+            expect(await pixel(page, 8, 8, true)).toBeCloseTo(value, 4);
+        }
+    }
+});

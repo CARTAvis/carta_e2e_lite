@@ -178,3 +178,51 @@ test.describe('Line and polyline spatial profiles', () => {
             .toEqual([6, 5, 4, 3, 2, 1, 0].map(row8));
     });
 });
+
+test('Mean/RMS of a smoothed line profile covers the zoomed samples only', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    // The line runs along column 5, so its samples are 1 + y/16 for y = 8 ... 0.
+    await page.evaluate(async () => {
+        const { regionSet } = (window as any).app.activeFrame;
+        const region = await regionSet.addRegionAsync(1, [
+            { x: 5, y: 0 },
+            { x: 5, y: 8 },
+        ]);
+        region.setLineRegionSampleWidth(1);
+    });
+    await page.locator('#SpatialProfilerButton').click();
+    await selectRegion(page, 'Region 1');
+    const samples = [8, 7, 6, 5, 4, 3, 2, 1, 0].map((y) => cube(5, y));
+    await expect.poll(() => profile(page, 1)).toEqual(samples);
+
+    // A boxcar keeps the samples of a straight slope. Zoom to y = 4, 3, 2.
+    await page.evaluate(() => {
+        const store = (
+            window as any
+        ).app.widgetsStore.spatialProfileWidgets.get('spatial-profiler-0');
+        store.smoothingStore.setType('Boxcar');
+        store.smoothingStore.setBoxcarSize(3);
+        store.setMeanRmsVisible(true);
+    });
+    const x = await page.evaluate(() => {
+        const { app } = window as any;
+        const [profile] = app.spatialProfiles
+            .get(`${app.activeFrame.frameInfo.fileId}-1`)
+            .profiles.values();
+        const { crpix, cdelt } = profile.lineAxis;
+        return [4, 6].map((index) => (index - crpix) * cdelt);
+    });
+    await page.evaluate(
+        ([min, max]) =>
+            (window as any).app.widgetsStore.spatialProfileWidgets
+                .get('spatial-profiler-0')
+                .setXBounds(Math.min(min, max), Math.max(min, max)),
+        x,
+    );
+    // The mean is 1 + 3/16, and the RMS is sqrt(2/3)/16.
+    await expect(widget(page)).toContainText('Mean/RMS: 1.19 / 5.1e-2');
+});
