@@ -1242,3 +1242,97 @@ test.describe('Moment Generator', () => {
         }
     });
 });
+
+test('Blank and flat planes recover contrast after percentile and bin edits', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('conv-blank-rows.fits');
+    await carta.selectMenuItem('Widgets', 'Histogram Widget');
+    await page.evaluate(() => {
+        const app = (window as any).app;
+        app.preferenceStore.preferences.set('pixelGridVisible', false);
+        const c = app.activeFrame.renderConfig;
+        c.setColorMap('gray');
+        c.setScaling(0);
+    });
+    for (const channel of [0, 1, 2, 3]) {
+        await page.evaluate((channel) => {
+            const app = (window as any).app;
+            app.activeFrame.setChannel(channel);
+            const w = app.widgetsStore.histogramWidgets.get('histogram-0');
+            w.setAutoBins(false);
+            w.setNumBins(10 + channel);
+        }, channel);
+        await expect
+            .poll(() =>
+                page.evaluate(() => (window as any).app.activeFrame.channel),
+            )
+            .toBe(channel);
+        const v = await pixel(page, 8, 8, true);
+        const state = () =>
+            page.evaluate(() => {
+                const c = (window as any).app.activeFrame.renderConfig;
+                return [
+                    c.scaleMinVal,
+                    c.scaleMaxVal,
+                    c.channelHistogram?.bins?.reduce(
+                        (a: number, b: number) => a + b,
+                        0,
+                    ),
+                ];
+            });
+        await page.evaluate(
+            (channel) =>
+                (window as any).app.activeFrame.renderConfig.setPercentileRank(
+                    channel < 2 ? 95 : 100,
+                ),
+            channel,
+        );
+        if (channel === 0) expect(v).toBeNaN();
+        else expect(v).toBe(channel === 1 ? 0 : 16 + 100 * (channel - 2));
+        await expect.poll(state).toEqual(
+            [
+                [0, 1, 0],
+                [0, 0, 256],
+                [0, 61, 240],
+                [100, 161, 240],
+            ][channel],
+        );
+        if (channel >= 2)
+            await expect
+                .poll(() =>
+                    page.evaluate(() => {
+                        const app = (window as any).app,
+                            f = app.activeFrame;
+                        const w =
+                            app.widgetsStore.histogramWidgets.get(
+                                'histogram-0',
+                            );
+                        const stored = app.regionHistograms
+                            .get(f.frameInfo.fileId)
+                            ?.get(-1)
+                            ?.get(f.requiredStokes);
+                        const data = stored?.get?.(w.configKey) ?? stored;
+                        return [data?.channel, data?.histograms?.bins.length];
+                    }),
+                )
+                .toEqual([channel, 10 + channel]);
+        // Default blank color #137CBD. Linear gray scales the sample 16/61.
+        await expect
+            .poll(() => renderedPixelRgb(page, 8, 7))
+            .toEqual(channel === 1 ? [0, 0, 0, 255] : [19, 124, 189, 255]);
+        if (channel >= 2) {
+            await expect
+                .poll(() => renderedPixelRgb(page, 8, 8))
+                .toEqual([67, 67, 67, 255]);
+            // The gray lookup table can round the white endpoint down one level.
+            await expect
+                .poll(async () =>
+                    Math.min(...(await renderedPixelRgb(page, 5, 6))),
+                )
+                .toBeGreaterThanOrEqual(254);
+        }
+    }
+});

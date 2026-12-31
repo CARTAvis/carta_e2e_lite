@@ -1,6 +1,6 @@
 # AnalysisWidgets test plan
 
-**Source:** [`tests/AnalysisWidgets.spec.ts`](../tests/AnalysisWidgets.spec.ts) · **Cases:** 9
+**Source:** [`tests/AnalysisWidgets.spec.ts`](../tests/AnalysisWidgets.spec.ts) · **Cases:** 10
 
 Histogram widget selection, cube histograms of Stokes and HDF5 cubes, smoothing of overlaid spectral profiles, spectral line query column and frequency-shift controls, and moment generation from an HDF5 cube with a region and mask, and from a rest-frame spectral range.
 
@@ -40,3 +40,7 @@ npm test -- --project=test-group1 tests/AnalysisWidgets.spec.ts
 - Moments with an image mask: the Moment Generator's Mask control is a pixel-value range (None/Include/Exclude). CARTA has no mask-image option, so the "HDF5 region mask" gap is covered as an HDF5 cube with a region plus a value mask.
 - The moment request carries no redshift (`SpectralProfileWidgetStore.requestMoment`). The rest-frame setting changes only how the spectral range is entered, and moment 1 stays an observed-frame radio velocity. Whether moment 1 should be reported in the rest frame is an open question.
 - `ana-cube.hdf5` must carry an Attribute Info message. Without one, `H5Aget_num_attrs` returns 0, and `Hdf5Attributes::ReadAttributes` (`Hdf5Attributes.cc:23,38`) writes headers past the end of an array sized from that count. A first version of this fixture crashed the shared backend.
+
+## Blank and flat planes
+
+Open `conv-blank-rows.fits`. Change the manual bin count and clipping percentile as the display moves from an all-NaN plane through constant zero to two ramps. Check 0, 256, 240 and 240 finite samples, finite display bounds and blank color #137CBD. The two ramps differ by 100 K and must render the same gray and white reference pixels.

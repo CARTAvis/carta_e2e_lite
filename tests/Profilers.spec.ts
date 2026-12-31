@@ -3468,3 +3468,53 @@ test('Savitzky-Golay smoothing of a frequency profile uses the fitting order', a
     }
     expect(Math.abs(peaks[0] - peaks[1])).toBeGreaterThan(0.01);
 });
+
+test('Spatial profile clears a peak on a blank row and recovers the next row', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('conv-blank-rows.fits');
+    await page.evaluate(() => (window as any).app.activeFrame.setChannel(2));
+    await expect
+        .poll(() =>
+            page.evaluate(() => (window as any).app.activeFrame.channel),
+        )
+        .toBe(2);
+    const plot = page
+        .getByTestId('spatial-profiler-0-content')
+        .locator('.line-plot-component');
+    for (const y of [6, 7, 8]) {
+        await page.evaluate((y) => {
+            const f = (window as any).app.activeFrame;
+            const pos = { x: 5, y };
+            f.setCursorPosition(pos);
+            f.updateCursorRegion(pos);
+        }, y);
+        const samples = () =>
+            page.evaluate((y) => {
+                const app = (window as any).app;
+                const store = app.spatialProfiles.get(
+                    `${app.activeFrame.frameInfo.fileId}-0`,
+                );
+                return store?.y === y
+                    ? Array.from(store.getProfile('x')?.values ?? [])
+                    : [];
+            }, y);
+        await expect
+            .poll(samples)
+            .toEqual(
+                Array.from({ length: 16 }, (_, x) =>
+                    y === 7 ? NaN : x + y + (y === 6 && x === 5 ? 50 : 0),
+                ),
+            );
+        await waitForPaint(page);
+        await expect(page.getByTestId('x-profiler-info')).toContainText(
+            y === 7 ? 'NaN' : y === 6 ? '6.1e+1' : '1.3e+1',
+        );
+        await test.info().attach(`row-${y}.png`, {
+            body: await plot.screenshot(),
+            contentType: 'image/png',
+        });
+    }
+});

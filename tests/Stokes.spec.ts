@@ -1,4 +1,6 @@
-import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { _electron } from 'playwright';
+import { readFile, readdir, copyFile } from 'node:fs/promises';
 import {
     expect,
     test,
@@ -109,6 +111,38 @@ async function stokesPlotColorCounts(page: Page) {
 }
 
 test.describe('Stokes Analysis exports', () => {
+    const executablePath = process.env.CARTA_TEST_ELECTRON;
+    if (executablePath) {
+        test.use({
+            page: async ({}, use, info) => {
+                const home = info.outputPath('electron');
+                const app = await _electron.launch({
+                    executablePath,
+                    args: [
+                        '--use-angle=swiftshader',
+                        '--enable-unsafe-swiftshader',
+                        `--user-data-dir=${home}`,
+                        path.join(__dirname, 'helpers/electron.cjs'),
+                    ],
+                    env: { ...process.env, HOME: home } as Record<
+                        string,
+                        string
+                    >,
+                    timeout: 15000,
+                });
+                try {
+                    const page = await app.firstWindow();
+                    await use(page);
+                } finally {
+                    await app.evaluate(({ BrowserWindow }) => {
+                        for (const window of BrowserWindow.getAllWindows())
+                            window.destroy();
+                    });
+                    await app.close();
+                }
+            },
+        });
+    }
     for (const [plotName, selector, pngName, tsvNames] of [
         [
             'quLine',
@@ -141,13 +175,18 @@ test.describe('Stokes Analysis exports', () => {
         ] as const) {
             test(`${plotName} ${extension.toUpperCase()} export uses complete filenames`, async ({
                 page,
+                baseURL,
             }, testInfo) => {
                 test.setTimeout(60_000);
                 page.setDefaultTimeout(10_000);
                 const carta = new PlaywrightDevPage(page);
-                await carta.goto();
+                await carta.goto(undefined, {}, baseURL);
                 await carta.setTestPreferences();
-                await carta.loadImage('stokes-varying.fits');
+                await carta.loadImage(
+                    'stokes-varying.fits',
+                    false,
+                    executablePath ? 20000 : undefined,
+                );
                 await carta.selectMenuItem('Widgets', 'Stokes Analysis Widget');
                 const widget = page.getByTestId('stokes-0-content');
                 await widget
@@ -185,10 +224,13 @@ test.describe('Stokes Analysis exports', () => {
                 await plot.hover();
                 const toolbar = plot.locator('.profiler-toolbar');
                 await expect(toolbar).toHaveCSS('opacity', '1');
-                const downloads: Download[] = [];
+                const downloads: Pick<
+                    Download,
+                    'suggestedFilename' | 'saveAs'
+                >[] = [];
                 const collect = (download: Download) =>
                     downloads.push(download);
-                page.on('download', collect);
+                if (!executablePath) page.on('download', collect);
                 const names: readonly string[] =
                     extension === 'png' ? [pngName] : tsvNames;
                 try {
@@ -196,6 +238,22 @@ test.describe('Stokes Analysis exports', () => {
                         .locator('a')
                         .filter({ has: page.locator(`[data-icon="${icon}"]`) })
                         .click();
+                    if (executablePath) {
+                        const folder = testInfo.outputPath('electron');
+                        const files = async () =>
+                            (await readdir(folder)).filter((name) =>
+                                name.endsWith('.' + extension),
+                            );
+                        await expect
+                            .poll(async () => (await files()).length)
+                            .toBe(names.length);
+                        for (const name of await files())
+                            downloads.push({
+                                suggestedFilename: () => name,
+                                saveAs: (target) =>
+                                    copyFile(path.join(folder, name), target),
+                            });
+                    }
                     await expect
                         .poll(() => downloads.length)
                         .toBe(names.length);
@@ -229,6 +287,18 @@ test.describe('Stokes Analysis exports', () => {
                                 .split('\n')
                                 .filter((line) => !line.startsWith('#'));
                             expect(rows).toHaveLength(5);
+                            if (plotName === 'quLine') {
+                                const series = rows.map((line) =>
+                                    Number(line.split('\t')[1]),
+                                );
+
+                                // Q/I rises and U/I falls by 25 percentage points per channel.
+                                expect(series).toEqual(
+                                    match![1] === 'fractional-Q-profile'
+                                        ? [200, 225, 250, 275, 300]
+                                        : [300, 275, 250, 225, 200],
+                                );
+                            }
                             expect(
                                 rows.every((line) =>
                                     line

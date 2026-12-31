@@ -1,6 +1,6 @@
 # Backend connection test plan
 
-**Source:** [`tests/BackendConnection.spec.ts`](../tests/BackendConnection.spec.ts) · **Cases:** 4 · **Project:** `test-group5`
+**Source:** [`tests/BackendConnection.spec.ts`](../tests/BackendConnection.spec.ts) · **Cases:** 5 · **Project:** `test-group5`
 
 Use the existing 16×16×5 `cube.fits` fixture. Route only the current page's WebSocket; leave the shared backend running. Click the actual Retry alert rather than reloading the page or calling the reconnect action directly.
 
@@ -20,3 +20,7 @@ These cases cover the frontend reconnect/resume workflow against a real backend.
 ```sh
 npm test -- --project=test-group5 tests/BackendConnection.spec.ts --workers=1
 ```
+
+## Two interrupted profiles
+
+Disconnect with a spatial profile pending on each of two different cursor rows. Use Retry twice, then move to row 12 on channel 2. Require three connections, two resumes, one live spatial profile subscriber, one final cursor request, one X profile per distinct configuration and one X plot with 16 correct samples. The visible range can change to the full range when motion stops. Reject duplicate configurations. The expected value is 7 K except for 0 K at X = 2.

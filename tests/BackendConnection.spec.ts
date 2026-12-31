@@ -18,6 +18,11 @@ async function connectionFault(page: Page) {
     let server: WebSocketRoute;
     let blocked = false;
     let holdMoments = false;
+    let holdProfiles = false;
+    let spatialRequests = 0;
+    const configurations: string[] = [];
+    let cursorRequests = 0,
+        pending = 0;
     let attempts = 0;
     let resumes = 0;
     let held = 0;
@@ -32,12 +37,35 @@ async function connectionFault(page: Page) {
             }
             client = ws;
             server = ws.connectToServer();
+            server.onMessage((message) => {
+                if (
+                    Buffer.isBuffer(message) &&
+                    message.length >= 8 &&
+                    message.readUInt16LE(0) === 25
+                ) {
+                    if (holdProfiles) {
+                        pending++;
+                        return;
+                    }
+                }
+                ws.send(message);
+            });
             ws.onMessage((message) => {
                 const event =
                     Buffer.isBuffer(message) && message.length >= 8
                         ? message.readUInt16LE(0)
                         : undefined;
                 // CARTA EventType: RESUME_SESSION=47, MOMENT_REQUEST=61.
+                if (event === 7) {
+                    cursorRequests++;
+                    configurations.length = 0;
+                }
+                if (event === 8) {
+                    spatialRequests++;
+                    configurations.push(
+                        Buffer.from(message).subarray(8).toString('hex'),
+                    );
+                }
                 if (event === 47) resumes++;
                 if (event === 61 && holdMoments) {
                     held++;
@@ -58,6 +86,11 @@ async function connectionFault(page: Page) {
         holdMoments(value: boolean) {
             holdMoments = value;
         },
+        holdProfiles(value: boolean) {
+            holdProfiles = value;
+        },
+        configurations,
+        counts: () => ({ cursorRequests, pending, spatialRequests }),
         attempts: () => attempts,
         resumes: () => resumes,
         held: () => held,
@@ -301,4 +334,105 @@ test('Starts, reloads and returns to the page without a permissions policy error
     await page.goBack();
     await expect.poll(isConnected, { timeout: 15_000 }).toBe(true);
     expect(violations).toEqual([]);
+});
+
+test('Two interrupted spatial profiles restore one cursor binding', async ({
+    page,
+}) => {
+    const fault = await connectionFault(page);
+    await prepareImage(page);
+    const move = (y: number) =>
+        page.evaluate((y) => {
+            const frame = (window as any).app.activeFrame;
+            const p = { x: 8, y };
+            frame.setCursorPosition(p);
+            frame.updateCursorRegion(p);
+        }, y);
+    for (const cycle of [1, 2]) {
+        const before = fault.counts();
+        fault.holdProfiles(true);
+        await move(2 + cycle);
+        await expect
+            .poll(() => fault.counts().pending)
+            .toBeGreaterThan(before.pending);
+        fault.disconnect();
+        fault.holdProfiles(false);
+        await retry(page);
+        await resumed(page);
+        await expect.poll(fault.resumes).toBe(cycle);
+        // RESUME_SESSION is acknowledged before the periodic requirements
+        // update. Wait for SET_SPATIAL_REQUIREMENTS on the new connection.
+        await expect
+            .poll(() => fault.counts().spatialRequests)
+            .toBeGreaterThan(before.spatialRequests);
+    }
+    // Resume can deliver an older cursor reply while the next move
+    // is in flight. Count only X updates for the final cursor and plane.
+    const observed = await page.evaluateHandle(() => {
+        const app = (window as any).app;
+        const stream = app.backendService.spatialProfileStream;
+        const result = { updates: 0, bindings: stream.observers.length };
+        const fileId = app.activeFrame.frameInfo.fileId;
+        const subscription = stream.subscribe((data: any) => {
+            if (
+                data.fileId === fileId &&
+                data.regionId === 0 &&
+                data.channel === 2 &&
+                data.x === 8 &&
+                data.y === 12
+            ) {
+                result.updates += data.profiles.filter(
+                    (p: any) => p.coordinate === 'x',
+                ).length;
+            }
+        });
+        return { result, stop: () => subscription.unsubscribe() };
+    });
+    const before = fault.counts();
+    await move(12);
+    const samples = () =>
+        page.evaluate(() => {
+            const app = (window as any).app;
+            const store = app.spatialProfiles.get(
+                `${app.activeFrame.frameInfo.fileId}-0`,
+            );
+            return store?.y === 12
+                ? Array.from(store.getProfile('x')?.values ?? [])
+                : [];
+        });
+    await expect
+        .poll(samples)
+        .toEqual(Array.from({ length: 16 }, (_, x) => (x === 2 ? 0 : 7)));
+    await expect(page.getByTestId('x-profiler-info')).toContainText('7.0)');
+    expect(fault.attempts()).toBe(3);
+    await test.info().attach('profile-after-two-retries.png', {
+        body: await page.getByTestId('spatial-profiler-0-content').screenshot(),
+        contentType: 'image/png',
+    });
+    expect(fault.counts().cursorRequests - before.cursorRequests).toBe(1);
+    // A moving cursor requests the visible range. When it stops, the
+    // full row is requested again. Each distinct requirement after the
+    // cursor request must yield exactly one more X update.
+    await page.waitForFunction(
+        () => !(window as any).app.activeFrame.isCursorMoving,
+    );
+    await page.evaluate(() => (window as any).app.recalculateRequirements());
+    await expect
+        .poll(async () => {
+            const { updates, bindings } = await observed.evaluate(
+                ({ result }) => result,
+            );
+            return [bindings, updates - fault.configurations.length];
+        })
+        .toEqual([1, 1]);
+    await observed.evaluate(({ stop }) => stop());
+    expect(new Set(fault.configurations).size).toBe(
+        fault.configurations.length,
+    );
+    expect(fault.configurations.length).toBeLessThanOrEqual(2);
+    await expect(
+        page
+            .getByTestId('spatial-profiler-0-content')
+            .locator('.line-plot-component'),
+    ).toHaveCount(1);
 });

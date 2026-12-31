@@ -74,10 +74,10 @@ async function toggle(page: Page, label: string) {
     await field(page, label).locator('.bp6-control-indicator').first().click();
 }
 
-async function openMap(page: Page) {
+async function openMap(page: Page, file = 'cube.fits') {
     const carta = new PlaywrightDevPage(page);
     await carta.goto();
-    await carta.loadImage('cube.fits');
+    await carta.loadImage(file);
     await carta.selectMenuItem('Widgets', 'Channel Map Control');
     await toggle(page, 'Enable channel map mode');
     await expect(labels(page)).toHaveCount(4);
@@ -483,4 +483,37 @@ test('Returning to the first page cancels a pending channel change', async ({
         ),
     ).toBe(0);
     await expectChannels(page, [0, 1, 2, 3]);
+});
+
+test('Velocity cube labels follow channel map pages in both units', async ({
+    page,
+}) => {
+    await openMap(page, 'conv-intensity-ms.fits');
+    await setNumber(
+        widget(page).getByRole('spinbutton', { name: 'Number of rows' }),
+        1,
+    );
+    await toggle(page, 'Show channel string');
+    await toggle(page, 'Show frequency string');
+
+    await toggle(page, 'Show velocity string');
+    for (const start of [0, 2]) {
+        if (start)
+            await widget(page)
+                .locator('.channel-map-channel-control-buttons button')
+                .last()
+                .click();
+        await expect(startChannel(page)).toHaveValue(String(start));
+
+        for (const i of [0, 1]) {
+            const velocity = 1000 + 100 * (start + i);
+            const ghz = 102 * (1 - velocity / 299792.458);
+            const label = labels(page).nth(i);
+            await expect(label).toContainText('km/s');
+
+            await expect(label).toHaveText(
+                `${start + i}${ghz.toFixed(4)} GHz${velocity.toFixed(4)} km/s`,
+            );
+        }
+    }
 });

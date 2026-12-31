@@ -5,6 +5,7 @@ import {
     LayoutName,
     PlaywrightDevPage,
     pixel,
+    renderedPixelRgb,
 } from '../utilities';
 
 const cube = 'HD163296_13CO_2-1_subimage.fits';
@@ -511,4 +512,71 @@ test('The step buttons are off during playback', async ({ page }) => {
     for (const button of buttons) await expect(button).toBeEnabled();
     await buttons[0].click();
     await expectChannel(page, 0);
+});
+
+test('Closing a playing cube ignores its delayed tile and paints the next cube', async ({
+    page,
+}) => {
+    let hold = false;
+    let release: (() => void) | undefined;
+    await page.routeWebSocket(
+        (url) => url.hostname === 'localhost',
+        (ws) => {
+            const server = ws.connectToServer();
+            server.onMessage((message) => {
+                if (
+                    hold &&
+                    Buffer.isBuffer(message) &&
+                    message.length >= 8 &&
+                    message.readUInt16LE(0) === 32
+                ) {
+                    release ??= () => ws.send(message);
+                    return;
+                }
+                ws.send(message);
+            });
+        },
+    );
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    await pixel(page, 8, 8, true);
+    await page.getByTestId('animator-0-header-title').click();
+    hold = true;
+    await page.getByTestId('animator-play-stop-button').click();
+    await expect.poll(() => !!release).toBe(true);
+    await page.evaluate(async () => {
+        await (window as any).app.closeCurrentFile(false);
+    });
+    await expect
+        .poll(() => page.evaluate(() => (window as any).app.frames.length))
+        .toBe(0);
+    hold = false;
+    release!();
+    await carta.loadImage('matching-cube.fits');
+    await page.evaluate(() => {
+        const app = (window as any).app;
+        app.preferenceStore.preferences.set('pixelGridVisible', false);
+        const config = app.activeFrame.renderConfig;
+        config.setColorMap('gray');
+        config.setScaling(0);
+        config.setCustomScale(0, 3);
+    });
+    expect(await pixel(page, 8, 8, true)).toBeCloseTo(3, 5);
+    await expect
+        .poll(() => renderedPixelRgb(page, 8, 8))
+        .toEqual([255, 255, 255, 255]);
+    await expect
+        .poll(() => renderedPixelRgb(page, 2, 8))
+        .toEqual([0, 0, 0, 255]);
+    expect(
+        await page.evaluate(() => {
+            const app = (window as any).app;
+            return [
+                app.animatorStore.isAnimationActive,
+                app.activeFrame.channel,
+                app.frames.length,
+            ];
+        }),
+    ).toEqual([false, 0, 1]);
 });
