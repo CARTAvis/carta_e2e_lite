@@ -12,16 +12,7 @@ import {
 } from './helpers/layout';
 
 /** The pairs of colors that are known to be hard to read, by theme. A pair that is no longer found is removed from here. */
-const known = {
-    light: ['#738091 on #edeff2', '#7e7f7f on #fcfdfd'],
-    dark: [
-        '#215db0 on #1f232a',
-        '#8abbff on #566171',
-        '#5f6b7c on #1f232a',
-        '#737983 on #1f232a',
-        '#5f6b7c on #303740',
-    ],
-};
+const known: Record<'light' | 'dark', string[]> = { light: [], dark: [] };
 
 test('The check finds a text that is hard to read', async ({ page }) => {
     await openCube(page);

@@ -9,7 +9,7 @@ const scrolledParts =
     '[role="tablist"], [role="grid"], .scrolling-row, .bp6-table-container, .log-entry-list, .file-info, pre, .monaco-editor, .cm-editor, .ace_editor';
 
 /**
- * Returns what is wrong with the layout of a part of the page: the controls and texts that are not whole, and those that are nearer
+ * Returns what is wrong with the layout of a part of the page: the controls and texts that are not whole, the controls that overlap, and those that are nearer
  * to its left or right edge than `margin`, in CSS pixels. `scrolledParts` and texts that end in an ellipsis are left out.
  */
 export const layoutProblems = (part: Locator, margin = 0): Promise<string[]> =>
@@ -20,7 +20,7 @@ export const layoutProblems = (part: Locator, margin = 0): Promise<string[]> =>
                 [];
             const tabs = (e: Element) => !!e.closest(skipped);
             for (const element of content.querySelectorAll(
-                'input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), select, textarea, button, .bp6-control-indicator',
+                'input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), select, textarea, button, .bp6-button, .bp6-control-indicator',
             )) {
                 if (!tabs(element))
                     boxes.push({
@@ -99,6 +99,41 @@ export const layoutProblems = (part: Locator, margin = 0): Promise<string[]> =>
                     Math.min(60, context.measureText(value).width + 20)
                 );
             });
+            // A control may be inside another one, such as the button that clears an input.
+            // The part that is scrolled out of view does not cover anything.
+            const visibleBox = ({ box, element }: (typeof boxes)[number]) => {
+                let { left, right, top, bottom } = box;
+                for (let e = element.parentElement; e; e = e.parentElement) {
+                    if (getComputedStyle(e).overflowY === 'visible') continue;
+                    const r = e.getBoundingClientRect();
+                    top = Math.max(top, r.top);
+                    bottom = Math.min(bottom, r.bottom);
+                    if (e === content) break;
+                }
+                return new DOMRect(left, top, right - left, bottom - top);
+            };
+            const controls = seen
+                .filter(({ name }) => name !== 'text')
+                .map((item) => ({ ...item, box: visibleBox(item) }))
+                .filter(({ box }) => box.height > 0);
+            const isInside = (a: DOMRect, b: DOMRect) =>
+                a.left >= b.left - 1 &&
+                a.right <= b.right + 1 &&
+                a.top >= b.top - 1 &&
+                a.bottom <= b.bottom + 1;
+            const covered = controls.filter(({ box: a, element }, i) =>
+                controls.some(
+                    ({ box: b, element: other }, j) =>
+                        i < j &&
+                        !element.contains(other) &&
+                        !isInside(a, b) &&
+                        !isInside(b, a) &&
+                        Math.min(a.right, b.right) - Math.max(a.left, b.left) >
+                            2 &&
+                        Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) >
+                            2,
+                ),
+            );
             const near = seen.filter(
                 (item) =>
                     !cut.includes(item) &&
@@ -110,6 +145,7 @@ export const layoutProblems = (part: Locator, margin = 0): Promise<string[]> =>
                 ...new Set([
                     ...small.map((item) => 'too small: ' + nameOf(item)),
                     ...cut.map((item) => 'cut: ' + nameOf(item)),
+                    ...covered.map((item) => 'overlaps: ' + nameOf(item)),
                     ...near.map((item) => 'near the edge: ' + nameOf(item)),
                 ]),
             ];

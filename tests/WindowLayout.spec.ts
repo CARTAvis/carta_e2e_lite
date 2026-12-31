@@ -15,14 +15,7 @@ import {
  * The widgets whose row of lists does not fit at the least width of the window. The test of a widget fails when its content fits
  * again, so that it is removed from here.
  */
-const tooNarrow = new Set([
-    'spatial-profiler',
-    'spectral-profiler',
-    'light-curve',
-    'stats',
-    'histogram',
-    'stokes',
-]);
+const tooNarrow = new Set<string>([]);
 
 test('Every widget is tested here', async ({ page }) => {
     await openCube(page);
