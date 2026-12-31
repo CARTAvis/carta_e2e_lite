@@ -1141,3 +1141,106 @@ test('A workspace brings back the model with its fixed value, and fits again', a
         await run(`app.apiService.clearWorkspace('${name}')`);
     }
 });
+
+test('A power law starts at a time of the user, is compared with others, and comes back with a workspace', async ({
+    page,
+}) => {
+    const name = `e2e-light-curve-power-${test.info().workerIndex}-${Date.now()}`;
+    const carta = await openCurve(page);
+    await choosePosition(page, 'Region center');
+    await expect
+        .poll(() => detail(page, 'Position'))
+        .toBe('The center of Quasar');
+    await measured(page);
+    await page
+        .getByTestId('light-curve-region')
+        .selectOption({ label: 'Quasar' });
+    await fitModel(page, 'Power law');
+    const settings = page.locator('.light-curve-settings');
+    const values = page.getByTestId('light-curve-fit-value');
+    await expect(settings).toContainText('Enter the start time');
+    await expect(values).toHaveCount(0);
+
+    const start = page.getByTestId('light-curve-fit-start');
+    await start.fill('June 2015');
+    await start.press('Enter');
+    await expect(start).toHaveValue('');
+    await start.fill('2015-06-01');
+    await start.press('Enter');
+    await expect(start).toHaveValue('2015-06-01T00:00:00');
+    // The numbers are from the values, the errors and the dates above, with scipy. The first day is before the start.
+    await expect(page.getByTestId('light-curve-fit-early')).toHaveText(
+        '1 time is not after the start time, and not fitted.',
+    );
+    await expect(values.nth(1)).toHaveValue('1.58');
+    await expect(values.nth(2)).toHaveValue('0.82');
+    const rows = page.getByTestId('light-curve-fit-parameter');
+    await expect(rows.nth(1)).toContainText('± 0.22');
+    await expect(rows.nth(2)).toContainText('± 0.20');
+    const isFixed = (place: number) =>
+        page.getByTestId('light-curve-fit-fixed').nth(place);
+    await expect(isFixed(0)).toBeChecked();
+
+    const model = page.getByTestId('light-curve-fit-model');
+    await model.selectOption({ label: 'Broken power law' });
+    await expect(isFixed(5)).toBeChecked();
+    await expect(values.nth(5)).toHaveValue('5');
+    const trials = page.getByTestId('light-curve-fit-trial');
+    await expect(trials).toHaveCount(2);
+    await isFixed(5).uncheck({ force: true });
+    await page.getByTestId('light-curve-fit-again').click();
+    await expect(trials).toHaveCount(3);
+    await expect(
+        trials.filter({ hasText: 'Broken power law, sharpness free' }),
+    ).toHaveCount(1);
+    await trials
+        .getByRole('button', { name: 'Power law', exact: true })
+        .click();
+    await expect(model).toHaveValue('power-law');
+    await expect(values.nth(2)).toHaveValue('0.82');
+    // A model of all days cannot be compared with those of nine.
+    await model.selectOption({ label: 'Line' });
+    await expect(values).toHaveCount(2);
+    await expect(trials).toHaveCount(0);
+    await model.selectOption({ label: 'Power law' });
+    await expect(trials).toHaveCount(3);
+
+    // The first day has no place on a logarithmic time axis.
+    await page.getByTestId('light-curve-fit-axes').click();
+    await expect(page.getByTestId('light-curve-fit-axes')).toBeHidden();
+    const drawn = () =>
+        page.evaluate(() => {
+            const { app } = window as any;
+            const [store] = app.widgetsStore.lightCurveWidgets.values();
+            const [line] = store.modelLines;
+            const { points } = line ?? { points: [] };
+            const slopeAt = (i: number) =>
+                Math.log10(points[i + 1].y / points[i].y) /
+                (points[i + 1].x - points[i].x);
+            return (
+                points.length > 900 && [
+                    store.pointsOf(store.curves[0]).length,
+                    slopeAt(1).toFixed(3),
+                    slopeAt(900).toFixed(3),
+                ]
+            );
+        });
+    await expect.poll(drawn).toEqual([9, '0.823', '0.823']);
+
+    const run = (code: string) =>
+        page.evaluate(
+            (code) =>
+                new Function('app', `return ${code}`)((window as any).app),
+            code,
+        );
+    try {
+        expect(await run(`app.saveWorkspace('${name}')`)).toBe(true);
+        await carta.goto();
+        await run(`app.loadWorkspace('${name}')`);
+        await expect
+            .poll(drawn, { timeout: 20_000 })
+            .toEqual([9, '0.823', '0.823']);
+    } finally {
+        await run(`app.apiService.clearWorkspace('${name}')`);
+    }
+});
