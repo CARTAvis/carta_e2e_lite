@@ -785,6 +785,82 @@ test('A keyword of the header divides the curve into bands, which their labels h
     await pointAt(page, '2022-01-07');
 });
 
+test('The times are listed below the mean, the scatter and η of each band of the chosen curve', async ({
+    page,
+}) => {
+    await openCurve(page);
+    await choosePosition(page, 'Region center');
+    await expect
+        .poll(() => detail(page, 'Position'))
+        .toBe('The center of Quasar');
+    await measured(page);
+    await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
+    await page.getByTestId('light-curve-times-tab').click();
+    const cells = page.getByTestId('light-curve-bands').locator('th, td');
+    // The numbers of this test are from the values and errors above, with numpy and scipy.
+    await expect(cells).toHaveText([
+        ...['Times', 'Mean (Jy)', 'Scatter (V)', 'η'],
+        ...['10', '2.25', '48%', '6.7 × 10⁶'],
+    ]);
+
+    await page.getByTestId('light-curve-plot-tab').click();
+    await page
+        .getByTestId('light-curve-band-mode')
+        .selectOption({ label: 'Header keyword' });
+    const keyword = page.getByTestId('light-curve-band-keyword');
+    await keyword.fill('INSTRUME');
+    await keyword.press('Enter');
+    await page.getByTestId('light-curve-times-tab').click();
+    const header = ['Band', 'Times', 'Mean (Jy)', 'Scatter (V)', 'η'];
+    const without = ['No INSTRUME', '1', '1.15', '–', '–'];
+    await expect(cells).toHaveText([
+        ...header,
+        ...['ALMA', '9', '2.38', '45%', '7.4 × 10⁶'],
+        ...without,
+    ]);
+    const rows = page.getByTestId('light-curve-times-row');
+    await expect(rows.nth(1)).toContainText('No INSTRUME');
+    await page.getByRole('button', { name: 'Band' }).click();
+    await expect(rows.last()).toContainText('2015-07-22');
+
+    // The error of the calibration is 5% of the brightness of the band, not of each value.
+    await page.getByRole('tab', { name: 'Measurement' }).click();
+    const calibration = page.getByTestId('light-curve-calibration');
+    await calibration.fill('5');
+    await calibration.press('Enter');
+    await page.getByTestId('light-curve-times-tab').click();
+    await expect(cells).toHaveText([
+        ...header,
+        ...['ALMA', '9', '2.38', '45%', '83'],
+        ...without,
+    ]);
+    await rows
+        .first()
+        .getByRole('checkbox', { name: 'Show 2015-05-24' })
+        .uncheck({ force: true });
+    await expect(cells).toHaveText([
+        ...header,
+        ...['ALMA', '8', '2.55', '39%', '62'],
+        ...without,
+    ]);
+
+    // The second curve has no errors, so it has no η. Its settings can be chosen here.
+    await page.evaluate(() => {
+        const [store] = (
+            window as any
+        ).app.widgetsStore.lightCurveWidgets.values();
+        store.addCurve();
+    });
+    await method(page).selectOption({ label: 'Maximum' });
+    await measured(page, 1);
+    await expect(cells.nth(4)).not.toHaveText('η');
+    const panel = page.locator('.light-curve-settings');
+    await panel
+        .getByTestId('light-curve-chosen')
+        .selectOption({ label: 'Quasar, Point source' });
+    await expect(cells.nth(4)).toHaveText('η');
+});
+
 test('A workspace restores two curves, the hidden day and the time axis, and measures again', async ({
     page,
 }) => {
