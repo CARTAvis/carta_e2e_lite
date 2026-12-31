@@ -394,6 +394,53 @@ test('The ring for the noise can be changed, and gives other errors for the same
     await expect(page.getByTestId('light-curve-noise-inner')).toHaveValue('2');
 });
 
+test('A nearby source is fitted too, and the pixels of a nearby region are left out', async ({
+    page,
+}) => {
+    // About one beam of these days beside the quasar
+    const days = ['2022-01-07', '2024-08-13'];
+    /** The largest and the smallest value of these days without its sign, when all days are measured */
+    const range = async () => {
+        await measured(page);
+        const values = (await points(page))
+            .filter(({ date }) => days.includes(date))
+            .map(({ value }) => Math.abs(value ?? NaN));
+        return [Math.min(...values), Math.max(...values)];
+    };
+    await openCurve(page, { center: { x: 145, y: 150 }, radius: 4 });
+    await choosePosition(page, 'Region center');
+    await expect.poll(async () => (await range())[0]).toBeGreaterThan(0.5);
+
+    await page.evaluate(() => {
+        const { regionSet } = (window as any).app.activeFrame;
+        regionSet
+            .addRectangularRegion({ x: 190, y: 150 }, 20, 20)
+            .setName('Corner');
+        const point = regionSet.addPointRegion({ x: 150, y: 150 }, false);
+        point.setName('Bright one');
+        regionSet.setFocusedRegion(point);
+    });
+    await expect(widget(page)).toContainText('Bright one');
+    await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
+    const nearby = page.getByTestId('light-curve-nearby');
+    await expect(nearby).toHaveText('None');
+    await nearby.click();
+    const menu = page.locator('.light-curve-nearby-menu');
+    // The curve goes back to the region that was active before.
+    await menu.getByText('Bright one').click();
+    await expect(nearby).toHaveText('Bright one');
+    await expect(widget(page)).toContainText('with 1 nearby source');
+    await expect.poll(async () => (await range())[1]).toBeLessThan(0.05);
+
+    await menu.getByText('Corner').click();
+    await expect(widget(page)).toContainText('1 region left out');
+    await measured(page);
+    await menu.getByText('Bright one').click();
+    await menu.getByText('Corner').click();
+    await expect(nearby).toHaveText('None');
+    await expect.poll(async () => (await range())[0]).toBeGreaterThan(0.5);
+});
+
 test('The times are written in a time zone, another scale, or relative to a day of the user', async ({
     page,
 }) => {
