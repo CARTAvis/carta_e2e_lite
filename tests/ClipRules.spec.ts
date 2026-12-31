@@ -81,6 +81,51 @@ test('Auto and ZScale choose the scaling and the clip range of each channel', as
     await expectClip(page, null, LINEAR, -1, 100);
 });
 
+test('A second click on Auto or ZScale brings back the clip range from before', async ({
+    page,
+}) => {
+    await open(page, 'clip-rules.fits');
+    if (!(await page.getByTestId('render-config-0-content').isVisible()))
+        await page.getByTestId('render-config-0-header-title').click();
+    await page.getByTestId('clip-button-100').click();
+    await page.getByTestId('clip-button-auto').click();
+    await expectClip(page, 'auto', ASINH, -1, 100);
+    await page.getByTestId('clip-button-auto').click();
+    await expectClip(page, null, LINEAR, -1, 100);
+    await expect(page.getByTestId('clip-button-100')).toHaveClass(/bp6-active/);
+
+    // After another channel, the percentile is that of the new channel.
+    const setChannel = (channel: number) =>
+        page.evaluate((channel) => {
+            const { activeFrame } = (window as any).app;
+            activeFrame.setChannels(channel, activeFrame.requiredStokes, true);
+        }, channel);
+    await page.getByTestId('clip-button-auto').click();
+    await expectClip(page, 'auto', ASINH, -1, 100);
+    await setChannel(1);
+    await expectClip(page, 'auto', LINEAR, -1, 1);
+    await page.getByTestId('clip-button-auto').click();
+    await expectClip(page, null, LINEAR, -1, 1);
+    await setChannel(0);
+    await expectClip(page, null, LINEAR, -1, 100);
+
+    // Custom keeps the range of ZScale, and says so.
+    await page.getByTestId('clip-button-zscale').click();
+    await expectClip(page, 'zscale', LINEAR, -1, 6.8 * SIGMA);
+    await page.getByTestId('clip-button-custom').click();
+    await expectClip(page, null, LINEAR, -1, 6.8 * SIGMA);
+    await expect(
+        page.getByText('Keep the current range for all channels'),
+    ).toBeVisible();
+    await setChannel(1);
+    await expect
+        .poll(() =>
+            page.evaluate(() => (window as any).app.activeFrame.shown?.channel),
+        )
+        .toBe(1);
+    await expectClip(page, null, LINEAR, -1, 6.8 * SIGMA);
+});
+
 test('A new channel and its clip range are shown together', async ({
     page,
 }) => {
