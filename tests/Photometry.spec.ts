@@ -232,3 +232,49 @@ test('An image with a beam has a point source, and a computed polarization says 
         .hover();
     await expect(page.locator('.photometry-note')).toHaveText(reason);
 });
+
+test('The widget docked in the layout keeps its measurement, its settings and the drawing', async ({
+    page,
+}, testInfo) => {
+    await openPhotometry(page, 'camera-star.fits', STAR_CIRCLES);
+    const floating = await measured(page, isNear(STAR.sum, 500));
+    const box = (await page
+        .locator('.flexlayout__tabset')
+        .filter({
+            has: page.locator('.flexlayout__tab_button', {
+                hasText: 'Render Configuration',
+            }),
+        })
+        .boundingBox())!;
+    // The user drags the pin onto the middle of the other widget.
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.getByTestId(/^photometry-\d+-header-dock-button$/).hover();
+    await page.mouse.down();
+    await page.mouse.move(x, y, { steps: 20 });
+    await page.mouse.move(x + 5, y + 5, { steps: 5 });
+    await page.mouse.up();
+    await expect(page.locator('.floating-widget')).toHaveCount(0);
+    const widget = page.locator('.flexlayout__tab .photometry-widget');
+    await expect(widget).toBeVisible();
+
+    expect(await measured(page, isNear(STAR.sum, 500))).toEqual(floating);
+    await expect(page.getByTestId('photometry-method')).toBeVisible();
+    await expect(page.getByTestId('photometry-status')).toBeVisible();
+    expect((await drawnCircles(page)).circles).toHaveLength(3);
+    await page.screenshot({ path: testInfo.outputPath('docked.png') });
+
+    await page.getByTestId('photometry-view-images').click();
+    await expect(page.getByTestId('photometry-images-row')).toHaveCount(1);
+    await page.getByTestId('photometry-method').selectOption('aperture');
+    await page.getByTestId(/^photometry-\d+-header-settings-button$/).click();
+    const outer = page.getByTestId('photometry-ring-outer');
+    await outer.fill('4');
+    await outer.press('Enter');
+    // The image follows the ring that the user types.
+    await expect
+        .poll(async () => {
+            const [aperture, , ring] = (await drawnCircles(page)).circles;
+            return ring && Math.round((100 * ring.width) / aperture.width);
+        })
+        .toBe(400);
+});
