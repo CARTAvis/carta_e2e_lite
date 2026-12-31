@@ -337,6 +337,30 @@ test('The dialog opens the waterfall of a cube, whose sky axes have sliders', as
     );
 });
 
+test('A day begins at 00:00:00 on the time axis, not at 24:00:00 of the day before', async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        const texts = new Set<string>();
+        (window as any).drawnTexts = texts;
+        const { fillText } = CanvasRenderingContext2D.prototype;
+        CanvasRenderingContext2D.prototype.fillText = function (...args) {
+            texts.add(args[0]);
+            return fillText.apply(this, args);
+        };
+    });
+    await start(page);
+    await open(page, 'axes-midnight.fits', { x: FREQ, y: TIME });
+    const dates = () =>
+        page.evaluate(() =>
+            Array.from<string>((window as any).drawnTexts).filter((text) =>
+                /^\d{4}-\d\d-\d\d/.test(text),
+            ),
+        );
+    await expect.poll(dates).toContain('2020-05-31T00:00:00');
+    expect((await dates()).filter((date) => /[ T]24:/.test(date))).toEqual([]);
+});
+
 test('A time axis without a date has the values of the file on the screen', async ({
     page,
 }) => {

@@ -452,6 +452,37 @@ test('A nearby source is fitted too, and the pixels of a nearby region are left 
     await expect.poll(async () => (await range())[0]).toBeGreaterThan(0.5);
 });
 
+test('The calibration error of all images, or of one, makes the error bars longer', async ({
+    page,
+}) => {
+    await openCurve(page);
+    await measured(page);
+    await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
+    const all = page.getByTestId('light-curve-calibration');
+    await all.fill('5');
+    await all.press('Enter');
+    await expect(widget(page)).toContainText('and 5% for the calibration');
+
+    await page.getByTestId('light-curve-times-tab').click();
+    const rows = page.getByTestId('light-curve-times-row');
+    const own = rows.first().getByTestId('light-curve-image-calibration');
+    // The error of the first day is 0.0015 Jy from the noise, and 5% of 0.961 Jy.
+    await expect(rows.first()).toContainText('0.961 ± 0.048');
+    await expect(own).toHaveAttribute('placeholder', '5');
+    await own.fill('20');
+    await own.press('Enter');
+    await expect(rows.first()).toContainText('0.96 ± 0.19');
+    await expect(rows.nth(1)).toContainText('1.146 ± 0.057');
+    // What is no percentage does not count, and the row does not open its image.
+    await own.fill('many');
+    await own.press('Tab');
+    await expect(own).toHaveValue('20');
+    expect((await points(page))[0].error).toBeCloseTo(EPOCHS[0].error, 5);
+    await own.fill('');
+    await own.press('Enter');
+    await expect(rows.first()).toContainText('0.961 ± 0.048');
+});
+
 test('The times are written in a time zone, another scale, or relative to a day of the user', async ({
     page,
 }) => {

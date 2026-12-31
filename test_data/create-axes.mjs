@@ -8,6 +8,7 @@ import { writeFileSync } from 'node:fs';
 //   axes-undated: as axes-times, but the file does not say when the times begin
 //   axes-beam   : as axes-times, with a beam of 36 arcsec
 //   axes-turned : FREQ, RA, DEC with 4 channels
+//   axes-midnight: as axes-times, with one pixel of the sky, 160 channels and 240 times, 10 seconds apart
 const card = (key, value) =>
     `${key.padEnd(8)}= ${
         typeof value === 'string'
@@ -112,6 +113,16 @@ write(
 write(
     'axes-energy.fits',
     ['RA', 'DEC', 'FREQ', { name: 'TIME', size: 3 }, 'ENERGY'],
+    DATED,
+);
+write(
+    'axes-midnight.fits',
+    [
+        { name: 'RA', size: 1 },
+        { name: 'DEC', size: 1 },
+        { name: 'FREQ', size: 160, step: 5e6 },
+        { name: 'TIME', size: 240, step: 10 },
+    ],
     DATED,
 );
 write('axes-turned.fits', ['FREQ', 'RA', 'DEC'], {
