@@ -297,6 +297,12 @@ test('The dialog opens the waterfall of a cube, whose sky axes have sliders', as
     const carta = await start(page);
     await carta.selectMenuItem('File', 'Open Image');
     const browser = page.getByTestId('file-browser-dialog');
+    // The list draws only some of its files, so it has to be short.
+    const filter = browser.getByPlaceholder(
+        'Filter by filename with fuzzy search',
+    );
+    await filter.fill('axes-');
+    await filter.press('Enter');
     await browser.getByText('axes-between.fits', { exact: true }).click();
     const button = page.getByTestId('file-browser-axes-button');
     await expect(
