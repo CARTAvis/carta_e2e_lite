@@ -84,7 +84,9 @@ async function loadCube(page: Page) {
     await carta.loadImage('HD163296_13CO_2-1_subimage.fits');
     await page.evaluate(() => (window as any).app.frames[0].setChannel(24));
     await expect
-        .poll(() => page.evaluate(() => (window as any).app.frames[0].channel))
+        .poll(() =>
+            page.evaluate(() => (window as any).app.frames[0].shown?.channel),
+        )
         .toBe(24);
 }
 
@@ -819,8 +821,8 @@ test.describe('Contours', () => {
                 const [reference, target] = app.frames;
                 return {
                     active: app.activeFrame?.filename,
-                    referenceChannel: reference.channel,
-                    targetChannel: target.channel,
+                    referenceChannel: reference.shown?.channel,
+                    targetChannel: target.shown?.channel,
                     spatial: target.spatialReference?.filename ?? null,
                     spectral: target.spectralReference?.filename ?? null,
                     onReference: app.contourFrames
@@ -936,8 +938,8 @@ test.describe('Contours', () => {
                 const [reference, target] = app.frames;
                 return {
                     active: app.activeFrame?.filename,
-                    referenceChannel: reference.channel,
-                    targetChannel: target.channel,
+                    referenceChannel: reference.shown?.channel,
+                    targetChannel: target.shown?.channel,
                     spatial: target.spatialReference?.filename ?? null,
                     spectral: target.spectralReference?.filename ?? null,
                     onReference: app.contourFrames

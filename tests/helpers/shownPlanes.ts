@@ -35,7 +35,7 @@ export async function installReader(page: Page) {
                 );
                 const longest = first.vectorOverlayStore.intensityMax;
                 return {
-                    channels: frames.map((f: any) => f.channel),
+                    channels: frames.map((f: any) => f.shownChannel),
                     contours: hasContours ? drawn.lastIndexOf(true) : null,
                     vectors: first.vectorOverlayConfig.isEnabled
                         ? longest === undefined
@@ -129,11 +129,11 @@ export const waitForSteps = (page: Page, count: number) =>
         (count) =>
             new Promise<void>((resolve, reject) => {
                 const { app } = window as any;
-                let [last, steps] = [app.frames[0].channel, 0];
+                let [last, steps] = [app.frames[0].shownChannel, 0];
                 const end = performance.now() + 15_000;
                 const look = () => {
-                    if (app.frames[0].channel !== last) {
-                        last = app.frames[0].channel;
+                    if (app.frames[0].shownChannel !== last) {
+                        last = app.frames[0].shownChannel;
                         steps++;
                     }
                     if (steps >= count) resolve();

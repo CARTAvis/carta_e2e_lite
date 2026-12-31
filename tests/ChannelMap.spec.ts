@@ -27,9 +27,8 @@ async function expectChannels(page: Page, channels: number[]) {
             page.evaluate((channels) => {
                 const frame = (window as any).app.activeFrame;
                 return (
-                    channels.includes(frame.channel) &&
-                    frame.requiredChannel === frame.channel &&
-                    frame.renderConfig.histChannel === frame.channel
+                    channels.includes(frame.shown?.channel) &&
+                    frame.requiredChannel === frame.shown.channel
                 );
             }, channels),
         )
@@ -44,7 +43,7 @@ const channelTiles = (page: Page, channels: number[]) =>
         const service = app.tileService;
         const frame = app.frames[0];
         const { fileId } = frame.frameInfo;
-        const { stokes } = frame;
+        const stokes = frame.shownStokes;
         const [tiles] = frame.requiredTiles;
         return channels.map((channel) => {
             const key = `${fileId}_${stokes}_${channel}`;
@@ -293,7 +292,9 @@ test.describe('Channel Map Widget', () => {
         await labels(page).nth(2).click({ force: true });
         await expect
             .poll(() =>
-                page.evaluate(() => (window as any).app.activeFrame.channel),
+                page.evaluate(
+                    () => (window as any).app.activeFrame.shown?.channel,
+                ),
             )
             .toBe(3);
         await expect(labels(page).nth(2)).toHaveCSS(
@@ -676,7 +677,7 @@ test.describe('Panels of the channel map', () => {
             renderConfig.setCustomScale(0, 128);
         });
         const channel = () =>
-            page.evaluate(() => (window as any).app.activeFrame.channel);
+            page.evaluate(() => (window as any).app.activeFrame.shown?.channel);
         await page.getByText('Animator', { exact: true }).first().click();
         const play = page.getByTestId('animator-play-stop-button');
         await play.click();
@@ -819,9 +820,7 @@ test('Goes on after a reconnect, with the page that is shown and the next one', 
     await waitForChannelTiles(page, [1, 2, 3, 4]);
     await expect
         .poll(() =>
-            page.evaluate(
-                () => (window as any).app.activeFrame.renderConfig.histChannel,
-            ),
+            page.evaluate(() => (window as any).app.activeFrame.shown?.channel),
         )
         .toBeGreaterThan(0);
 });

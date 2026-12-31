@@ -12,7 +12,9 @@ const cube = 'HD163296_13CO_2-1_subimage.fits';
 const polarCube = 'IRCp10216_sci.spw0.cube.IQUV.manual.pbcor.subimage.fits';
 
 const currentChannel = (page: Page) =>
-    page.evaluate(() => (window as any).app.activeFrame.channel as number);
+    page.evaluate(
+        () => (window as any).app.activeFrame.shown?.channel as number,
+    );
 
 async function expectChannel(page: Page, channel: number) {
     await expect.poll(() => currentChannel(page)).toBe(channel);
@@ -491,8 +493,8 @@ test.describe('Animator', () => {
                 const app = (window as any).app;
                 return {
                     active: app.activeFrame?.filename,
-                    reference: app.frames[0].channel,
-                    target: app.frames[1].channel,
+                    reference: app.frames[0].shown?.channel,
+                    target: app.frames[1].shown?.channel,
                     matched: app.frames[1].spectralReference?.filename ?? null,
                 };
             });

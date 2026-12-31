@@ -404,11 +404,11 @@ test.describe('Image Layer Widget', () => {
                 const [reference, matched] = (window as any).app.frames;
                 return {
                     center: matched.center,
-                    channel: matched.channel,
+                    channel: matched.shown?.channel,
                     spatial: matched.spatialReference?.filename ?? null,
                     spectral: matched.spectralReference?.filename ?? null,
                     referenceCenter: reference.center,
-                    referenceChannel: reference.channel,
+                    referenceChannel: reference.shown?.channel,
                 };
             });
 

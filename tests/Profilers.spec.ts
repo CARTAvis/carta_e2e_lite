@@ -2462,7 +2462,9 @@ test.describe('Profiler Matching', () => {
         });
         await expect
             .poll(() =>
-                page.evaluate(() => (window as any).app.frames[1].channel),
+                page.evaluate(
+                    () => (window as any).app.frames[1].shown?.channel,
+                ),
             )
             .toBe(0);
 
@@ -2475,7 +2477,7 @@ test.describe('Profiler Matching', () => {
                     const target = (window as any).app.frames[1];
                     return {
                         reference: target.spectralReference?.filename,
-                        channel: target.channel,
+                        channel: target.shown?.channel,
                     };
                 }),
             )

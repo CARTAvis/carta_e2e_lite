@@ -214,6 +214,31 @@ test.describe('The plane on the screen while another one is chosen', () => {
         });
     }
 
+    test('Another Stokes of the same channel replaces the picture without a gap', async ({
+        page,
+    }) => {
+        const link = await openImage(page);
+        for (const [from, to] of [
+            [plane(0), plane(0, 1)],
+            [plane(0, 1), plane(0, U)],
+        ]) {
+            await expect.poll(() => look(page)).toEqual(lookOf(from));
+            const endWatch = await watch(page);
+            link.holdAnswers();
+            await chooseAndAsk(page, link, to);
+            await heldFrame(link, to);
+            // The view draws again while the plane is on its way.
+            await page.evaluate(() =>
+                (window as any).app.frames[0].renderConfig.setBias(0.001),
+            );
+            await page.waitForTimeout(300);
+            link.releaseAnswers();
+            await expectShown(page, to);
+            const seen = (await endWatch()).map(({ picture }) => picture);
+            expect([...new Set(seen)]).toEqual([factorOf(from), factorOf(to)]);
+        }
+    });
+
     test('A mask that comes before the next channel counts for it, and for the channels that were shown', async ({
         page,
     }) => {

@@ -176,8 +176,8 @@ const settingsOf = (page: Page) =>
         (window as any).app.frames.map((f: any) => ({
             id: f.frameInfo.fileId,
             name: f.filename,
-            channel: f.channel,
-            stokes: f.stokes,
+            channel: f.shownChannel,
+            stokes: f.shownStokes,
             zoom: f.zoomLevel,
             center: { x: f.center.x, y: f.center.y },
             colorMap: f.renderConfig.colorMap,

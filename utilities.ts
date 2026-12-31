@@ -400,7 +400,7 @@ export async function pixel(page: Page, x: number, y: number, direct = false) {
                     // position until the backend sends the new one.
                     return (
                         c &&
-                        c.channel === frame.channel &&
+                        c.channel === frame.shown?.channel &&
                         Math.round(c.position.x) === x &&
                         Math.round(c.position.y) === y
                     );
@@ -1232,10 +1232,10 @@ export async function waitForChannelHistogram(page: Page, stokesIndex: number) {
     await expect
         .poll(() =>
             page.evaluate((stokesIndex) => {
-                const c = (window as any).app.activeFrame.renderConfig;
+                const { renderConfig, shown } = (window as any).app.activeFrame;
                 return (
-                    c.stokesIndex === stokesIndex &&
-                    (c.channelHistogram?.bins?.length ?? 0) > 0
+                    renderConfig.stokesIndex === stokesIndex &&
+                    (shown?.histogram?.bins?.length ?? 0) > 0
                 );
             }, stokesIndex),
         )

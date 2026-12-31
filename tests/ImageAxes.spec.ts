@@ -109,7 +109,7 @@ async function play(page: Page, axis: number, steps: number) {
         w.__places = [];
         w.__frames = w.app.tileService.frameStream.subscribe(() => {
             // Until the plane is complete, the screen still has the last place.
-            if (!w.app.isChosenPlaneShown(frame)) return;
+            if (!frame.isChosenPlaneShown) return;
             const place = frame.axisPlaces.shown.get(axis);
             if (w.__places.at(-1)?.[0] !== place)
                 w.__places.push([place, frame.renderConfig.histogramMin]);
