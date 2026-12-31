@@ -95,6 +95,7 @@ const testGroups = [
             '**/ChannelMapLines.spec.ts',
             '**/ImageAxes.spec.ts',
             '**/LightCurve.spec.ts',
+            '**/Photometry.spec.ts',
             '**/Gwcs.spec.ts',
             '**/Conversions.spec.ts',
             '**/BackendConnection.spec.ts',
