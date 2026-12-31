@@ -1,5 +1,6 @@
 import { expect, test } from '../fixtures';
 import {
+    copyFileSync,
     existsSync,
     mkdirSync,
     rmdirSync,
@@ -1046,3 +1047,55 @@ for (const catalog of [false, true]) {
         }
     });
 }
+
+test('A sign-in redirect preserves a filename with reserved characters after refresh', async ({
+    page,
+    baseURL,
+}) => {
+    const name = 'cube + %23 # ' + randomUUID() + '.fits';
+    const file = path.join(fixtureFolder, name);
+    copyFileSync(path.join(fixtureFolder, 'cube.fits'), file);
+    try {
+        const target = new URL('/', baseURL);
+        target.searchParams.set('folder', fixtureBrowserPath);
+        target.searchParams.set('files', name);
+        const login = new URL('/test-login', baseURL);
+        login.searchParams.set('next', target.href);
+        await page.route(login.href, (route) =>
+            route.fulfill({
+                status: 302,
+                headers: {
+                    location: new URL(route.request().url()).searchParams.get(
+                        'next',
+                    )!,
+                },
+            }),
+        );
+        await page.route('**/database/preferences', (route) =>
+            route.fulfill({
+                json: {
+                    success: true,
+                    preferences: {
+                        telemetryMode: 'none',
+                        telemetryConsentShown: true,
+                    },
+                },
+            }),
+        );
+        await page.goto(login.href);
+        async function check() {
+            await expect
+                .poll(() => getFrames(page))
+                .toMatchObject([{ filename: name, channels: 5 }]);
+            await expect(
+                page.getByTestId('image-view-header-title'),
+            ).toHaveText(name);
+            expect(await pixel(page, 8, 8, true)).toBeCloseTo(1.5, 5);
+        }
+        await check();
+        await page.reload();
+        await check();
+    } finally {
+        rmSync(file);
+    }
+});

@@ -1,6 +1,6 @@
 # Preferences
 
-Source: `tests/Preferences.spec.ts` — **22 cases**, collected in `test-group5`.
+Source: `tests/Preferences.spec.ts` — **23 cases**, collected in `test-group5`.
 
 ## Setup and boundaries
 
@@ -44,3 +44,7 @@ All tabs exercise their controls through the UI, assert preference state and sav
 - Widget specs continue to own detailed per-widget rendering, editing, and matching behavior. Frontend unit tests own scaling math, colormap helpers, catalog column-selection permutations, and workspace configuration serialization; these E2E cases check visible preference wiring and representative consumers.
 
 Run with `npm test -- --project=test-group5 Preferences --workers=2 --retries=0`. Baseline images are under `tests/Preferences.spec.ts-snapshots/`; review them when the configured frontend or platform changes. Case counts describe collection, not passing results.
+
+## Session spectral matching
+
+Save Frequency and match cube.fits with matching-cube.fits. Verify reference channel 3 maps to channel 1 because the second cube starts 2 km/s higher. Switch the Image List setting to Channel and check channel 4 on both frames. The saved value and the fresh session must still use Frequency.

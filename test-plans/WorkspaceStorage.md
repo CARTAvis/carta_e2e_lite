@@ -27,3 +27,7 @@ Where the frontend keeps workspaces, and what the user is told when a save fails
 Use a dedicated schema 2 controller with MongoDB. Set `CARTA_TEST_CONTROLLER_URL` to its origin and `CARTA_TEST_CONTROLLER_TOKEN_FILE` to a file containing a short-lived access token for a disposable test user. The case skips without this configuration. Set `CARTA_TEST_CONTROLLER_LIMIT_BYTES` if the server differs from the 102400-byte default. Keep tokens outside the repository and disable tracing for authenticated runs.
 
 Save `cube.fits` through the dialog. Workspace requests go to the controller while the worker backend serves image data. Use the controller API to replace the workspace with a JSON payload one byte under the limit and try another one byte over it. Require HTTP 413, unchanged stored content, then reopen channel 1 in a fresh session (3 K). Save a smaller edit and reopen channel 2 (6 K). Delete the unique test workspace afterwards.
+
+## Retry after browser quota failure
+
+Save a control workspace, edit the channel and colormap, then inject QuotaExceededError for workspace writes. Confirm the dialog stays open and storage is unchanged. Restore writes and retry from the same dialog. Verify the control survives and reopening the retry restores viridis and 6 K at (8, 8) on channel 2.

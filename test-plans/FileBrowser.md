@@ -40,3 +40,7 @@ CASA complex images (the Amplitude/Phase/Real/Imaginary load menu) need a small 
 | Case                           | Action                                                                                                      | Expected result                                                                     |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | Double click with a chosen HDU | Choose the second HDU of `multi-hdu.fits`, delay the file information by 1 s, and double-click `cube.fits`. | `cube.fits` opens ([#3270](https://github.com/CARTAvis/carta-frontend/issues/3270)) |
+
+## Double click with another HDU selected
+
+Select extension 1 (RAMP) of multi-hdu.fits. Delay file information and double-click cube.fits. Inspect OPEN_FILE for a blank or primary HDU and confirm the five-channel cube and its 1.5 K sample at (8, 8). Release the delayed information and append extension 1 of the first file. Confirm HDU 1 and the ramp value 146 at the same pixel.
