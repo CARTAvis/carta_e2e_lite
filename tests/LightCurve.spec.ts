@@ -119,7 +119,7 @@ async function inPhotometry(page: Page, change: () => Promise<unknown>) {
     await change();
     // A tooltip can cover the button to close the widget.
     await page.mouse.move(0, 0);
-    await expect(page.getByRole('tooltip')).toBeHidden();
+    await expect(page.locator('.bp6-tooltip')).toBeHidden();
     await page.getByTestId(/^photometry-\d+-header-close-button$/).click();
     await expect(page.locator('.photometry-widget')).toBeHidden();
 }
@@ -141,7 +141,7 @@ const choosePosition = (page: Page, label: 'Automatic' | 'Region center') =>
         await openPhotometrySettings(page);
         await page.getByTestId('photometry-position').selectOption({ label });
         await page.mouse.move(0, 0);
-        await expect(page.getByRole('tooltip')).toBeHidden();
+        await expect(page.locator('.bp6-tooltip')).toBeHidden();
         await page
             .getByTestId(/floating-settings-\d+-header-close-button$/)
             .click();
@@ -861,6 +861,18 @@ test('The settings list the mean, the scatter and η of each band of the chosen 
         ...['Times', 'Mean (Jy)', 'Scatter (V)', 'η'],
         ...['10', '2.25', '48%', '6.7 × 10⁶'],
     ]);
+    // Each name tells what its numbers are.
+    const tooltip = page.locator('.bp6-tooltip');
+    for (const [name, text] of [
+        ['Mean (Jy)', 'The mean over the times'],
+        ['Scatter (V)', 'The standard deviation divided by the mean'],
+        ['η', 'About 1 if the source does not change.'],
+    ]) {
+        await cells.getByText(name, { exact: true }).hover();
+        await expect(tooltip).toContainText(text);
+    }
+    await page.mouse.move(0, 0);
+    await expect(tooltip).toBeHidden();
 
     await page
         .getByTestId('light-curve-band-mode')
