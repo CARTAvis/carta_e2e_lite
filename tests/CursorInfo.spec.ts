@@ -163,6 +163,85 @@ test.describe('Cursor Info Widget', () => {
         );
     });
 
+    test('Shows two images in two panels in the systems of their files', async ({
+        page,
+    }) => {
+        // The texts that each panel draws, such as the titles of the axes
+        await page.addInitScript(() => {
+            const texts = new Map<HTMLCanvasElement, Set<string>>();
+            const { fillText } = CanvasRenderingContext2D.prototype;
+            CanvasRenderingContext2D.prototype.fillText = function (...args) {
+                const drawn = texts.get(this.canvas) ?? new Set();
+                texts.set(this.canvas, drawn.add(args[0]));
+                return fillText.apply(this, args);
+            };
+            (window as any).panelTexts = () =>
+                Array.from(document.querySelectorAll('.overlay-canvas')).map(
+                    (canvas) => Array.from(texts.get(canvas as any) ?? []),
+                );
+            (window as any).forgetTexts = () => texts.clear();
+        });
+        const texts = () =>
+            page.evaluate(() => (window as any).panelTexts() as string[][]);
+        const redraw = () =>
+            page.evaluate(() => {
+                const { app, forgetTexts } = window as any;
+                forgetTexts();
+                const { title } = app.overlaySettings;
+                title.setVisible(!title.isVisible);
+            });
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('conv-galactic.fits');
+        await carta.loadImage('conv-icrs.fits', true);
+        await page.evaluate(() =>
+            (window as any).app.imageViewConfigStore.setMultiPanelEnabled(true),
+        );
+        await expect(page.locator('.overlay-canvas')).toHaveCount(2);
+
+        const names = [
+            ['Galactic longitude', 'Galactic latitude'],
+            ['Right ascension (ICRS)', 'Declination (ICRS)'],
+        ];
+        await redraw();
+        await expect
+            .poll(async () =>
+                (await texts()).map((drawn, i) =>
+                    names.map((titles) =>
+                        titles.every((title) => drawn.includes(title)),
+                    ),
+                ),
+            )
+            .toEqual([
+                [true, false],
+                [false, true],
+            ]);
+        // The numbers have the format of each system.
+        const [galactic, icrs] = await texts();
+        expect(galactic.filter((text) => /^\d+:/.test(text))).toEqual([]);
+        expect(icrs.filter((text) => /^\d+:/.test(text))).not.toEqual([]);
+
+        // FK5 is for both images. Auto brings the two systems back.
+        await setSkySystem(page, 'FK5');
+        await redraw();
+        await expect
+            .poll(async () =>
+                (await texts()).map((drawn) =>
+                    drawn.some((text) =>
+                        text.startsWith('Right ascension (FK5'),
+                    ),
+                ),
+            )
+            .toEqual([true, true]);
+        await setSkySystem(page, 'AUTO');
+        await redraw();
+        await expect
+            .poll(async () =>
+                (await texts()).map((drawn, i) => drawn.includes(names[i][0])),
+            )
+            .toEqual([true, true]);
+    });
+
     test('Shows the cursor in the new coordinate system without a cursor move', async ({
         page,
     }) => {

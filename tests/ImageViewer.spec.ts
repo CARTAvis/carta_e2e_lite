@@ -4042,10 +4042,12 @@ test('An image without WCS leaves the coordinate system of the other images', as
     await carta.loadImage('minimal_header1.fits', true);
     const overlay = () =>
         page.evaluate(() => {
-            const { global, numbers } = (window as any).app.overlaySettings;
-            return [global.explicitSystem, numbers.formatStringX];
+            const { shownSky, shownFormats } = (window as any).app.frames.find(
+                (f: any) => f.filename === 'conv-icrs.fits',
+            );
+            return [shownSky.system, shownFormats.x];
         });
-    await expect.poll(overlay).toEqual(['GALACTIC', 'd.*']);
+    await expect.poll(overlay).toEqual(['GALACTIC', 'd']);
 
     await page.getByTestId('image-view-header-settings-button').click();
     await page.getByRole('tab', { name: 'Global', exact: true }).click();
@@ -4061,7 +4063,7 @@ test('An image without WCS leaves the coordinate system of the other images', as
     await expect(system.getByRole('combobox')).toBeEnabled();
     await expect(system.getByRole('combobox')).toHaveValue('GALACTIC');
     await system.getByRole('combobox').selectOption('AUTO');
-    await expect.poll(overlay).toEqual(['ICRS', 'hms.*']);
+    await expect.poll(overlay).toEqual(['ICRS', 'hms']);
 
     // Closing the image without WCS changes nothing either.
     await page.evaluate(() => {
@@ -4074,7 +4076,7 @@ test('An image without WCS leaves the coordinate system of the other images', as
     await expect
         .poll(() => page.evaluate(() => (window as any).app.frames.length))
         .toBe(1);
-    expect(await overlay()).toEqual(['ICRS', 'hms.*']);
+    expect(await overlay()).toEqual(['ICRS', 'hms']);
 });
 
 test('Opening an image keeps the overlay color and the hidden colorbar', async ({
@@ -4116,19 +4118,25 @@ test('Opening an image keeps the overlay color and the hidden colorbar', async (
     ).toEqual(['auto-green', false]);
 });
 
-test('AUTO follows load order after reordering images and closing the newest image', async ({
+test('AUTO shows each image in the system of its file after reordering images and closing the newest image', async ({
     page,
     carta,
 }) => {
     await carta.loadImage('conv-icrs.fits');
     await carta.loadImage('conv-galactic.fits', true);
     await carta.loadImage('conv-fk4.fits', true);
-    const system = () =>
-        page.evaluate(() => {
-            const { global, numbers } = (window as any).app.overlaySettings;
-            return [global.explicitSystem, numbers.formatStringX];
-        });
-    await expect.poll(system).toEqual(['FK4', 'hms.*']);
+    const systems = () =>
+        page.evaluate(() =>
+            (window as any).app.frames.map((frame: any) => [
+                frame.shownSky.system,
+                frame.shownFormats.x,
+            ]),
+        );
+    await expect.poll(systems).toEqual([
+        ['ICRS', 'hms'],
+        ['GALACTIC', 'd'],
+        ['FK4', 'hms'],
+    ]);
     const remaining = await page.evaluate(async () => {
         const app = (window as any).app;
         app.reorderFrame(1, 0, 1);
@@ -4136,7 +4144,10 @@ test('AUTO follows load order after reordering images and closing the newest ima
         return app.frames.map((frame: any) => frame.filename);
     });
     expect(remaining).toEqual(['conv-galactic.fits', 'conv-icrs.fits']);
-    await expect.poll(system).toEqual(['GALACTIC', 'd.*']);
+    await expect.poll(systems).toEqual([
+        ['GALACTIC', 'd'],
+        ['ICRS', 'hms'],
+    ]);
     await page.getByTestId('image-view-header-settings-button').click();
     await page.getByRole('tab', { name: 'Global', exact: true }).click();
     const systemField = settingsField(

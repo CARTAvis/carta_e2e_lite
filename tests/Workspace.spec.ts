@@ -706,6 +706,46 @@ test.describe('Workspace', () => {
         await evidence(page, info, 'missing-image');
     });
 
+    test('Shows the images in the systems of their files when the image that was opened last is missing', async ({
+        page,
+    }) => {
+        await load(page, 'conv-galactic.fits');
+        await load(page, 'conv-fk4.fits', true);
+        await load(page, 'conv-icrs.fits', true);
+        const shown = () =>
+            page.evaluate(() => {
+                const { app } = window as any;
+                return app.frames
+                    .slice(0, 2)
+                    .map((frame: any) => [
+                        frame.filename,
+                        app.overlaySettings.global.getSystemName(frame),
+                        frame.centerWCS.x,
+                        frame.centerWCS.y,
+                    ]);
+            });
+        const before = await shown();
+        const systems = [
+            ['conv-galactic.fits', 'GALACTIC', /^29\.99999/, /^5\.00000/],
+            ['conv-fk4.fits', 'FK4', /^9:59:59\.99/, /^20:00:00\.00/],
+        ];
+        const expected = systems.map((values) =>
+            values.map((value) =>
+                value instanceof RegExp ? expect.stringMatching(value) : value,
+            ),
+        );
+        expect(before).toEqual(expected);
+        const workspace = await save(page, database);
+        workspace.files[2].source.filename = 'workspace-missing.fits';
+        await startRestore(page);
+        const item = page.getByTestId('workspace-recovery-item');
+        await expect(item).toContainText('workspace-missing.fits');
+        await item.getByTestId('workspace-recovery-skip-button').click();
+        await page.getByTestId('workspace-recovery-continue-button').click();
+        expect(await finishRestore(page)).toBe(0);
+        expect(await shown()).toEqual(before);
+    });
+
     test('Cancels the restore while an image is opening, closes what arrives and shows no alert for a missing image', async ({
         page,
     }, info) => {
@@ -6771,19 +6811,18 @@ blend.addSelectedFrame(app.frames[1]);
             await evidence(page, info, 'wcs-overlay-image-coordinates');
         });
 
-        test('Restores the coordinate system that AUTO showed, when the restore loads another image last', async ({
+        test('Restores each image in the system of its file in AUTO, when the restore loads another image last', async ({
             page,
         }, info) => {
-            const system = () =>
-                page.evaluate(
-                    () =>
-                        (window as any).app.overlaySettings.global
-                            .explicitSystem,
+            const systems = () =>
+                page.evaluate(() =>
+                    (window as any).app.frames.map(
+                        (frame: any) => frame.shownSky.system,
+                    ),
                 );
-            // AUTO shows the system of the image loaded last: ICRS.
             await load(page, 'disk_0.fits');
             await load(page, 'dice_four.fits', true);
-            await expect.poll(system).toBe('ICRS');
+            await expect.poll(systems).toEqual(['FK5', 'ICRS']);
             // Put the ICRS image first in the list. The restore opens the images in the order of the list, so the FK5 image is loaded last.
             await page.evaluate(() =>
                 (window as any).app.reorderFrame(1, 0, 1),
@@ -6797,7 +6836,7 @@ blend.addSelectedFrame(app.frames[1]);
                     ),
                 )
                 .toEqual(['dice_four.fits', 'disk_0.fits']);
-            expect(await system()).toBe('ICRS');
+            expect(await systems()).toEqual(['ICRS', 'FK5']);
 
             const workspace = await save(page, database);
             expect(
@@ -6818,7 +6857,7 @@ blend.addSelectedFrame(app.frames[1]);
                     ),
                 )
                 .toEqual(['dice_four.fits', 'disk_0.fits']);
-            await expect.poll(system).toBe('ICRS');
+            await expect.poll(systems).toEqual(['ICRS', 'FK5']);
             expect(
                 await page.evaluate(
                     () => (window as any).app.overlaySettings.global.system,
