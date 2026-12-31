@@ -7,7 +7,13 @@ import { PlaywrightDevPage, waitForPaint, waitForTiles } from '../utilities';
 const inside = { x: 32, y: 32 };
 const corner = { x: 2, y: 2 };
 
-const regionType = { point: 0, rectangle: 3, ruler: 14, compass: 16 };
+const regionType = {
+    point: 0,
+    rectangle: 3,
+    polygon: 6,
+    ruler: 14,
+    compass: 16,
+};
 
 async function open(page: Page) {
     const carta = new PlaywrightDevPage(page);
@@ -443,10 +449,47 @@ test.describe('Positions Outside the Sky', () => {
         await expect.poll(centers).toEqual([7]);
     });
 
-    test('Matching says how many regions the reference cannot show', async ({
+    test('Closing a matched image does not warn about the regions of the reference', async ({
         page,
     }) => {
         const carta = await open(page);
+        // One of these points is not on the other image.
+        for (const x of [10, 54])
+            await addRegion(page, regionType.point, [{ x, y: 32 }]);
+        await carta.loadImage('outside-sky-60.fits', true);
+        const match = (isMatched: boolean) =>
+            page.evaluate((isMatched) => {
+                const { app } = window as any;
+                return app.setSpatialMatchingEnabled(app.frames[1], isMatched);
+            }, isMatched);
+        const warning = page.getByText('were not copied to');
+        await match(true);
+        await match(false);
+        await expect(warning).toHaveCount(1);
+        await page.locator('.bp6-toast button').last().click();
+        await expect(warning).toHaveCount(0);
+
+        await match(true);
+        await page.evaluate(() => {
+            const { app } = window as any;
+            app.closeFile(app.frames[1], false);
+        });
+        await expect
+            .poll(() => page.evaluate(() => (window as any).app.frames.length))
+            .toBe(1);
+        await waitForPaint(page);
+        await expect(warning).toHaveCount(0);
+    });
+
+    test('Matching hides the regions that the reference cannot show until unmatching', async ({
+        page,
+    }) => {
+        const carta = await open(page);
+        const triangle = [
+            { x: 10, y: 32 },
+            { x: 32, y: 28 },
+            { x: 32, y: 36 },
+        ];
         await carta.loadImage('outside-sky-60.fits', true);
         await page.evaluate(() => {
             const { app } = window as any;
@@ -456,10 +499,8 @@ test.describe('Positions Outside the Sky', () => {
         // Pixel 32 is RA 240, which the reference shows. Pixel 10 is RA 290, which it does not.
         await addRegion(page, regionType.point, [inside]);
         await addRegion(page, regionType.point, [{ x: 10, y: 32 }]);
-        await addRegion(page, regionType.rectangle, [
-            { x: 10, y: 32 },
-            { x: 4, y: 4 },
-        ]);
+        // The other two corners of this triangle are on sky that the reference shows.
+        await addRegion(page, regionType.polygon, triangle);
 
         await page.evaluate(() => {
             const { app } = window as any;
@@ -468,7 +509,7 @@ test.describe('Positions Outside the Sky', () => {
 
         await expect(
             page.getByText(
-                '2 region(s) of outside-sky-60.fits were removed, because the reference image outside-sky.fits cannot show them.',
+                '2 region(s) of outside-sky-60.fits are hidden until it is unmatched, because the reference image outside-sky.fits cannot show them.',
             ),
         ).toBeVisible();
         const centers = await page.evaluate(() =>
@@ -477,5 +518,49 @@ test.describe('Positions Outside the Sky', () => {
                 .map(({ center }: any) => Math.round(center.x)),
         );
         expect(centers).toEqual([7]);
+
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () =>
+                        (window as any).app.frames[0].regionSet.regions[1]
+                            .regionId,
+                ),
+            )
+            .toBeGreaterThan(0);
+        expect(
+            await page.evaluate(() =>
+                (window as any).app.saveWorkspace('hidden-regions'),
+            ),
+        ).toBe(true);
+        expect(
+            await page.evaluate(() =>
+                (window as any).app.loadWorkspace('hidden-regions'),
+            ),
+        ).toBe(true);
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () => !!(window as any).app.frames[1]?.spatialReference,
+                ),
+            )
+            .toBe(true);
+
+        await page.evaluate(() => {
+            const { app } = window as any;
+            return app.setSpatialMatchingEnabled(app.frames[1], false);
+        });
+        const points = await page.evaluate(() =>
+            (window as any).app.frames[1].regionSet.regions
+                .slice(1)
+                .map(({ controlPoints }: any) =>
+                    controlPoints.map(({ x, y }: any) => ({
+                        x: Math.round(x),
+                        y: Math.round(y),
+                    })),
+                ),
+        );
+        expect(points).toEqual([[{ x: 10, y: 32 }], triangle, [inside]]);
+        await expect.poll(() => regionInk(page)).toBeGreaterThan(0);
     });
 });

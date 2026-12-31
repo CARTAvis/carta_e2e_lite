@@ -1,6 +1,6 @@
 # AnalysisWidgets test plan
 
-**Source:** [`tests/AnalysisWidgets.spec.ts`](../tests/AnalysisWidgets.spec.ts) · **Cases:** 9
+**Source:** [`tests/AnalysisWidgets.spec.ts`](../tests/AnalysisWidgets.spec.ts) · **Cases:** 13 (1 expected failure)
 
 Histogram widget selection, cube histograms of Stokes and HDF5 cubes, smoothing of overlaid spectral profiles, spectral line query column and frequency-shift controls, and moment generation from an HDF5 cube with a region and mask, and from a rest-frame spectral range.
 
@@ -40,3 +40,16 @@ npm test -- --project=test-group1 tests/AnalysisWidgets.spec.ts
 - Moments with an image mask: the Moment Generator's Mask control is a pixel-value range (None/Include/Exclude). CARTA has no mask-image option, so the "HDF5 region mask" gap is covered as an HDF5 cube with a region plus a value mask.
 - The moment request carries no redshift (`SpectralProfileWidgetStore.requestMoment`). The rest-frame setting changes only how the spectral range is entered, and moment 1 stays an observed-frame radio velocity. Whether moment 1 should be reported in the rest frame is an open question.
 - `ana-cube.hdf5` must carry an Attribute Info message. Without one, `H5Aget_num_attrs` returns 0, and `Hdf5Attributes::ReadAttributes` (`Hdf5Attributes.cc:23,38`) writes headers past the end of an array sized from that count. A first version of this fixture crashed the shared backend.
+
+## Blank and flat planes
+
+Open `conv-blank-rows.fits`. Change the manual bin count and clipping percentile as the display moves from an all-NaN plane through constant zero to two ramps. Check 0, 256, 240 and 240 finite samples, finite display bounds and blank color #137CBD. The two ramps differ by 100 K and must render the same gray and white reference pixels.
+
+## Render Configuration with an empty histogram interval
+
+Use channel 0 of `cube.fits`, linear gray and a 0–3 K clip. Zoom the plot to −1 through 0.5 K. Check zero plotted counts and a finite, increasing Y axis. Double-click to restore the axes and 255 samples. The clip and gray pixel at (8, 8) must be unchanged. Choosing 100% then sets −3.875 to 1.9375 K and changes the pixel.
+
+## Spectral line exports and delayed replies
+
+- Use two controlled Splatalogue lines at 1 and 2 km/s on the radio velocity axis. Enable the dashed mean before exporting. At each on-screen marker column require green pixels across more than 95% of the sampled height on screen and in the decoded PNG. Clear the plot and export again. Allow less than 5% for crossings with other lines.
+- Hold the first request, query a different range, then plot the replacement at 2 km/s. Use the widget action for both requests because the loading overlay blocks pointer input. After releasing the first reply, check the visible row, marker coordinates and marker count. The expected failure tracks the old row returning while the replacement marker stays in place.

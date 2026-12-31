@@ -1678,6 +1678,58 @@ test.describe('PV Preview', () => {
         );
         await verifyPreviewPixels(25, 115, 'M17_SWex 25ch transposed');
     });
+
+    test('Image and preview are drawn when the color maps load after them', async ({
+        page,
+    }) => {
+        // carta-frontend #2294: nothing drew them again until the next zoom.
+        // The page waits for requests that start with it, so hold the image elements back.
+        await page.addInitScript(() => {
+            const held: (() => void)[] = [];
+            (window as any).loadColorMaps = () =>
+                held.forEach((load) => load());
+            const src = Object.getOwnPropertyDescriptor(
+                HTMLImageElement.prototype,
+                'src',
+            )!;
+            Object.defineProperty(HTMLImageElement.prototype, 'src', {
+                ...src,
+                set(url: string) {
+                    const load = () => src.set!.call(this, url);
+                    if (url.includes('allmaps')) held.push(load);
+                    else load();
+                },
+            });
+        });
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('HD163296_13CO_2-1_subimage.fits');
+        await createLineAndOpenGenerator(page);
+        await previewButton(page).click();
+        await expect(previewWidget(page)).toBeVisible();
+        const rasters = page.locator('#raster-canvas');
+        await expect(rasters).toHaveCount(2);
+        const drawnRasters = () =>
+            rasters.evaluateAll(
+                (canvases) =>
+                    (canvases as HTMLCanvasElement[]).filter((canvas) => {
+                        const { width, height } = canvas;
+                        return canvas
+                            .getContext('2d')!
+                            .getImageData(0, 0, width, height)
+                            .data.some((value) => value > 0);
+                    }).length,
+            );
+        await page.mouse.move(0, 0);
+        await waitForPaint(page);
+        // Let the last tiles and the preview data arrive
+        await page.waitForTimeout(1000);
+        expect(await drawnRasters()).toBe(0);
+
+        await page.evaluate(() => (window as any).loadColorMaps());
+
+        await expect.poll(drawnRasters).toBe(2);
+    });
 });
 
 test.describe('PV generator inputs', () => {
@@ -1724,13 +1776,122 @@ test.describe('PV generator inputs', () => {
             );
             // Pixel (x, 8) of channel 0 is 1 + 8 / 16, except at x = 2.
             expect(pv!.height).toBe(5);
-            expect(await pixel(page, pv!.width - 4, 0, true)).toBeCloseTo(
-                1.5,
-                3,
-            );
+            const scales =
+                name === 'outside the image' ? [1, 2, 4, 8, 16] : [1];
+            for (const [channel, scale] of scales.entries())
+                expect(
+                    await pixel(page, pv!.width - 4, channel, true),
+                ).toBeCloseTo(1.5 * scale, 3);
         });
     }
 
+    test('PV range validation follows the selected cube and disables a 2D image', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.loadImage('cube.fits');
+        await carta.loadImage('matching-cube.fits', true);
+        await carta.loadImage('single.fits', true);
+        await page.evaluate(async () => {
+            for (const f of (window as any).app.frames)
+                await f.regionSet.addRegionAsync(1, [
+                    { x: 4, y: 8 },
+                    { x: 12, y: 8 },
+                ]);
+        });
+        await carta.selectMenuItem('Widgets', 'PV Generator');
+        for (const [index, file] of [
+            'cube.fits',
+            'matching-cube.fits',
+            'single.fits',
+        ].entries()) {
+            await imageDropdown(page).selectOption({
+                label: `${index}: ${file}`,
+            });
+            await pvCutDropdown(page).selectOption({
+                label: `Region ${index + 1}`,
+            });
+            if (index === 2) {
+                await expect(generateButton(page)).toBeDisabled();
+                await expect(previewButton(page)).toBeDisabled();
+                break;
+            }
+            await coordDropdown(page).selectOption('Channel');
+            await expect(generateButton(page)).toBeEnabled();
+            if (index === 0) {
+                await spectralFromInput(page).fill('4');
+                await spectralFromInput(page).press('Enter');
+                await expect(generateButton(page)).toBeDisabled();
+            }
+        }
+    });
+
+    test('Velocity preview size uses channel bounds and spatial and spectral rebinning', async ({
+        page,
+    }) => {
+        await openWithRegion(page, 'conv-descending-velocity.fits', 1, [
+            { x: 4, y: 8 },
+            { x: 12, y: 8 },
+        ]);
+        await coordDropdown(page).selectOption('Radio velocity (km/s)');
+        // Enlarge metadata only to resolve changes at the displayed 0.01 GB precision.
+        await page.evaluate(() => {
+            const f = (window as any).app.activeFrame;
+            f.frameInfo = {
+                ...f.frameInfo,
+                fileInfoExtended: {
+                    ...f.frameInfo.fileInfoExtended,
+                    width: 4000,
+                    height: 2000,
+                },
+            };
+        });
+        await spectralToInput(page).fill('1300');
+        await spectralToInput(page).press('Enter');
+        const size = (xy: number, z: number) =>
+            String(
+                Number(
+                    ((4000 * 2000 * 4 * 4) / (xy ** 2 * z * 1e9)).toFixed(2),
+                ),
+            );
+        await expect(cubeSizeLabel(page)).toHaveText(size(1, 1));
+        await rebinXyInput(page).fill('2');
+        await rebinXyInput(page).press('Tab');
+        await expect(cubeSizeLabel(page)).toHaveText(size(2, 1));
+        await rebinZInput(page).fill('2');
+        await rebinZInput(page).press('Tab');
+        await expect(cubeSizeLabel(page)).toHaveText(size(2, 2));
+    });
+
+    test('Blank PV preview pixels show no float sentinel', async ({ page }) => {
+        await openWithRegion(page, 'conv-blank-rows.fits', 1, [
+            { x: 4, y: 8 },
+            { x: 12, y: 8 },
+        ]);
+        await previewButton(page).click();
+        const preview = previewWidget(page);
+        const stage = preview.locator('.region-stage canvas').first();
+        await expect(stage).toBeVisible();
+        const box = (await stage.boundingBox())!;
+        const info = preview.getByTestId('viewer-cursor-info-bar');
+        for (const y of [2, 0, 3]) {
+            await stage.hover({
+                position: {
+                    x: box.width * 0.5,
+                    y: box.height * (1 - (y + 0.5) / 4),
+                },
+            });
+            await expect(info).toContainText(`(4, ${y})`);
+            if (y === 0) await expect(info).toContainText('NaN');
+            else {
+                const match = (await info.innerText()).match(
+                    /Value: *([0-9.e+-]+)/,
+                );
+                // Lossy preview compression on this ramp is within half a kelvin.
+                expect(Number(match?.[1])).toBeCloseTo(y === 2 ? 16 : 116, 0);
+            }
+        }
+    });
     test('Generation is off for an image without channels', async ({
         page,
     }) => {
@@ -1760,7 +1921,7 @@ test.describe('PV generator inputs', () => {
         await input.fill('7');
         await input.press('Tab');
         await expect(input).toHaveValue('7');
-        for (const text of ['25', '0', '2.5']) {
+        for (const text of ['0', '2.5', '25']) {
             await input.fill(text);
             await input.press('Tab');
             await expect
@@ -1771,33 +1932,167 @@ test.describe('PV generator inputs', () => {
             expect(width).toBeGreaterThanOrEqual(1);
             expect(width).toBeLessThanOrEqual(20);
         }
+
+        await page.evaluate(() => {
+            const service = (window as any).app.backendService;
+            const original = service.requestPV.bind(service);
+            service.requestPV = (m: any) => {
+                (window as any).sentWidth = m.width;
+                return original(m);
+            };
+        });
+        const accepted = await used();
+        await previewButton(page).click();
+        await expect(previewWidget(page)).toBeVisible();
+        expect(await page.evaluate(() => (window as any).sentWidth)).toBe(
+            accepted,
+        );
     });
 
-    test('Cancel stops the first preview', async ({ page, baseURL }) => {
-        // PV_REQUEST is 75 and STOP_PV_PREVIEW is 86 in the ICD.
-        const events: number[] = [];
-        const cartaPort = new URL(baseURL!).port;
-        await page.routeWebSocket(
-            new RegExp(`localhost:${cartaPort}/`),
-            (ws) => {
-                const server = ws.connectToServer();
-                ws.onMessage((message) => {
-                    const bytes = Buffer.from(message);
-                    const event = bytes.length >= 8 ? bytes.readUInt16LE(0) : 0;
-                    if (event === 75 || event === 86) events.push(event);
-                    // The preview never answers, so that it is still running.
-                    if (event !== 75) server.send(message);
+    for (const progress of [false, true]) {
+        test(`Cancel stops the first preview ${progress ? 'after' : 'before'} progress and allows a retry`, async ({
+            page,
+            baseURL,
+        }) => {
+            // ICD events PV_REQUEST, PV_RESPONSE, PV_PROGRESS, STOP_PV_PREVIEW.
+            const request = 75,
+                response = 76,
+                update = 77,
+                stop = 86;
+            let requests = 0;
+            const stops: number[] = [];
+            let release: (() => void) | undefined;
+            await page.routeWebSocket(
+                new RegExp(`localhost:${new URL(baseURL!).port}/`),
+                (ws) => {
+                    const server = ws.connectToServer();
+                    ws.onMessage((message) => {
+                        const bytes = Buffer.from(message);
+                        const event =
+                            bytes.length >= 8 ? bytes.readUInt16LE(0) : 0;
+                        if (event === request) requests++;
+                        // STOP_PV_PREVIEW has one sfixed32 preview ID, default zero.
+                        if (event === stop)
+                            stops.push(
+                                bytes.length === 8 ? 0 : bytes.readInt32LE(9),
+                            );
+                        server.send(message);
+                    });
+                    server.onMessage((message) => {
+                        const bytes = Buffer.from(message);
+                        const event =
+                            bytes.length >= 8 ? bytes.readUInt16LE(0) : 0;
+                        if (requests === 1) {
+                            if (event === update) return;
+                            if (event === response) {
+                                // Hold the real response. File and preview IDs are both zero.
+                                if (progress) {
+                                    const header = Buffer.from(
+                                        bytes.subarray(0, 8),
+                                    );
+                                    header.writeUInt16LE(update, 0);
+                                    ws.send(
+                                        Buffer.concat([
+                                            header,
+                                            // PvProgress field 3, float32 0.5.
+                                            Buffer.from([0x1d, 0, 0, 0, 0x3f]),
+                                        ]),
+                                    );
+                                }
+                                release = () => ws.send(bytes);
+                                return;
+                            }
+                        }
+                        ws.send(message);
+                    });
+                },
+            );
+            await new PlaywrightDevPage(page).goto();
+            await openWithRegion(page, 'cube.fits', 1, [
+                { x: 4, y: 8 },
+                { x: 12, y: 8 },
+            ]);
+            await previewButton(page).click();
+            await expect.poll(() => !!release).toBe(true);
+            if (progress)
+                await expect
+                    .poll(() =>
+                        page.evaluate(
+                            () =>
+                                (window as any).app.activeFrame
+                                    .requestingPVProgress,
+                        ),
+                    )
+                    .toBe(0.5);
+            await page.getByRole('button', { name: 'Cancel' }).click();
+            await expect.poll(() => stops).toEqual([0]);
+            release!();
+            await expect
+                .poll(() =>
+                    page.evaluate(() => (window as any).app.isFileLoading),
+                )
+                .toBe(false);
+            const orphan = await page.evaluate(
+                () => (window as any).app.previewFrames.size,
+            );
+            await expect(previewWidget(page)).toHaveCount(orphan);
+            if (orphan === 1) {
+                await expect(previewWidget(page)).toBeVisible();
+                await previewCloseBtn(page).click();
+                await expect(previewWidget(page)).toHaveCount(0);
+            }
+            // Retry on a different row, so a stale raster cannot pass.
+            await page.evaluate(async () => {
+                await (window as any).app.activeFrame.regionSet.addRegionAsync(
+                    1,
+                    [
+                        { x: 4, y: 4 },
+                        { x: 12, y: 4 },
+                    ],
+                );
+            });
+            await pvCutDropdown(page).selectOption({ label: 'Region 2' });
+            await expect(previewButton(page)).toBeEnabled();
+            await previewButton(page).click();
+            await expect(previewWidget(page)).toHaveCount(1);
+            const raster = () =>
+                page.evaluate(() => {
+                    const app = (window as any).app;
+                    const [frame] = app.previewFrames.values();
+                    return {
+                        loading: app.isFileLoading,
+                        count: app.previewFrames.size,
+                        width: frame?.frameInfo.fileInfoExtended.width,
+                        height: frame?.frameInfo.fileInfoExtended.height,
+                        data: Array.from<number>(
+                            frame?.previewPVRasterData ?? [],
+                        ),
+                    };
                 });
-            },
-        );
-        await new PlaywrightDevPage(page).goto();
-        await openWithRegion(page, 'cube.fits', 1, [
-            { x: 4, y: 8 },
-            { x: 12, y: 8 },
-        ]);
-        await previewButton(page).click();
-        await expect.poll(() => events).toEqual([75]);
-        await page.getByRole('button', { name: 'Cancel' }).click();
-        await expect.poll(() => events).toEqual([75, 86]);
-    });
+            await expect.poll(() => requests).toBe(2);
+            await expect
+                .poll(raster)
+                .toMatchObject({ loading: false, count: 1, height: 5 });
+            // The second line covers x=4..12 at y=4. Allow 0.05 K for
+            // lossy preview compression (less than a fifth of the row change).
+            await expect
+                .poll(async () => (await raster()).data.length)
+                .toBe(45);
+            const result = await raster();
+            expect(result.width).toBe(9);
+            expect(result.data).toHaveLength(45);
+            result.data.forEach((v, i) =>
+                expect(v).toBeCloseTo(1.25 * 2 ** Math.floor(i / 9), 1),
+            );
+            expect(requests).toBe(2);
+            expect([0, 1]).toContain(orphan);
+            // AppStore.requestPreviewPV accepts a delayed successful response
+            // after Cancel (#3258). Remove when cancelled replies are ignored.
+            test.fail(
+                true,
+                'A cancelled first preview opens on a late success',
+            );
+            expect(orphan).toBe(0);
+        });
+    }
 });

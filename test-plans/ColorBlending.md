@@ -1,6 +1,6 @@
 # ColorBlending test plan
 
-**Source:** [`tests/ColorBlending.spec.ts`](../tests/ColorBlending.spec.ts) · **Cases:** 4
+**Source:** [`tests/ColorBlending.spec.ts`](../tests/ColorBlending.spec.ts) · **Cases:** 5
 
 Color blending through the File Browser, File menu, Render Configuration and Image List, rather than through Code Snippets.
 
@@ -24,3 +24,7 @@ Color blending through the File Browser, File menu, Render Configuration and Ima
 ```sh
 npm test -- --project=test-group3 tests/ColorBlending.spec.ts
 ```
+
+## Late tile after layer replacement
+
+Hold the tile for the red contribution (the y < 8 mask). Keep the x < 8 mask green and the central stripe blue. Match blend-extra.fits and substitute it as the red layer. Compare five RGB samples before and after the old tile reaches the tile service. Only y ≥ 12 should contribute red.

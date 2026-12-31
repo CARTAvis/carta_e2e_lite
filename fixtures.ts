@@ -53,9 +53,13 @@ async function stop(child: ChildProcess) {
  * the worker and never the developer's. Set CARTA_BACKEND_URL to share one
  * running backend instead.
  */
-export const test = base.extend<{}, { cartaBackend: CartaBackend }>({
+export const test = base.extend<
+    {},
+    { cartaBackend: CartaBackend; scripting: boolean }
+>({
+    scripting: [false, { scope: 'worker', option: true }],
     cartaBackend: [
-        async ({}, use, workerInfo) => {
+        async ({ scripting }, use, workerInfo) => {
             if (externalBackendUrl) {
                 const url = new URL(externalBackendUrl);
                 await use({
@@ -93,10 +97,14 @@ export const test = base.extend<{}, { cartaBackend: CartaBackend }>({
             const log = openSync(logPath, 'a');
             let child: ChildProcess;
             try {
-                child = spawn(backendExecutable, backendArgumentsFor(port), {
-                    env: { ...process.env, HOME: home },
-                    stdio: ['ignore', log, log],
-                });
+                child = spawn(
+                    backendExecutable,
+                    backendArgumentsFor(port, scripting),
+                    {
+                        env: { ...process.env, HOME: home },
+                        stdio: ['ignore', log, log],
+                    },
+                );
             } finally {
                 closeSync(log);
             }

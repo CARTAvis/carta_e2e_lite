@@ -1,6 +1,6 @@
 # Contours test plan
 
-**Source:** [`tests/Contours.spec.ts`](../tests/Contours.spec.ts) · **Cases:** 12
+**Source:** [`tests/Contours.spec.ts`](../tests/Contours.spec.ts) · **Cases:** 13
 
 The first four cases load `HD163296_13CO_2-1_subimage.fits` on channel 24. The matching and control cases use the lightweight `cube.fits` and shifted `matching-cube.fits` fixtures. The export cases use `contour-dashes.fits` and `contour-dashes-matched.fits`, whose values rise with y, so one level draws a straight line. Each runs in a fresh page, drives controls through the UI, inspects read-only frame state, and compares reviewed PNGs of the histogram or unobstructed image viewer.
 
@@ -25,3 +25,8 @@ Run with `npm test -- --project=test-group1 tests/Contours.spec.ts`.
 | Case                  | Action                                                                 | Expected result                                                                                                                   |
 | --------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | Histogram export name | Export the histogram of the dialog as TSV on channel 2 of `cube.fits`. | The file name and the first line have the image and the channel ([#3269](https://github.com/CARTAvis/carta-frontend/issues/3269)) |
+
+## Export after changing the source
+
+- Switch from matching-cube.fits to cube.fits in the unlocked dialog. Download the histogram for channel 2. Check the filename and first comment, then compare all 16 bin centers and counts with the 255 finite samples in the fixture. The 16 zeroes occupy the first bin.
+- On builds with SVG export, draw the level 1 ellipse of gaussian-rectangular.fits and the level 11.5 line of contour-dashes.fits. Inspect the green paths. The ellipse should return to its starting point within one output pixel and close with Z. The horizontal line should span the image with distinct endpoints and stay open.

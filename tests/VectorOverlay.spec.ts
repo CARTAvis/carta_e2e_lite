@@ -575,3 +575,153 @@ test.describe('Vector Overlay', () => {
         );
     });
 });
+
+// Only request a hardware renderer for a dedicated GPU run.
+if (process.env.CARTA_TEST_GPU === '1')
+    test.use({
+        launchOptions: {
+            args: [
+                '--enable-gpu',
+                ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []),
+            ],
+        },
+    });
+for (const scale of [1, 2]) {
+    test.describe('Vector overlay at ' + scale + 'x', () => {
+        test.use({ deviceScaleFactor: scale });
+        test('Diagonal vector edges fade with equal intensity bounds', async ({
+            page,
+        }, testInfo) => {
+            test.skip(
+                process.env.CARTA_TEST_GPU !== '1',
+                'Set CARTA_TEST_GPU=1 for the hardware check',
+            );
+            const carta = new PlaywrightDevPage(page);
+            await carta.goto();
+            const renderer = await page.evaluate(() => {
+                const gl = document
+                    .createElement('canvas')
+                    .getContext('webgl2')!;
+                return String(
+                    gl.getParameter(
+                        gl.getExtension('WEBGL_debug_renderer_info')!
+                            .UNMASKED_RENDERER_WEBGL,
+                    ),
+                );
+            });
+
+            testInfo.annotations.push({
+                type: 'renderer',
+                description: renderer,
+            });
+            const software = /swiftshader|llvmpipe|software/i.test(renderer);
+            expect(software, renderer).toBe(false);
+            await carta.loadImage('iquv.fits');
+            await page.getByTestId('vector-dialog-button').click();
+            const dialog = page.getByTestId('vector-dialog');
+            await dialog
+                .getByTestId('vector-field-angular-source-dropdown')
+                .selectOption({ label: 'Computed PA' });
+            await dialog
+                .getByTestId('vector-field-intensity-source-dropdown')
+                .selectOption({ label: 'Computed PI' });
+            const averaging = dialog.getByTestId(
+                'vector-field-averaging-width-input',
+            );
+            await averaging.fill('4');
+            await averaging.press('Enter');
+            await page.evaluate(() => {
+                const config = (window as any).app.activeFrame
+                    .vectorOverlayConfig;
+                config.setThickness(4);
+                // Computed PI is above the common bound, so each vector should
+                // saturate at the maximum length. Q and U make the lines oblique.
+                config.setLengthRange(10, 20);
+                config.setIntensityRange(1, 1);
+            });
+            await dialog.getByTestId('vector-field-apply-button').click();
+            await waitForVectorOverlay(page);
+            expect(await vectorVertices(page)).toBe(16);
+            expect((await vectorIntensityRange(page)).config).toEqual([1, 1]);
+            expect(
+                await page.evaluate(() => (window as any).app.pixelRatio),
+            ).toBe(scale);
+            const measure = () =>
+                page
+                    .locator('#vector-overlay-canvas')
+                    .evaluate((canvas: HTMLCanvasElement) => {
+                        const { width, height } = canvas;
+                        const pixels = canvas
+                            .getContext('2d')!
+                            .getImageData(0, 0, width, height).data;
+                        let area = 0,
+                            opaque = 0,
+                            edges = 0;
+                        for (let i = 3; i < pixels.length; i += 4) {
+                            const alpha = pixels[i];
+                            if (!alpha) continue;
+                            area += alpha / 255;
+                            if (alpha === 255) opaque++;
+                            else if (
+                                (pixels[i - 4] < alpha &&
+                                    pixels[i + 4] > alpha) ||
+                                (pixels[i + 4] < alpha && pixels[i - 4] > alpha)
+                            )
+                                edges++;
+                        }
+                        // A 20 by 4 diagonal spans more than its thickness along both axes.
+                        // Inspect the first isolated vector in a 2-length neighbourhood.
+                        const first =
+                            (pixels.findIndex((a, i) => i % 4 === 3 && a > 0) -
+                                3) /
+                            4;
+                        const x = first % width,
+                            y = Math.floor(first / width);
+                        const radius = 21 * devicePixelRatio;
+                        let left = x,
+                            right = x,
+                            bottom = y;
+                        for (let j = y; j <= y + radius; j++)
+                            for (let i = x - radius; i <= x + radius; i++) {
+                                if (pixels[4 * (width * j + i) + 3] === 255) {
+                                    left = Math.min(left, i);
+                                    right = Math.max(right, i);
+                                    bottom = j;
+                                }
+                            }
+                        const center =
+                            pixels[
+                                4 *
+                                    (width * Math.round((y + bottom) / 2) +
+                                        Math.round((left + right) / 2)) +
+                                    3
+                            ];
+                        return {
+                            area,
+                            opaque,
+                            edges,
+                            center,
+                            span: Math.min(right - left, bottom - y),
+                        };
+                    });
+            await expect
+                .poll(async () => (await measure()).opaque)
+                .toBeGreaterThan(0);
+            const stats = await measure();
+            expect(stats.center).toBe(255);
+            expect(stats.span).toBeGreaterThan(6 * scale);
+            expect(stats.edges).toBeGreaterThan(16 * scale);
+            expect(stats.opaque).toBeGreaterThan(16 * 2 * 16 * scale ** 2);
+            // Allow 5% for subpixel coverage and rounding alpha to 8 bits.
+            const expectedArea = 16 * 4 * 20 * scale ** 2;
+            expect(
+                Math.abs(stats.area / expectedArea - 1),
+                renderer +
+                    ' alpha area ' +
+                    stats.area +
+                    ', expected ' +
+                    expectedArea,
+            ).toBeLessThan(0.05);
+        });
+    });
+}

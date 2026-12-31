@@ -1,6 +1,6 @@
 # MomentMap test plan
 
-**Source:** [`tests/MomentMap.spec.ts`](../tests/MomentMap.spec.ts) · **Cases:** 51 (5 expected failures)
+**Source:** [`tests/MomentMap.spec.ts`](../tests/MomentMap.spec.ts) · **Cases:** 54 (6 expected failures)
 
 Moment generator data, controls, lifecycle and failure recovery.
 
@@ -91,3 +91,11 @@ npm test -- --project=test-group4 tests/MomentMap.spec.ts
 ## Coverage additions
 
 Check finite map pixels against an independent oracle and white/black RGB under clipped linear gray scaling and inversion. A separate malformed-response recovery case checks cleared requests/no valid added map, reopens the source and retries. The warning defect stays isolated. Validate the reset-rest-frequency map before marking the reset-button expected failure.
+
+## Rest frequency and velocity range (2 cases)
+
+Enter 1.42 GHz on `conv-missing-rest.fits` with either explicit channels 0–4 or native velocity 0–4000 m/s. Verify the displayed range before and after the edit. Both requests should cover all five channels. Multiply the generated mean by the requested channel count to check the sum of 15 K independently of velocity integration units. Explicit channels pass. The native case currently requests only channel 4 and gives 5 K ([#3147](https://github.com/CARTAvis/carta-frontend/issues/3147)).
+
+## Keep after reopening and workspace restore
+
+Save the configuration with Keep enabled before generating any products. Reopen Moments and generate maximum and minimum in separate requests. Check that both IDs remain and that pixel (8, 8) gives 24 K and 1.5 K. Restore the saved workspace in a fresh session and repeat the switch, retention and pixel checks.
