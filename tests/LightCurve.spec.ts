@@ -39,7 +39,7 @@ const points = (page: Page, curve = 0) =>
     page.evaluate((curve) => {
         const { app } = window as any;
         const [store] = app.widgetsStore.lightCurveWidgets.values();
-        return store.curves[curve].samples.map(
+        return store.curves[curve].source.samples.map(
             ({ element, value, error, unit, problem, isOutdated }: any) => ({
                 date: element.isoUtc.slice(0, 10),
                 value: isOutdated ? undefined : value,
@@ -230,7 +230,7 @@ test('The source is found in a circle beside it, and measured there on all days'
             point.pointSource.residualRatio > 1.5 &&
             point.pointSource.residualRatio * point.pointSource.rms >
                 0.02 * Math.abs(point.pointSource.peak);
-        const index = widget.selectedCurve.samples.findIndex(isDoubtful);
+        const index = widget.selectedCurve.source.samples.findIndex(isDoubtful);
         timeSeriesStore.setIndex(index);
         return index;
     });
@@ -905,10 +905,10 @@ test('A workspace restores two curves, the hidden day and the time axis, and mea
                 store && [
                     store.curves.map(({ name }: any) => name),
                     store.curves.map(
-                        ({ isPositionFitted }: any) => isPositionFitted,
+                        ({ source }: any) => source.isPositionFitted,
                     ),
                     store.curves.indexOf(store.selectedCurve),
-                    store.hiddenKeys.size,
+                    store.photometry.unusedKeys.size,
                     store.timeFormat,
                     store.numericTimePrecision,
                     store.valueScale,
@@ -1399,7 +1399,7 @@ test('A period is found, the curve is folded at it, and a sine is fitted', async
     await page.evaluate(() => {
         const { app } = window as any;
         const [store] = app.widgetsStore.lightCurveWidgets.values();
-        store.toggleHidden(store.selectedCurve.samples[3]);
+        store.photometry.toggleUsed(store.selectedCurve.source.samples[3]);
     });
     await expect(peaks).toHaveCount(0);
     await expect(find).toBeEnabled();
