@@ -26,6 +26,14 @@ const fileOf = (date: string) => `J0423-0120_${date}.fits`;
 const widget = (page: Page) => page.locator('.light-curve-widget');
 const method = (page: Page) => page.getByTestId('light-curve-method');
 
+/** What the description behind "Details" says of the selected curve, such as its "Position" */
+const detail = (page: Page, name: string) =>
+    page.evaluate((name) => {
+        const { app } = window as any;
+        const [store] = app.widgetsStore.lightCurveWidgets.values();
+        return new Map<string, string>(store.details).get(name) ?? '';
+    }, name);
+
 /** The points of the first light curve widget: the day, the value and the error of each time, or why there is no value */
 const points = (page: Page, curve = 0) =>
     page.evaluate((curve) => {
@@ -136,9 +144,9 @@ test('The light curve of a point source has the brightness and the error of each
 }) => {
     await openCurve(page);
     await choosePosition(page, 'Region center');
-    await expect(page.getByTestId('light-curve-summary')).toContainText(
-        'Point source at the center of Quasar',
-    );
+    await expect
+        .poll(() => detail(page, 'Position'))
+        .toBe('The center of Quasar');
     const curve = await measured(page);
     // The progress of the curve is not that of the file browser, which hides the regions.
     expect(
@@ -155,9 +163,24 @@ test('The light curve of a point source has the brightness and the error of each
             `${date}: error`,
         ).toBeLessThan(0.1);
     });
-    const summary = page.getByTestId('light-curve-summary');
-    await expect(summary).toContainText('219.548 to 266.325 GHz');
-    await expect(summary).toContainText('10 of 10 times');
+    await page.getByTestId('light-curve-details-button').click();
+    const details = page.getByTestId('light-curve-details');
+    for (const text of [
+        'Point source in Quasar',
+        'The center of Quasar',
+        'From the noise at 2 to 5 beams. The calibration error is not included.',
+        '219.548 to 266.325 GHz',
+        '10 of 10 have a value.',
+        'The images have different frequencies.',
+    ])
+        await expect(details.getByText(text)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(details).toBeHidden();
+    // From the values and errors above, with numpy: the errors are much smaller than the changes.
+    const variability = page.getByTestId('light-curve-variability');
+    await expect(variability).toContainText(
+        /^mean 2\.25 Jy · scatter 48% \(V\) · η 6\.7 × 10⁶$/,
+    );
     await page.getByTestId('light-curve-warnings').hover();
     await expect(
         page.getByText('The images have different frequencies.'),
@@ -169,11 +192,10 @@ test('The source is found in a circle beside it, and measured there on all days'
 }) => {
     // 0.47 arcsec from the source. The sharpest image has a beam of 0.02 arcsec.
     await openCurve(page, { center: { x: 155, y: 153 }, radius: 15 });
-    const summary = page.getByTestId('light-curve-summary');
     const warnings = page.getByTestId('light-curve-warnings');
-    await expect(summary).toContainText(
-        'Point source found in Quasar, position from 10 times',
-    );
+    await expect
+        .poll(() => detail(page, 'Position'))
+        .toBe('Automatic: one position for all times, from 10 times');
     const curve = await measured(page);
     // The expected values are of a pixel center, which is 0.1 pixels or less beside the source.
     EPOCHS.forEach(({ date, flux }, i) =>
@@ -185,7 +207,9 @@ test('The source is found in a circle beside it, and measured there on all days'
 
     const sharp = EPOCHS.findIndex(({ date }) => date === '2019-06-06');
     await choosePosition(page, 'Region center');
-    await expect(summary).toContainText('Point source at the center of Quasar');
+    await expect
+        .poll(() => detail(page, 'Position'))
+        .toBe('The center of Quasar');
     await expect
         .poll(async () => Math.abs((await points(page))[sharp].value ?? 9))
         .toBeLessThan(0.01);
@@ -230,7 +254,9 @@ test('The source is found in a circle beside it, and measured there on all days'
         const { app } = window as any;
         app.activeFrame.regionSet.focusedRegion.setCenter({ x: 210, y: 210 });
     });
-    await expect(summary).toContainText('Point source at the center of Quasar');
+    await expect
+        .poll(() => detail(page, 'Position'))
+        .toBe('The center of Quasar');
     // The icon goes away during the measurement. A pointer that stays there does not open its text again.
     await expect(async () => {
         await page.mouse.move(0, 0);
@@ -285,9 +311,7 @@ test('A click on a point shows its image, and the curve stays that of the region
     // Longer than the wait of the widget after a change
     await page.waitForTimeout(1000);
     expect(await measured(page)).toEqual(before);
-    await expect(page.getByTestId('light-curve-summary')).toContainText(
-        'Quasar',
-    );
+    expect(await detail(page, 'Measured')).toBe('Point source in Quasar');
 });
 
 test('The table has all days, also a hidden one, and says how they were measured', async ({
@@ -313,7 +337,7 @@ test('The table has all days, also a hidden one, and says how they were measured
             return Object.fromEntries(names.map((name, i) => [name, cells[i]]));
         });
     expect(comments.join('\n')).toContain(
-        'Point source found in Quasar, position from 10 times',
+        'Position: Automatic: one position for all times, from 10 times',
     );
     expect(
         rows.map(({ image, time_utc, value, error, unit, hidden }) => [
@@ -381,7 +405,9 @@ test('The ring for the noise can be changed, and gives other errors for the same
     const before = await measured(page);
     await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
     await page.getByTestId('light-curve-noise-outer').fill('10');
-    await expect(widget(page)).toContainText('noise at 2 to 10 beams');
+    await expect
+        .poll(() => detail(page, 'Errors'))
+        .toContain('noise at 2 to 10 beams');
     await expect
         .poll(async () => (await points(page))[0].error)
         .not.toBe(before[0].error);
@@ -423,7 +449,7 @@ test('A nearby source is fitted too, and the pixels of a nearby region are left 
         point.setName('Bright one');
         regionSet.setFocusedRegion(point);
     });
-    await expect(widget(page)).toContainText('Bright one');
+    await expect.poll(() => detail(page, 'Measured')).toContain('Bright one');
     await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
     const nearby = page.getByTestId('light-curve-nearby');
     await expect(nearby).toHaveText('None');
@@ -432,7 +458,7 @@ test('A nearby source is fitted too, and the pixels of a nearby region are left 
     // The curve goes back to the region that was active before.
     await menu.getByText('Bright one').click();
     await expect(nearby).toHaveText('Bright one');
-    await expect(widget(page)).toContainText('with 1 nearby source');
+    await expect.poll(() => detail(page, 'Nearby')).toBe('1 source fitted too');
     await expect.poll(async () => (await range())[1]).toBeLessThan(1);
     // With the position from the images, the nearby source is found too.
     expect((await range())[1]).toBeGreaterThan(0.1);
@@ -446,7 +472,9 @@ test('A nearby source is fitted too, and the pixels of a nearby region are left 
         .selectOption({ label: 'Region center' });
 
     await menu.getByText('Corner').click();
-    await expect(widget(page)).toContainText('1 region left out');
+    await expect
+        .poll(() => detail(page, 'Nearby'))
+        .toContain('1 region left out');
     await measured(page);
     await menu.getByText('Bright one').click();
     await menu.getByText('Corner').click();
@@ -461,7 +489,7 @@ test('The table of the times scrolls to the sides with its header, and shows lon
     await measured(page);
     await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
     const panel = page.locator('.light-curve-settings');
-    const styling = page.getByRole('tab', { name: 'Styling' });
+    const plotTab = page.getByRole('tab', { name: 'Plot' });
     await page.getByTestId('light-curve-times-tab').click();
     const row = page.getByTestId('light-curve-times-row').first();
     const value = row.getByText('0.9607 ± 0.0015');
@@ -480,7 +508,7 @@ test('The table of the times scrolls to the sides with its header, and shows lon
             .getByText(name, { exact: true })
             .boundingBox())!.x;
     const file = row.getByText(fileOf(EPOCHS[0].date));
-    const tab = await styling.boundingBox();
+    const tab = await plotTab.boundingBox();
     const before = await left('Image');
     await value.hover();
     await page.mouse.wheel(1000, 0);
@@ -490,7 +518,7 @@ test('The table of the times scrolls to the sides with its header, and shows lon
     const area = (await panel.boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(area.x + area.width);
     expect(Math.abs((await left('Image')) - box.x)).toBeLessThan(1.5);
-    expect(await styling.boundingBox()).toEqual(tab);
+    expect(await plotTab.boundingBox()).toEqual(tab);
 });
 
 test('The calibration error of all images, or of one, makes the error bars longer', async ({
@@ -502,7 +530,9 @@ test('The calibration error of all images, or of one, makes the error bars longe
     const all = page.getByTestId('light-curve-calibration');
     await all.fill('5');
     await all.press('Enter');
-    await expect(widget(page)).toContainText('and 5% for the calibration');
+    await expect
+        .poll(() => detail(page, 'Errors'))
+        .toContain('and 5% for the calibration');
 
     await page.getByTestId('light-curve-times-tab').click();
     const rows = page.getByTestId('light-curve-times-row');
@@ -586,15 +616,126 @@ test('The times are written in a time zone, another scale, or relative to a day 
     ).toContainText('+6.132 d');
 });
 
+test('The axis can be logarithmic, with typed limits, and faint days are arrows on it', async ({
+    page,
+}) => {
+    // Nothing is in this part of the sky.
+    await openCurve(page, { center: { x: 210, y: 210 }, radius: 6 });
+    await choosePosition(page, 'Region center');
+    await expect
+        .poll(() => detail(page, 'Position'))
+        .toBe('The center of Quasar');
+    // The place is outside of the images of three days.
+    await expect
+        .poll(
+            async () =>
+                (await points(page)).filter(
+                    ({ value, problem }) =>
+                        value !== undefined || problem?.includes('outside'),
+                ).length,
+        )
+        .toBe(EPOCHS.length);
+    const drawn = () =>
+        page.evaluate(() => {
+            const { app } = window as any;
+            const [store] = app.widgetsStore.lightCurveWidgets.values();
+            return store
+                .pointsOf(store.selectedCurve)
+                .map(({ y, isUpperLimit, sample }: any) => [
+                    isUpperLimit,
+                    y / sample.error,
+                ]) as [boolean, number][];
+        });
+    const variability = page.getByTestId('light-curve-variability');
+    // All values are far below 1 Jy.
+    await expect(variability).toContainText(/ (m|µ)Jy/);
+    const mean = await variability.textContent();
+    expect((await drawn()).some(([isUpperLimit]) => isUpperLimit)).toBe(false);
+
+    await page.getByTestId('light-curve-log').click();
+    const arrows = (await drawn()).filter(([isUpperLimit]) => isUpperLimit);
+    expect(arrows.length).toBeGreaterThan(0);
+    for (const [, sigmas] of arrows) expect(sigmas).toBeCloseTo(3);
+    // An arrow does not change the mean, which is that of the measured values.
+    await expect(variability).toHaveText(mean!);
+
+    await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
+    await page.getByTestId('light-curve-plot-tab').click();
+    await expect(page.getByTestId('light-curve-value-scale')).toHaveValue(
+        'logarithmic',
+    );
+    await expect(page.getByTestId('light-curve-below-limit')).toBeDisabled();
+    const start = page.getByTestId('light-curve-arrow-start');
+    await start.fill('5');
+    await start.blur();
+    await expect
+        .poll(async () => (await drawn()).find(([is]) => is)?.[1])
+        .toBeCloseTo(5);
+
+    // A logarithmic axis cannot begin at 0 or below.
+    const lower = page.getByTestId('light-curve-limit-min');
+    await lower.fill('-1');
+    await lower.press('Enter');
+    await expect(lower).toHaveValue('');
+    await page.getByTestId('light-curve-value-scale').selectOption('linear');
+    await expect(start).toBeHidden();
+    await lower.fill('-1');
+    await lower.press('Enter');
+    await expect(lower).toHaveValue('-1');
+    // The upper end has to be above it.
+    const upper = page.getByTestId('light-curve-limit-max');
+    await upper.fill('-2');
+    await upper.press('Enter');
+    await expect(upper).toHaveValue('');
+});
+
+test('The lines below the plot tell the point under the pointer, of any curve', async ({
+    page,
+}) => {
+    await openCurve(page);
+    await measured(page);
+    await page.getByTestId('light-curve-add').click();
+    await method(page).selectOption({ label: 'Sum' });
+    await measured(page, 1);
+    await method(page).selectOption({ label: 'Flux density' });
+    await expect
+        .poll(async () => (await points(page, 1))[REFERENCE].unit)
+        .toBe('Jy');
+    await measured(page, 1);
+    const sample = page.getByTestId('light-curve-sample');
+    const variability = page.getByTestId('light-curve-variability');
+    await page.mouse.move(0, 0);
+    await expect(sample).toContainText('Quasar, Flux density');
+    // The flux density has no errors, so it has no η.
+    await expect(variability).not.toContainText('η');
+
+    // At each time, the pointer is nearer to one curve above, and nearer to the other below.
+    const box = (await widget(page)
+        .locator('.light-curve-plot')
+        .boundingBox())!;
+    const found = new Set<string>();
+    for (let x = box.x + 70; x < box.x + box.width - 20; x += 40)
+        for (let y = box.y + 10; y < box.y + box.height - 55; y += 15) {
+            await page.mouse.move(x, y);
+            const [, name] = (await sample.textContent())!.split(' · ');
+            await expect(variability).toContainText(`${name}: mean`);
+            found.add(name);
+        }
+    expect(Array.from(found).toSorted()).toEqual([
+        'Quasar, Flux density',
+        'Quasar, Point source',
+    ]);
+});
+
 test('A workspace restores two curves, the hidden day and the time axis, and measures again', async ({
     page,
 }) => {
     const name = `e2e-light-curve-${test.info().workerIndex}-${Date.now()}`;
     const carta = await openCurve(page);
     await choosePosition(page, 'Region center');
-    await expect(page.getByTestId('light-curve-summary')).toContainText(
-        'Point source at the center of Quasar',
-    );
+    await expect
+        .poll(() => detail(page, 'Position'))
+        .toBe('The center of Quasar');
     const pointSource = await measured(page);
     await page
         .getByTestId('light-curve-region')
@@ -618,6 +759,9 @@ test('A workspace restores two curves, the hidden day and the time axis, and mea
                     store.hiddenKeys.size,
                     store.timeFormat,
                     store.numericTimePrecision,
+                    store.valueScale,
+                    store.detectionLimit,
+                    { ...store.typedLimits },
                 ]
             );
         });
@@ -627,6 +771,9 @@ test('A workspace restores two curves, the hidden day and the time axis, and mea
         ).app.widgetsStore.lightCurveWidgets.values();
         store.setTimeFormat('mjd');
         store.setNumericTimePrecision(3);
+        store.setLimits({ min: 0.5 });
+        store.setValueScale('logarithmic');
+        store.setDetectionLimit(5);
     });
     const saved = await state();
     expect(saved).toEqual([
@@ -636,6 +783,9 @@ test('A workspace restores two curves, the hidden day and the time axis, and mea
         1,
         'mjd',
         3,
+        'logarithmic',
+        5,
+        { min: 0.5, unit: 'Jy/beam' },
     ]);
     const run = (code: string) =>
         page.evaluate(
