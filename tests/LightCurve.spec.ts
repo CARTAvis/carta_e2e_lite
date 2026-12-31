@@ -229,10 +229,14 @@ test('The source is found in a circle beside it, and measured there on all days'
         app.activeFrame.regionSet.focusedRegion.setCenter({ x: 210, y: 210 });
     });
     await expect(summary).toContainText('Point source at the center of Quasar');
-    await warnings.hover();
-    await expect(
-        page.getByText('No source in the region is bright enough'),
-    ).toBeVisible();
+    // The icon goes away during the measurement. A pointer that stays there does not open its text again.
+    await expect(async () => {
+        await page.mouse.move(0, 0);
+        await warnings.hover({ timeout: 1000 });
+        await expect(
+            page.getByText('No source in the region is bright enough'),
+        ).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 15_000 });
 });
 
 test('The pixels of the region give the largest value of each day, and the flux density', async ({
@@ -328,6 +332,66 @@ test('The table has all days, also a hidden one, and says how they were measured
             i === REFERENCE ? '1' : '0',
         ]),
     );
+});
+
+test('The settings list the days, where one is hidden, shown on the image and found by its value', async ({
+    page,
+}) => {
+    await openCurve(page);
+    const curve = await measured(page);
+    await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
+    await page.getByTestId('light-curve-times-tab').click();
+    const rows = page.getByTestId('light-curve-times-row');
+    await expect(rows).toHaveCount(EPOCHS.length);
+    await expect(rows.nth(REFERENCE)).toHaveClass(/current/);
+    await expect(rows.nth(REFERENCE)).toContainText(
+        fileOf(EPOCHS[REFERENCE].date),
+    );
+
+    await page.getByRole('button', { name: 'Value' }).click();
+    const byValue = curve.toSorted((a, b) => b.value! - a.value!);
+    for (const [i, { date }] of byValue.entries())
+        await expect(rows.nth(i)).toContainText(date);
+
+    const faintest = byValue.at(-1)!.date;
+    // The box itself is transparent, and the drawn one is over it.
+    await rows
+        .last()
+        .getByRole('checkbox', { name: `Show ${faintest}` })
+        .uncheck({ force: true });
+    // Hiding a day does not go to its image.
+    await expect(rows.nth(2)).toHaveClass(/current/);
+    await rows.last().getByText(faintest).first().click();
+    await expect(rows.last()).toHaveClass(/current/);
+    await expect(page.getByTestId('light-curve-sample')).toContainText(
+        'hidden',
+    );
+    await page.getByRole('button', { name: 'Show 1 hidden' }).click();
+    await expect(page.getByTestId('light-curve-sample')).not.toContainText(
+        'hidden',
+    );
+});
+
+test('The ring for the noise can be changed, and gives other errors for the same values', async ({
+    page,
+}) => {
+    await openCurve(page);
+    const before = await measured(page);
+    await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
+    await page.getByTestId('light-curve-noise-outer').fill('10');
+    await expect(widget(page)).toContainText('noise at 2 to 10 beams');
+    await expect
+        .poll(async () => (await points(page))[0].error)
+        .not.toBe(before[0].error);
+    const after = await measured(page);
+    after.forEach(({ value, error }, i) => {
+        expect(value! / before[i].value!).toBeCloseTo(1, 3);
+        expect(error).toBeGreaterThan(0);
+    });
+    // The ring cannot begin among the pixels of the fit.
+    await page.getByTestId('light-curve-noise-inner').fill('1');
+    await page.getByTestId('light-curve-noise-inner').blur();
+    await expect(page.getByTestId('light-curve-noise-inner')).toHaveValue('2');
 });
 
 test('A workspace restores two curves, the hidden day and the time axis, and measures again', async ({
