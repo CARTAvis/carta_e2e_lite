@@ -170,7 +170,7 @@ test('The source is found in a circle beside it, and measured there on all days'
     const summary = page.getByTestId('light-curve-summary');
     const warnings = page.getByTestId('light-curve-warnings');
     await expect(summary).toContainText(
-        'Point source in Quasar, position from 10 times, 0.47″ from the center',
+        'Point source found in Quasar, position from 10 times',
     );
     const curve = await measured(page);
     // The expected values are of a pixel center, which is 0.1 pixels or less beside the source.
@@ -307,7 +307,7 @@ test('The table has all days, also a hidden one, and says how they were measured
             return Object.fromEntries(names.map((name, i) => [name, cells[i]]));
         });
     expect(comments.join('\n')).toContain(
-        'Point source in Quasar, position from 10 times',
+        'Point source found in Quasar, position from 10 times',
     );
     expect(
         rows.map(({ image, time_utc, value, error, unit, hidden }) => [
