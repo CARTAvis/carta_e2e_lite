@@ -1056,3 +1056,39 @@ test('The Keep switch and the region choice stay valid', async ({ page }) => {
     await expect(control(page, 'region-dropdown')).toHaveValue('-3');
     await expect(control(page, 'generate-button')).toBeEnabled();
 });
+
+for (const shape of ['rectangle', 'point'] as const) {
+    test(`The region stays Image when a ${shape} is drawn`, async ({
+        page,
+    }) => {
+        await open(page);
+        await page.getByTestId(`${shape}-region-shortcut-button`).click();
+        const canvas = page
+            .locator('.region-stage > .konvajs-content > canvas')
+            .first();
+        const box = (await canvas.boundingBox())!;
+        const start = { x: box.width * 0.4, y: box.height * 0.4 };
+        if (shape === 'point') {
+            await canvas.click({ position: start });
+        } else {
+            await canvas.dragTo(canvas, {
+                sourcePosition: start,
+                targetPosition: { x: box.width * 0.6, y: box.height * 0.6 },
+            });
+        }
+        // A new region has a negative ID until the backend replies.
+        await expect
+            .poll(() =>
+                page.evaluate(() =>
+                    (window as any).app.activeFrame.regionSet.regions.map(
+                        (r: any) => r.regionId > 0,
+                    ),
+                ),
+            )
+            .toEqual([false, true]);
+
+        await expect(control(page, 'region-dropdown')).toHaveValue('-1');
+        const [map] = await generate(page, ['0']);
+        expect([map.width, map.height]).toEqual([16, 16]);
+    });
+}
