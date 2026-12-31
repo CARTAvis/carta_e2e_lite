@@ -1,6 +1,6 @@
 # Profilers test plan
 
-**Source:** [`tests/Profilers.spec.ts`](../tests/Profilers.spec.ts) · **Cases:** 38
+**Source:** [`tests/Profilers.spec.ts`](../tests/Profilers.spec.ts) · **Cases:** 41
 
 Spatial and spectral profiles, formatting, smoothing, fitting and viewer connection.
 
@@ -60,6 +60,10 @@ Spatial and spectral profiles, formatting, smoothing, fitting and viewer connect
 | Zoom to the image edge               | Zoom the X profile of `cube.fits` to 12–16 and export a TSV.                                                                                                        | The file has pixels 12 to 15, each 1.5 ([#3318](https://github.com/CARTAvis/carta-frontend/issues/3318)).                                                                                         |
 | Smoothed Mean/RMS in PNG             | Smooth the X profile with Boxcar and export a PNG without and with Mean/RMS.                                                                                        | Only the second file has green pixels. Both object URLs are released ([#3318](https://github.com/CARTAvis/carta-frontend/issues/3318)).                                                           |
 | Filter of the shifted frequency      | Mock lines at 1000 and 2000 MHz and filter Shifted Frequency by `< 1500`. Set the redshift to 1, then switch to velocity.                                           | The table shows 1, 2 and 1 lines without pressing Apply filter again ([#3318](https://github.com/CARTAvis/carta-frontend/issues/3318)).                                                           |
+
+## Fit of a zoomed and smoothed profile
+
+Three cases use the point (8, 8) on `gaussian-emission-line.fits`. Smooth with Binning or Decimation of width 4, or with Hanning, zoom to channels 6 to 25 in the Styling tab, then fit a Gaussian and export the TSV. The zoom starts and ends inside a group of 4 channels, and the groups start at channel 0. Require the expected channels, and for every sample a model and a residual that add up to the sample within 1e-5 K.
 
 ## Run
 
