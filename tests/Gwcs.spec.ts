@@ -65,18 +65,28 @@ test('A Roman file opens with its data, unit, time and coordinates', async ({
     await expect(browser.getByText('ASDF', { exact: true })).toBeVisible();
     // The first array of the file is chosen.
     await expect(browser.locator('.header-list')).toContainText('HDU = data');
-    // The names of FITS come first, also those of the coordinates, and then the metadata of the file.
+    // The header is a tree of the metadata of the file, and has no card that CARTA makes.
     await browser.getByRole('tab', { name: 'Header' }).click();
-    await expect(browser.locator('.header-list')).toContainText('CTYPE1');
-    const names = await browser
-        .locator('.header-list .header-name')
-        .allTextContents();
-    const line = names.indexOf('COMMENT');
-    expect(line).toBeGreaterThan(names.indexOf('CTYPE1'));
-    expect(names.slice(0, line).filter((name) => /[a-z.]/.test(name))).toEqual(
-        [],
+    const list = browser.locator('.header-list');
+    const group = browser.getByTestId('header-group-exposure');
+    await expect(group).toHaveText('exposure (2)');
+    await expect(list).toContainText('telescope = ROMAN');
+    await expect(list).not.toContainText('CTYPE1');
+    await expect(list).not.toContainText('start_time');
+    await group.click();
+    await expect(list).toContainText('start_time = 2027-05-01T12:00:00');
+    await group.click();
+    await expect(list).not.toContainText('start_time');
+    // The search opens the group of the text that it finds.
+    await browser.getByTestId('file-info').hover();
+    await browser
+        .locator('.header-search-button button[aria-haspopup]')
+        .click();
+    await page.locator('.header-search-input input').fill('139.8');
+    await expect(page.locator('.header-search-iter')).toHaveText('1 of 1');
+    await expect(browser.locator('.info-highlight-selected')).toHaveText(
+        '139.8',
     );
-    expect(names.slice(line + 1)).toContain('exposure.start_time');
     await browser.getByRole('button', { name: 'Load', exact: true }).click();
     await expect(browser).toBeHidden();
     await settled(page);
