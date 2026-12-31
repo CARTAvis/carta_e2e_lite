@@ -1327,6 +1327,11 @@ test('A period is found, the curve is folded at it, and a sine is fitted', async
     await expect(sample).not.toContainText('phase 0.975');
     await expect(page.getByTestId('light-curve-fit-not-drawn')).toBeHidden();
 
+    // A line does not repeat, so only what is left of it is drawn.
+    const model = page.getByTestId('light-curve-fit-model');
+    await model.selectOption({ label: 'Line' });
+    await expect(page.getByTestId('light-curve-fit-not-drawn')).toBeVisible();
+
     // Other points take the peaks away.
     await page.getByTestId('light-curve-period-tab').click();
     await expect(peaks).toHaveCount(5);
