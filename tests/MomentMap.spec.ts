@@ -1,7 +1,7 @@
 import { copyFileSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { test, expect } from '../fixtures';
+import { test, expect, type Page } from '../fixtures';
 import {
     activate,
     checkMap,
@@ -1206,3 +1206,124 @@ for (const shape of ['rectangle', 'point'] as const) {
         expect([map.width, map.height]).toEqual([16, 16]);
     });
 }
+
+/**
+ * Waits for the spectral profile of the selected region. The backend refuses a
+ * moment of a region while no data of a region of the image was requested.
+ */
+async function waitForRegionProfile(page: Page, frameIndex: number) {
+    await expect
+        .poll(() =>
+            page.evaluate((index) => {
+                const { app } = window as any;
+                const frame = app.frames[index];
+                const id = frame.regionSet.focusedRegion.regionId;
+                const profiles = app.spectralProfiles.get(
+                    frame.frameInfo.fileId,
+                );
+                return id > 0 && Boolean(profiles?.get(id));
+            }, frameIndex),
+        )
+        .toBe(true);
+}
+
+for (const action of ['matched', 'unmatched'] as const) {
+    test(`The chosen region stays when the image is ${action}`, async ({
+        page,
+    }) => {
+        await open(page);
+        await load(page, 'matching-cube.fits', true);
+        const matching = page.getByTestId('image-list-1-matching-xy');
+        const isMatched = () =>
+            page.evaluate(() =>
+                Boolean((window as any).app.frames[1].spatialReference),
+            );
+        if (action === 'unmatched') {
+            await matching.click();
+            await expect.poll(isMatched).toBe(true);
+        }
+
+        const regionId = await page.evaluate(async () => {
+            const { app } = window as any;
+            app.setActiveImageByIndex(1);
+            const { regionSet } = app.frames[1];
+            // Add another region, so that a wrong choice gives another size
+            await regionSet.addRegionAsync(3, [
+                { x: 8, y: 8 },
+                { x: 10, y: 10 },
+            ]);
+            const region = await regionSet.addRegionAsync(
+                3,
+                [
+                    { x: 8, y: 8 },
+                    { x: 4, y: 4 },
+                ],
+                0,
+                'Chosen',
+            );
+            regionSet.selectSingleRegion(region);
+            return region.regionId as number;
+        });
+        await control(page, 'image-dropdown').selectOption({
+            label: '1: matching-cube.fits',
+        });
+        const region = control(page, 'region-dropdown');
+        await region.selectOption(String(regionId));
+        await waitForRegionProfile(page, 1);
+
+        await matching.click();
+        await expect.poll(isMatched).toBe(action === 'matched');
+        // The copy of the region has a new ID
+        await expect(region).not.toHaveValue(String(regionId));
+        await expect(region.locator('option:checked')).toHaveText('Chosen');
+
+        const [map] = await generate(page, ['0'], 'matching-cube.fits');
+        expect(map.width).toBeLessThanOrEqual(6);
+        expect(map.height).toBeLessThanOrEqual(6);
+    });
+}
+
+test('Generate waits for the ID of a new active region', async ({
+    page,
+    baseURL,
+}) => {
+    let release: (() => void) | undefined;
+    let isHeld = false;
+    await page.routeWebSocket(
+        new RegExp(`localhost:${new URL(baseURL!).port}/`),
+        (ws) => {
+            const server = ws.connectToServer();
+            server.onMessage((message) => {
+                const bytes = Buffer.from(message as Buffer);
+                // SET_REGION_ACK
+                if (isHeld && bytes.readUInt16LE(0) === 22) {
+                    release = () => ws.send(message);
+                } else ws.send(message);
+            });
+        },
+    );
+    await open(page);
+    await control(page, 'region-dropdown').selectOption({ label: 'Active' });
+    await expect(control(page, 'generate-button')).toBeEnabled();
+
+    isHeld = true;
+    await page.getByTestId('rectangle-region-shortcut-button').click();
+    const canvas = page
+        .locator('.region-stage > .konvajs-content > canvas')
+        .first();
+    const box = (await canvas.boundingBox())!;
+    await canvas.dragTo(canvas, {
+        sourcePosition: { x: box.width * 0.4, y: box.height * 0.4 },
+        targetPosition: { x: box.width * 0.6, y: box.height * 0.6 },
+    });
+    await expect.poll(() => Boolean(release)).toBe(true);
+    await expect(control(page, 'generate-button')).toBeDisabled();
+
+    isHeld = false;
+    release!();
+    await waitForRegionProfile(page, 0);
+    await expect(control(page, 'generate-button')).toBeEnabled();
+    const [map] = await generate(page, ['0']);
+    expect(map.width).toBeLessThan(16);
+    expect(map.height).toBeLessThan(16);
+});

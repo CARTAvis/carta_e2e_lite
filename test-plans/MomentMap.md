@@ -1,6 +1,6 @@
 # MomentMap test plan
 
-**Source:** [`tests/MomentMap.spec.ts`](../tests/MomentMap.spec.ts) · **Cases:** 54 (6 expected failures)
+**Source:** [`tests/MomentMap.spec.ts`](../tests/MomentMap.spec.ts) · **Cases:** 57 (6 expected failures)
 
 Moment generator data, controls, lifecycle and failure recovery.
 
@@ -81,6 +81,8 @@ Moment generator data, controls, lifecycle and failure recovery.
 | Pending moment and region edit (2 cases) | Hold the outgoing maximum request on a 4 × 4 rectangle centered at (8, 4) in `cube.fits`. Release after the backend acknowledges the same center or a move to (8, 11). | Both 5 × 5 maps should have center value 20. The unchanged region is a control. [#3173](https://github.com/CARTAvis/carta-frontend/issues/3173) is an expected failure. `RegionHandler.cc:785` reads the current region by ID and gives 27. This simulates delayed processing by controlling delivery order. |
 | Keep switch and deleted region           | Turn on Keep previous moment image(s), then close and open the settings. Choose a region and delete it.                                                                | The switch stays on. The region goes back to Active and Generate is enabled ([#3260](https://github.com/CARTAvis/carta-frontend/issues/3260))                                                                                                                                                                |
 | Image and a new region (2 cases)         | With Region on Image, draw a rectangle or a point, then generate moment 0.                                                                                             | Region stays Image and the map has the size of the image, 16 × 16 ([#3299](https://github.com/CARTAvis/carta-frontend/issues/3299))                                                                                                                                                                          |
+| Chosen region and matching (2 cases)     | Choose a 4 × 4 region of `matching-cube.fits`, match the image to `cube.fits` or unmatch it, then generate moment 0.                                                   | The region stays chosen with its new ID and the map covers only the region ([#3321](https://github.com/CARTAvis/carta-frontend/issues/3321))                                                                                                                                                                 |
+| New active region without an ID          | With Region on Active, draw a rectangle and hold the reply of the backend, then release it and generate.                                                               | Generate is disabled until the reply arrives. The map covers only the region ([#3321](https://github.com/CARTAvis/carta-frontend/issues/3321))                                                                                                                                                               |
 
 ## Run
 
