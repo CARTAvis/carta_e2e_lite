@@ -969,3 +969,175 @@ test('A workspace restores two curves, the hidden day and the time axis, and mea
         await run(`app.apiService.clearWorkspace('${name}')`);
     }
 });
+
+/** Opens the settings of the widget, and fits a model to the curve. */
+async function fitModel(page: Page, label: string) {
+    await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
+    await page.getByTestId('light-curve-fit-tab').click();
+    await page.getByTestId('light-curve-fit-model').selectOption({ label });
+}
+
+test('A line is fitted to the days, drawn with what is left of them, and follows the days that are chosen', async ({
+    page,
+}) => {
+    await openCurve(page);
+    await choosePosition(page, 'Region center');
+    await expect
+        .poll(() => detail(page, 'Position'))
+        .toBe('The center of Quasar');
+    await measured(page);
+    const result = page.getByTestId('light-curve-fit-result');
+    await expect(result).toBeHidden();
+    await fitModel(page, 'Line');
+
+    // The numbers of this test are from the values, the errors and the dates above, with scipy.
+    const rows = page.getByTestId('light-curve-fit-parameter');
+    const values = page.getByTestId('light-curve-fit-value');
+    await expect(values.nth(0)).toHaveValue('1.60');
+    await expect(values.nth(1)).toHaveValue('0.00090');
+    await expect(rows.nth(0)).toContainText('± 0.16');
+    await expect(rows.nth(1)).toContainText('Slope (Jy/d)± 0.00018');
+    await expect(
+        page.getByTestId('light-curve-fit-derived').first(),
+    ).toContainText('Change (% per year)20.6');
+    await expect(page.getByTestId('light-curve-fit-statistics')).toContainText(
+        'for 10 points and 2 parameters: ratio 1.8 × 10⁶',
+    );
+    await expect(page.getByTestId('light-curve-fit-warning')).toContainText(
+        'The model does not follow the points within their errors',
+    );
+    await expect(result).toHaveText(
+        'Line · slope 0.00090 ± 0.00018 Jy/d · χ² ratio 1.8 × 10⁶',
+    );
+
+    // Without a slope, the line is the weighted mean.
+    await values.nth(1).fill('0');
+    await values.nth(1).press('Enter');
+    await rows.nth(1).getByRole('checkbox').check({ force: true });
+    await expect(values.nth(0)).toHaveValue('1.60');
+    await page.getByTestId('light-curve-fit-again').click();
+    await expect(rows.nth(0)).toContainText('± 0.31');
+    await expect(values.nth(1)).toHaveValue('0');
+    await rows.nth(1).getByRole('checkbox').uncheck({ force: true });
+    await page.getByTestId('light-curve-fit-again').click();
+    await expect(values.nth(1)).toHaveValue('0.00090');
+
+    await page.getByTestId('light-curve-times-tab').click();
+    await page
+        .getByTestId('light-curve-times-row')
+        .first()
+        .getByRole('checkbox')
+        .uncheck({ force: true });
+    await expect(result).toHaveText(
+        'Line · slope 0.00091 ± 0.00019 Jy/d · χ² ratio 2.0 × 10⁶',
+    );
+
+    // The label hides the line and the strip below the plot.
+    await page
+        .getByTestId(/floating-settings-\d+-header-close-button$/)
+        .click();
+    const plot = widget(page).locator('.light-curve-plot canvas').first();
+    /** The blue pixels of a part of the plot, from the top: those of the points and the line, without the error bars */
+    const blue = (from: number, to: number) =>
+        plot.evaluate(
+            (canvas: HTMLCanvasElement, [from, to]) => {
+                const { width, height } = canvas;
+                const { data } = canvas
+                    .getContext('2d')!
+                    .getImageData(
+                        0,
+                        from * height,
+                        width,
+                        (to - from) * height,
+                    );
+                let count = 0;
+                for (let i = 0; i < data.length; i += 4)
+                    if (data[i + 3] > 200 && data[i + 2] > data[i] + 60)
+                        count++;
+                return count / (width / canvas.clientWidth) ** 2;
+            },
+            [from, to],
+        );
+    const withModel = await blue(0, 1);
+    await page.getByTestId('light-curve-model').click();
+    await expect.poll(() => blue(0, 1)).toBeLessThan(withModel - 400);
+    await page.getByTestId('light-curve-model').click();
+    await expect.poll(() => blue(0, 1)).toBeCloseTo(withModel, -2);
+
+    // Between the days, the pointer finds the line.
+    const box = (await widget(page)
+        .locator('.light-curve-plot')
+        .boundingBox())!;
+    const sample = page.getByTestId('light-curve-sample');
+    await expect
+        .poll(async () => {
+            for (let y = 10; y < box.height / 2; y += 8) {
+                await page.mouse.move(box.x + 0.27 * box.width, box.y + y);
+                const text = await sample.textContent();
+                if (text?.includes('model')) return text;
+            }
+        })
+        .toMatch(/^201\d-\d\d-\d\d [\d:]+ · model [01]\.\d+ Jy$/);
+});
+
+test('A workspace brings back the model with its fixed value, and fits again', async ({
+    page,
+}) => {
+    const name = `e2e-light-curve-fit-${test.info().workerIndex}-${Date.now()}`;
+    const carta = await openCurve(page);
+    await choosePosition(page, 'Region center');
+    await expect
+        .poll(() => detail(page, 'Position'))
+        .toBe('The center of Quasar');
+    await measured(page);
+    await page
+        .getByTestId('light-curve-region')
+        .selectOption({ label: 'Quasar' });
+    await fitModel(page, 'Polynomial');
+    await page.getByTestId('light-curve-fit-degree').selectOption('3');
+    const values = page.getByTestId('light-curve-fit-value');
+    await expect(values).toHaveCount(4);
+    await values.nth(3).fill('0');
+    await values.nth(3).press('Enter');
+    await page
+        .getByTestId('light-curve-fit-fixed')
+        .nth(3)
+        .check({ force: true });
+    await page.getByTestId('light-curve-fit-again').click();
+    const statistics = page.getByTestId('light-curve-fit-statistics');
+    await expect(statistics).toContainText('10 points and 3 parameters');
+    const table = async () => [
+        await page.getByTestId('light-curve-fit-parameter').allTextContents(),
+        await values.evaluateAll((inputs) =>
+            inputs.map((input) => (input as HTMLInputElement).value),
+        ),
+        await statistics.textContent(),
+    ];
+    const saved = await table();
+    const run = (code: string) =>
+        page.evaluate(
+            (code) =>
+                new Function('app', `return ${code}`)((window as any).app),
+            code,
+        );
+    try {
+        expect(await run(`app.saveWorkspace('${name}')`)).toBe(true);
+        await carta.goto();
+        await run(`app.loadWorkspace('${name}')`);
+        await expect(page.getByTestId('light-curve-model')).toHaveText(
+            /Polynomial/,
+            { timeout: 20_000 },
+        );
+        await measured(page);
+        const settings = page.locator('.light-curve-settings');
+        if (!(await settings.isVisible()))
+            await page
+                .getByTestId(/^light-curve-\d+-header-settings-button$/)
+                .click();
+        await page.getByTestId('light-curve-fit-tab').click();
+        await expect(statistics).toBeVisible();
+        expect(await table()).toEqual(saved);
+    } finally {
+        await run(`app.apiService.clearWorkspace('${name}')`);
+    }
+});
