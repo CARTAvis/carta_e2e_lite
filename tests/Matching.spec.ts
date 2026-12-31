@@ -1877,6 +1877,22 @@ test('Matching keeps regions created at one clock reading and their sampling wid
         [0, 0],
         [1, 7],
     ]);
+
+    await toggleSpatialMatch(page, 1, false);
+    await page.evaluate(() => {
+        const line = (window as any).app.frames[1].regionSet.regions.find(
+            (r: any) => r.regionType === 1,
+        );
+        line.setLineRegionSampleWidth(9);
+    });
+    await toggleSpatialMatch(page, 1, true);
+    expect(
+        await page.evaluate(() =>
+            (window as any).app.frames[0].regionSet.regions
+                .filter((r: any) => r.regionType === 1)
+                .map((r: any) => r.lineRegionSampleWidth),
+        ),
+    ).toEqual([7, 9]);
 });
 
 test('Image export waits for the vectors of a matched image', async ({

@@ -487,6 +487,33 @@ test.describe('Positions Outside the Sky', () => {
         );
         expect(centers).toEqual([7]);
 
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () =>
+                        (window as any).app.frames[0].regionSet.regions[1]
+                            .regionId,
+                ),
+            )
+            .toBeGreaterThan(0);
+        expect(
+            await page.evaluate(() =>
+                (window as any).app.saveWorkspace('hidden-regions'),
+            ),
+        ).toBe(true);
+        expect(
+            await page.evaluate(() =>
+                (window as any).app.loadWorkspace('hidden-regions'),
+            ),
+        ).toBe(true);
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () => !!(window as any).app.frames[1]?.spatialReference,
+                ),
+            )
+            .toBe(true);
+
         await page.evaluate(() => {
             const { app } = window as any;
             return app.setSpatialMatchingEnabled(app.frames[1], false);
