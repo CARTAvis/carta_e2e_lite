@@ -1189,6 +1189,32 @@ test.describe('Per-Plane Beams', () => {
         await carta.closeWidget('spectral-profiler-0-floating-settings');
     });
 
+    test('Jy/beam profile conversion uses the beam of each channel also when one has none', async ({
+        page,
+    }) => {
+        await openProfile(page, 'conv-missing-beam.fits', 16, 16);
+        const units = page.getByTestId(
+            'spectral-profiler-settings-intensity-unit-dropdown',
+        );
+        await units.selectOption('Jy/arcsec^2');
+        // The channel without a beam has no data either.
+        const expected = channels.map((i) =>
+            i === 1 ? null : (1.5 * (i + 1)) / beamArcsec2(beams[i]),
+        );
+        await expect
+            .poll(async () => {
+                const y: number[] = (await profile(page)).y[0];
+                return y.map((value, i) =>
+                    Number.isNaN(value) ? null : value / expected[i]!,
+                );
+            })
+            .toEqual(
+                expected.map((value) =>
+                    value === null ? null : expect.closeTo(1, 5),
+                ),
+            );
+    });
+
     test('Statistics flux density uses the beam of the displayed channel', async ({
         page,
     }) => {

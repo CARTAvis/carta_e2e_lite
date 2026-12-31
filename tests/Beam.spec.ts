@@ -147,3 +147,28 @@ test('The beam turns with a matched image, and that of contours has the directio
     // Both beams at once: other directions would make them look wider and change the result.
     await expectBeam(page, 120);
 });
+
+test('An image that is opened while image coordinates are shown has the beam at its size', async ({
+    page,
+}) => {
+    await open(page, ['plain']);
+    await page.getByTestId('viewer-div').hover();
+    await page.getByTestId('overlay-coordinate-button').click();
+    await page.getByRole('menuitem', { name: 'IMG', exact: true }).click();
+    await page.evaluate(async (folder) => {
+        const { app } = window as any;
+        await app.appendFile(folder, 'beam-turned.fits', '', false, true, true);
+        app.updateActiveImageByFrame(app.frames[1]);
+        app.frames[1].setZoom(8);
+    }, fixtureBrowserPath);
+    // The pixels have 1 arcsec, and the beam has 12 x 5 arcsec.
+    await expect
+        .poll(() =>
+            page.evaluate(() => {
+                const { beamProperties } = (window as any).app.activeFrame;
+                return beamProperties && [beamProperties.x, beamProperties.y];
+            }),
+        )
+        .toEqual([expect.closeTo(12, 3), expect.closeTo(5, 3)]);
+    await expectBeam(page, DIRECTIONS.turned);
+});

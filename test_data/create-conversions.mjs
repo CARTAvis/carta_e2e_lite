@@ -283,66 +283,77 @@ export const perPlaneBeams = [
     [5, 3.5],
     [7, 5],
 ];
-const beamRows = Buffer.alloc(perPlaneBeams.length * 20);
-perPlaneBeams.forEach(([major, minor], channel) => {
-    beamRows.writeFloatBE(major, channel * 20);
-    beamRows.writeFloatBE(minor, channel * 20 + 4);
-    beamRows.writeFloatBE(0, channel * 20 + 8);
-    beamRows.writeInt32BE(channel, channel * 20 + 12);
-    beamRows.writeInt32BE(0, channel * 20 + 16);
-});
-const beamsTable = Buffer.concat([
-    block([
-        card('XTENSION', 'BINTABLE'),
-        card('BITPIX', 8),
-        card('NAXIS', 2),
-        card('NAXIS1', 20),
-        card('NAXIS2', perPlaneBeams.length),
-        card('PCOUNT', 0),
-        card('GCOUNT', 1),
-        card('TFIELDS', 5),
-        card('EXTNAME', 'BEAMS'),
-        card('NCHAN', perPlaneBeams.length),
-        card('NPOL', 1),
-        card('TTYPE1', 'BMAJ'),
-        card('TFORM1', '1E'),
-        card('TUNIT1', 'arcsec'),
-        card('TTYPE2', 'BMIN'),
-        card('TFORM2', '1E'),
-        card('TUNIT2', 'arcsec'),
-        card('TTYPE3', 'BPA'),
-        card('TFORM3', '1E'),
-        card('TUNIT3', 'deg'),
-        card('TTYPE4', 'CHAN'),
-        card('TFORM4', '1J'),
-        card('TTYPE5', 'POL'),
-        card('TFORM5', '1J'),
-    ]),
-    pad(beamRows),
-]);
-image('conv-perplane-beam.fits', {
-    nx: 32,
-    ny: 32,
-    nz: perPlaneBeams.length,
-    header: {
-        ...spatial,
-        CRPIX1: 16,
-        CRPIX2: 16,
-        CDELT1: -1 / 3600,
-        CDELT2: 1 / 3600,
-        CTYPE3: 'VRAD',
-        CUNIT3: 'm/s',
-        CRPIX3: 1,
-        CRVAL3: 0,
-        CDELT3: 10000,
-        RESTFRQ: CO10,
-        SPECSYS: 'LSRK',
-        BUNIT: 'Jy/beam',
-        CASAMBM: true,
-    },
-    value: (x, y, z) => (z + 1) * (1 + y / 32),
-    extra: [beamsTable],
-});
+const beamsTableOf = (beams) => {
+    const beamRows = Buffer.alloc(beams.length * 20);
+    beams.forEach(([major, minor], channel) => {
+        beamRows.writeFloatBE(major, channel * 20);
+        beamRows.writeFloatBE(minor, channel * 20 + 4);
+        beamRows.writeFloatBE(0, channel * 20 + 8);
+        beamRows.writeInt32BE(channel, channel * 20 + 12);
+        beamRows.writeInt32BE(0, channel * 20 + 16);
+    });
+    return Buffer.concat([
+        block([
+            card('XTENSION', 'BINTABLE'),
+            card('BITPIX', 8),
+            card('NAXIS', 2),
+            card('NAXIS1', 20),
+            card('NAXIS2', beams.length),
+            card('PCOUNT', 0),
+            card('GCOUNT', 1),
+            card('TFIELDS', 5),
+            card('EXTNAME', 'BEAMS'),
+            card('NCHAN', beams.length),
+            card('NPOL', 1),
+            card('TTYPE1', 'BMAJ'),
+            card('TFORM1', '1E'),
+            card('TUNIT1', 'arcsec'),
+            card('TTYPE2', 'BMIN'),
+            card('TFORM2', '1E'),
+            card('TUNIT2', 'arcsec'),
+            card('TTYPE3', 'BPA'),
+            card('TFORM3', '1E'),
+            card('TUNIT3', 'deg'),
+            card('TTYPE4', 'CHAN'),
+            card('TFORM4', '1J'),
+            card('TTYPE5', 'POL'),
+            card('TFORM5', '1J'),
+        ]),
+        pad(beamRows),
+    ]);
+};
+const beamCube = (name, beams, value) =>
+    image(name, {
+        nx: 32,
+        ny: 32,
+        nz: beams.length,
+        header: {
+            ...spatial,
+            CRPIX1: 16,
+            CRPIX2: 16,
+            CDELT1: -1 / 3600,
+            CDELT2: 1 / 3600,
+            CTYPE3: 'VRAD',
+            CUNIT3: 'm/s',
+            CRPIX3: 1,
+            CRVAL3: 0,
+            CDELT3: 10000,
+            RESTFRQ: CO10,
+            SPECSYS: 'LSRK',
+            BUNIT: 'Jy/beam',
+            CASAMBM: true,
+        },
+        value,
+        extra: [beamsTableOf(beams)],
+    });
+const beamCubeValue = (x, y, z) => (z + 1) * (1 + y / 32);
+beamCube('conv-perplane-beam.fits', perPlaneBeams, beamCubeValue);
+// The same without data and without a beam in channel 1, as CASA writes a channel that has no visibilities
+beamCube(
+    'conv-missing-beam.fits',
+    perPlaneBeams.map((beam, channel) => (channel === 1 ? [0, 0] : beam)),
+    (x, y, z) => (z === 1 ? NaN : beamCubeValue(x, y, z)),
+);
 
 // ---------------------------------------------------------------------------
 // Time series: three epochs at 16:00:00 UTC on 2026-01-01, -02 and -03, each
