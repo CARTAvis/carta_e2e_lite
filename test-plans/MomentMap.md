@@ -1,6 +1,6 @@
 # MomentMap test plan
 
-**Source:** [`tests/MomentMap.spec.ts`](../tests/MomentMap.spec.ts) · **Cases:** 52 (6 expected failures)
+**Source:** [`tests/MomentMap.spec.ts`](../tests/MomentMap.spec.ts) · **Cases:** 54 (6 expected failures)
 
 Moment generator data, controls, lifecycle and failure recovery.
 
@@ -80,6 +80,7 @@ Moment generator data, controls, lifecycle and failure recovery.
 | Native and converted masks (2 cases)     | Generate a mean on `conv-mask.fits` with 1.5–3.5 Jy/beam or 30–80 K. The 100, 200 and 300 GHz planes contain 1, 2 and 3 Jy/beam in a one-arcsecond circular beam.      | Both masks should average the last two samples to 2.5 Jy/beam. The native case is a control. [#3219](https://github.com/CARTAvis/carta-frontend/issues/3219) is an expected failure. `SpectralProfileWidgetStore.ts:443` uses the middle conversion for all channels and gives 1.5.                          |
 | Pending moment and region edit (2 cases) | Hold the outgoing maximum request on a 4 × 4 rectangle centered at (8, 4) in `cube.fits`. Release after the backend acknowledges the same center or a move to (8, 11). | Both 5 × 5 maps should have center value 20. The unchanged region is a control. [#3173](https://github.com/CARTAvis/carta-frontend/issues/3173) is an expected failure. `RegionHandler.cc:785` reads the current region by ID and gives 27. This simulates delayed processing by controlling delivery order. |
 | Keep switch and deleted region           | Turn on Keep previous moment image(s), then close and open the settings. Choose a region and delete it.                                                                | The switch stays on. The region goes back to Active and Generate is enabled ([#3260](https://github.com/CARTAvis/carta-frontend/issues/3260))                                                                                                                                                                |
+| Image and a new region (2 cases)         | With Region on Image, draw a rectangle or a point, then generate moment 0.                                                                                             | Region stays Image and the map has the size of the image, 16 × 16 ([#3299](https://github.com/CARTAvis/carta-frontend/issues/3299))                                                                                                                                                                          |
 
 ## Run
 
