@@ -144,6 +144,16 @@ test('The Image List shows the part of a long name that differs from the others'
             .poll(async () => (await cell.textContent())!.length)
             .toBeGreaterThan(before.length);
         await expect(cell).toContainText('band3');
+
+        // The closed lists of the images show the same parts. The open list has the whole names.
+        const dialog = await openDialog(page, 'contour-dialog');
+        const select = dialog.getByTestId('contour-data-source-dropdown');
+        for (const [i, band] of bands.entries()) {
+            await select.selectOption({ label: `${i}: ${names[i]}` });
+            await expect(
+                select.locator('xpath=../..').locator('.image-select-text'),
+            ).toHaveText(new RegExp(`^${i}.*…${band}…`));
+        }
     } finally {
         rmSync(folder, { recursive: true, force: true });
     }
