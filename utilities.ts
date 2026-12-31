@@ -343,13 +343,10 @@ export async function generate(
 }
 
 export async function activate(page: Page, name: string) {
+    // The list can shorten the name that it shows. The title is the whole name.
     const cell = page
         .locator('[data-testid^="image-list-"][data-testid$="-image-name"]')
-        .filter({
-            hasText: new RegExp(
-                `^${name.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}$`,
-            ),
-        });
+        .getByTitle(name, { exact: true });
     // A click is lost when the table draws its rows again at that moment.
     await expect(async () => {
         await cell.click({ force: true });

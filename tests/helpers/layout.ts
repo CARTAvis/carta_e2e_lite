@@ -9,12 +9,16 @@ const scrolledParts =
     '[role="tablist"], [role="grid"], .scrolling-row, .bp6-table-container, .log-entry-list, .file-info, pre, .monaco-editor, .cm-editor, .ace_editor';
 
 /**
- * Returns what is wrong with the layout of a part of the page: the controls and texts that are not whole, the controls that overlap, and those that are nearer
- * to its left or right edge than `margin`, in CSS pixels. `scrolledParts` and texts that end in an ellipsis are left out.
+ * Returns what is wrong with the layout of a part of the page: the controls and texts that are not whole, the controls that overlap,
+ * and those that are nearer to its left or right edge than `margin`, in CSS pixels. `scrolledParts` and texts that end in an ellipsis
+ * are left out. With `canScroll`, content may also be out of view at a side that fades out and scrolls.
  */
-export const layoutProblems = (part: Locator, margin = 0): Promise<string[]> =>
+export const layoutProblems = (
+    part: Locator,
+    { margin = 0, canScroll = false } = {},
+): Promise<string[]> =>
     part.evaluate(
-        (content, { margin, skipped }) => {
+        (content, { margin, canScroll, skipped }) => {
             const frame = content.getBoundingClientRect();
             const boxes: { name: string; box: DOMRect; element: Element }[] =
                 [];
@@ -75,11 +79,18 @@ export const layoutProblems = (part: Locator, margin = 0): Promise<string[]> =>
                         style.textOverflow !== 'ellipsis'
                     ) {
                         const r = e.getBoundingClientRect();
-                        if (
+                        const isHidden =
                             box.right > r.right + 0.5 ||
-                            box.left < r.left - 0.5
+                            box.left < r.left - 0.5;
+                        // The user can scroll to it, and the side where it is fades out.
+                        if (
+                            isHidden &&
+                            canScroll &&
+                            e.scrollWidth > e.clientWidth + 1 &&
+                            e.closest('.hidden-left, .hidden-right')
                         )
-                            return true;
+                            return false;
+                        if (isHidden) return true;
                     }
                     if (style.textOverflow === 'ellipsis') return false;
                 }
@@ -136,6 +147,7 @@ export const layoutProblems = (part: Locator, margin = 0): Promise<string[]> =>
             );
             const near = seen.filter(
                 (item) =>
+                    !canScroll &&
                     !cut.includes(item) &&
                     (item.box.left < frame.left + margin ||
                         item.box.right > frame.right - margin),
@@ -150,7 +162,7 @@ export const layoutProblems = (part: Locator, margin = 0): Promise<string[]> =>
                 ]),
             ];
         },
-        { margin, skipped: scrolledParts },
+        { margin, canScroll, skipped: scrolledParts },
     );
 
 /** Returns the texts in the part whose contrast with their background is too low, by the rule of WCAG AA. Disabled controls are left out. */

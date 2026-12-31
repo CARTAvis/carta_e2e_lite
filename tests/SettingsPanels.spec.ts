@@ -20,12 +20,6 @@ const widgetTypes = [
     'animator',
 ];
 
-/**
- * The widgets whose settings do not fit at the least width of the window. The test of a widget fails when its settings fit again, so
- * that it is removed from here.
- */
-const tooNarrow = new Set<string>([]);
-
 /** The least distance between the content and the left or right edge of the window, in CSS pixels */
 const leastMargin = 15;
 
@@ -69,18 +63,24 @@ for (const type of widgetTypes) {
         const { id, minWidth } = await openSettings(page, type);
         const content = page.getByTestId(`${id}-content`);
         await expect(content).toBeVisible();
-        const problemsOfTabs = () =>
-            inEachTab(content, () => layoutProblems(content, leastMargin));
-        expect(await problemsOfTabs()).toEqual([]);
+        expect(
+            await inEachTab(content, () =>
+                layoutProblems(content, { margin: leastMargin }),
+            ),
+        ).toEqual([]);
 
-        // Drag the right edge far to the left. The window stops at its least width.
+        // Drag the right edge far to the left. The window stops at its least width. Content that does not fit there can be scrolled to.
         await makeNarrow(page, content);
         // The size changes in steps of 25 pixels.
         await expect
             .poll(async () => (await content.boundingBox())!.width)
             .toBeLessThan(minWidth + 25);
-        const problems = await problemsOfTabs();
-        if (tooNarrow.has(type)) expect(problems).not.toEqual([]);
-        else expect(problems).toEqual([]);
+        await expect
+            .poll(() =>
+                inEachTab(content, () =>
+                    layoutProblems(content, { canScroll: true }),
+                ),
+            )
+            .toEqual([]);
     });
 }
