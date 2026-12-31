@@ -108,7 +108,9 @@ async function choosePosition(
     const position = page.getByTestId('light-curve-position');
     await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
     await position.selectOption({ label });
-    // The settings can cover the widget.
+    // The settings can cover the widget. The tooltip of their button goes away first, because it can cover the button to close them.
+    await position.hover();
+    await expect(page.getByRole('tooltip')).toBeHidden();
     await page
         .getByTestId(/floating-settings-\d+-header-close-button$/)
         .click();
@@ -452,6 +454,45 @@ test('A nearby source is fitted too, and the pixels of a nearby region are left 
     await expect.poll(async () => (await range())[0]).toBeGreaterThan(0.5);
 });
 
+test('The table of the times scrolls to the sides with its header, and shows long values in full', async ({
+    page,
+}) => {
+    await openCurve(page);
+    await measured(page);
+    await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
+    const panel = page.locator('.light-curve-settings');
+    const styling = page.getByRole('tab', { name: 'Styling' });
+    await page.getByTestId('light-curve-times-tab').click();
+    const row = page.getByTestId('light-curve-times-row').first();
+    const value = row.getByText('0.9607 ± 0.0015');
+    // The value and its error end before the next column.
+    const textEnd = await value.evaluate((cell) => {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        return range.getBoundingClientRect().right;
+    });
+    const signal = row.getByText('623.8');
+    expect(textEnd).toBeLessThanOrEqual((await signal.boundingBox())!.x);
+
+    const left = async (name: string) =>
+        (await panel
+            .locator('.light-curve-times-header')
+            .getByText(name, { exact: true })
+            .boundingBox())!.x;
+    const file = row.getByText(fileOf(EPOCHS[0].date));
+    const tab = await styling.boundingBox();
+    const before = await left('Image');
+    await value.hover();
+    await page.mouse.wheel(1000, 0);
+    await expect.poll(() => left('Image')).toBeLessThan(before);
+    // The end of the name is in the panel now, and the header is above its column.
+    const box = (await file.boundingBox())!;
+    const area = (await panel.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(area.x + area.width);
+    expect(Math.abs((await left('Image')) - box.x)).toBeLessThan(1.5);
+    expect(await styling.boundingBox()).toEqual(tab);
+});
+
 test('The calibration error of all images, or of one, makes the error bars longer', async ({
     page,
 }) => {
@@ -499,16 +540,27 @@ test('The times are written in a time zone, another scale, or relative to a day 
     await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
     await page.getByTestId('light-curve-time-axis-tab').click();
 
+    // Automatic times are in UTC. A time zone is for ISO 8601.
+    const format = page.getByTestId('light-curve-time-format');
+    await expect(format).toHaveValue('auto');
+    await format.selectOption({ label: 'ISO 8601' });
     await page.getByTestId('light-curve-time-zone').selectOption('iana');
     const zone = page.getByTestId('light-curve-iana-time-zone');
     await zone.fill('Asia/Taipei');
     await zone.press('Enter');
-    await expect(sample).toContainText('2022-01-07 11:09:58');
+    await expect(sample).toContainText('2022-01-07T11:09:58+08:00');
     expect(await timeLabel()).toBe('Time (Asia/Taipei)');
+    // Two of the days are in 2022, so they are the same with years only.
+    const precision = page.getByTestId('light-curve-iso-time-precision');
+    const warning = page.getByText('Some times are written in the same way');
+    await expect(warning).toBeHidden();
+    await precision.selectOption({ label: 'Years' });
+    await expect(sample).toHaveText(/^2022 · /);
+    await expect(warning).toBeVisible();
+    await precision.selectOption({ label: 'Automatic' });
 
     // From astropy: Time('2022-01-07T03:09:58.56').utc.mjd is 59586.131928, and TT is 69.184 s later.
-    const format = page.getByTestId('light-curve-time-format');
-    await format.selectOption({ label: 'MJD' });
+    await format.selectOption({ label: 'Modified Julian Date (MJD)' });
     await expect(sample).toContainText('59586.13193');
     await page.getByTestId('light-curve-time-scale').selectOption('TT');
     await expect(sample).toContainText('59586.13273');
@@ -565,6 +617,7 @@ test('A workspace restores two curves, the hidden day and the time axis, and mea
                     store.curves.indexOf(store.selectedCurve),
                     store.hiddenKeys.size,
                     store.timeFormat,
+                    store.numericTimePrecision,
                 ]
             );
         });
@@ -573,6 +626,7 @@ test('A workspace restores two curves, the hidden day and the time axis, and mea
             window as any
         ).app.widgetsStore.lightCurveWidgets.values();
         store.setTimeFormat('mjd');
+        store.setNumericTimePrecision(3);
     });
     const saved = await state();
     expect(saved).toEqual([
@@ -581,6 +635,7 @@ test('A workspace restores two curves, the hidden day and the time axis, and mea
         1,
         1,
         'mjd',
+        3,
     ]);
     const run = (code: string) =>
         page.evaluate(
@@ -589,6 +644,14 @@ test('A workspace restores two curves, the hidden day and the time axis, and mea
             code,
         );
     try {
+        // The server checks each format before it saves the workspace.
+        await run(
+            `app.widgetsStore.lightCurveWidgets.values().next().value.setTimeFormat('auto')`,
+        );
+        expect(await run(`app.saveWorkspace('${name}')`)).toBe(true);
+        await run(
+            `app.widgetsStore.lightCurveWidgets.values().next().value.setTimeFormat('mjd')`,
+        );
         expect(await run(`app.saveWorkspace('${name}')`)).toBe(true);
         await carta.goto();
         await run(`app.loadWorkspace('${name}')`);
