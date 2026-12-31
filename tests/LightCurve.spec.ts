@@ -1244,3 +1244,150 @@ test('A power law starts at a time of the user, is compared with others, and com
         await run(`app.apiService.clearWorkspace('${name}')`);
     }
 });
+
+/** Opens the curve at the center of the region, with its settings beside it. */
+async function openPeriods(page: Page) {
+    const carta = await openCurve(page);
+    await choosePosition(page, 'Region center');
+    await expect
+        .poll(() => detail(page, 'Position'))
+        .toBe('The center of Quasar');
+    await measured(page);
+    await page
+        .getByTestId('light-curve-region')
+        .selectOption({ label: 'Quasar' });
+    await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
+    await page.getByTestId('light-curve-period-tab').click();
+    return carta;
+}
+
+async function enter(page: Page, testId: string, value: string) {
+    const input = page.getByTestId(testId);
+    await input.fill(value);
+    await input.press('Enter');
+}
+
+test('A period is found, the curve is folded at it, and a sine is fitted', async ({
+    page,
+}) => {
+    await openPeriods(page);
+    const find = page.getByTestId('light-curve-period-find');
+    const peaks = page.getByTestId('light-curve-period-peak');
+    const chosen = page.getByTestId('light-curve-period-chosen');
+    const sample = page.getByTestId('light-curve-sample');
+    await expect(page.getByTestId('light-curve-period-hint')).toContainText(
+        'to 3445 d',
+    );
+    // Nothing is searched before the user asks for it.
+    await expect(find).toBeEnabled();
+    await expect(peaks).toHaveCount(0);
+
+    await enter(page, 'light-curve-period-shortest', '300');
+    await enter(page, 'light-curve-period-longest', '2000');
+    await find.click();
+    // The numbers of this test are from the values, the errors and the dates above, with astropy and scipy.
+    await expect(peaks.first()).toHaveText('16090.85Highest peak');
+    await expect(peaks.nth(1)).toContainText('23150.85Half the period');
+    await expect(peaks.nth(2)).toContainText('310650.65Near twice the period');
+    await expect(page.getByTestId('light-curve-period-statistics')).toHaveText(
+        /^Highest peak: false alarm probability below .* · 50 periods tried$/,
+    );
+    await expect(chosen).toHaveValue('609');
+
+    // The first time is phase 0, and the day of the image has the phase of its cycle.
+    await page.getByTestId('light-curve-period-fold').click();
+    await expect(sample).toContainText('2022-01-07');
+    await expect(sample).toContainText('phase 0.975');
+    await expect(widget(page).locator('.light-curve-plot')).toBeVisible();
+    // The folded curve follows the chosen period.
+    await page.getByTestId('light-curve-period-double').click();
+    await expect(chosen).toHaveValue(/^1217/);
+    await expect(sample).toContainText('phase 0.988');
+    await peaks.first().click();
+    await expect(sample).toContainText('phase 0.975');
+
+    await page.getByTestId('light-curve-period-sine').click();
+    const values = page.getByTestId('light-curve-fit-value');
+    const rows = page.getByTestId('light-curve-fit-parameter');
+    await expect(values).toHaveCount(2);
+    await expect(values.nth(0)).toHaveValue('2.06');
+    await expect(values.nth(1)).toHaveValue('609');
+    await expect(rows.nth(0)).toContainText('± 0.21');
+    await expect(rows.nth(1)).toContainText('± 13');
+    await expect(
+        page.getByTestId('light-curve-fit-derived').filter({
+            hasText: 'Amplitude of term 1',
+        }),
+    ).toContainText('1.46');
+    // The maximum becomes phase 0, and the button for it goes away.
+    const fold = page.getByTestId('light-curve-fit-fold');
+    await fold.click();
+    await expect(fold).toBeHidden();
+    await expect(sample).toContainText(/phase 0\.\d{3}/);
+    await expect(sample).not.toContainText('phase 0.975');
+    await expect(page.getByTestId('light-curve-fit-not-drawn')).toBeHidden();
+
+    // Other points take the peaks away.
+    await page.getByTestId('light-curve-period-tab').click();
+    await expect(peaks).toHaveCount(5);
+    await page.evaluate(() => {
+        const { app } = window as any;
+        const [store] = app.widgetsStore.lightCurveWidgets.values();
+        store.toggleHidden(store.selectedCurve.samples[3]);
+    });
+    await expect(peaks).toHaveCount(0);
+    await expect(find).toBeEnabled();
+});
+
+test('A workspace brings back the phases, and the range of the search for periods', async ({
+    page,
+}) => {
+    const name = `e2e-light-curve-period-${test.info().workerIndex}-${Date.now()}`;
+    const carta = await openPeriods(page);
+    await enter(page, 'light-curve-period-shortest', '300');
+    await enter(page, 'light-curve-period-chosen', '700');
+    await page.getByTestId('light-curve-period-fold').click();
+    await page.getByTestId('light-curve-time-axis-tab').click();
+    await page.getByTestId('light-curve-fold-unit').selectOption('hour');
+    await expect(page.getByTestId('light-curve-fold-period')).toHaveValue(
+        '16800',
+    );
+    await enter(page, 'light-curve-fold-epoch', '2022-01-07');
+    await page.getByTestId('light-curve-fold-cycles').selectOption('1');
+    const sample = page.getByTestId('light-curve-sample');
+    await expect(sample).toContainText('phase 0.000');
+    const run = (code: string) =>
+        page.evaluate(
+            (code) =>
+                new Function('app', `return ${code}`)((window as any).app),
+            code,
+        );
+    try {
+        expect(await run(`app.saveWorkspace('${name}')`)).toBe(true);
+        await carta.goto();
+        await run(`app.loadWorkspace('${name}')`);
+        await expect(sample).toContainText('phase 0.000', { timeout: 20_000 });
+        await measured(page);
+        const settings = page.locator('.light-curve-settings');
+        if (!(await settings.isVisible()))
+            await page
+                .getByTestId(/^light-curve-\d+-header-settings-button$/)
+                .click();
+        await page.getByTestId('light-curve-time-axis-tab').click();
+        await expect(page.getByTestId('light-curve-fold-period')).toHaveValue(
+            '16800',
+        );
+        await expect(page.getByTestId('light-curve-fold-cycles')).toHaveValue(
+            '1',
+        );
+        await page.getByTestId('light-curve-period-tab').click();
+        await expect(
+            page.getByTestId('light-curve-period-shortest'),
+        ).toHaveValue('300');
+        await expect(page.getByTestId('light-curve-period-chosen')).toHaveValue(
+            '700',
+        );
+    } finally {
+        await run(`app.apiService.clearWorkspace('${name}')`);
+    }
+});
