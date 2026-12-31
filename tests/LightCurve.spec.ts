@@ -755,6 +755,24 @@ test('A keyword of the header divides the curve into bands, which their labels h
     await keyword.press('Enter');
     await expect(keyword).toHaveValue('INSTRUME');
     await expect(bands).toHaveText(['ALMA', 'No INSTRUME']);
+
+    // A keyword that differs in each image gives many labels. They scroll, and the plot keeps its place.
+    await keyword.fill('DATE-OBS');
+    await keyword.press('Enter');
+    await expect(bands).toHaveCount(EPOCHS.length);
+    const heightOf = async (part: string) =>
+        (await widget(page).locator(part).boundingBox())!.height;
+    expect(await heightOf('.light-curve-plot')).toBeGreaterThan(
+        (await widget(page).boundingBox())!.height * 0.4,
+    );
+    expect(await heightOf('.light-curve-list')).toBeLessThan(
+        await widget(page)
+            .locator('.light-curve-list')
+            .evaluate((list) => list.scrollHeight),
+    );
+    await keyword.fill('INSTRUME');
+    await keyword.press('Enter');
+    await expect(bands).toHaveCount(2);
     await mode.hover();
     await page
         .getByTestId(/floating-settings-\d+-header-close-button$/)
