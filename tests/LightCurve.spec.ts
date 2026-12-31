@@ -1306,7 +1306,7 @@ test('A period is found, the curve is folded at it, and a sine is fitted', async
     await peaks.first().click();
     await expect(sample).toContainText('phase 0.975');
 
-    await page.getByTestId('light-curve-period-sine').click();
+    await page.getByTestId('light-curve-period-fit').click();
     const values = page.getByTestId('light-curve-fit-value');
     const rows = page.getByTestId('light-curve-fit-parameter');
     await expect(values).toHaveCount(2);
@@ -1344,11 +1344,66 @@ test('A period is found, the curve is folded at it, and a sine is fitted', async
     await expect(find).toBeEnabled();
 });
 
+test('Dips are found with a box, and a transit is fitted to them', async ({
+    page,
+}) => {
+    await openPeriods(page);
+    const peaks = page.getByTestId('light-curve-period-peak');
+    const statistics = page.getByTestId('light-curve-period-statistics');
+    const warnings = page.getByTestId('light-curve-period-warning');
+    const method = page.getByTestId('light-curve-period-method');
+    const fit = page.getByTestId('light-curve-period-fit');
+    const terms = page.getByTestId('light-curve-period-terms');
+    await enter(page, 'light-curve-period-shortest', '700');
+    await enter(page, 'light-curve-period-longest', '1700');
+    await expect(terms).toBeVisible();
+    await expect(fit).toHaveText('Fit a sine');
+    await page.getByTestId('light-curve-period-find').click();
+    await expect(statistics).toContainText('false alarm probability');
+
+    // Another method searches again by itself.
+    await method.selectOption({ label: 'Box (transits, eclipses)' });
+    await expect(statistics).toHaveText(
+        /^Highest peak: depth [\d.]+ Jy · length \d+ d · signal [\d.]+ · \d+ periods tried$/,
+    );
+    await expect(terms).toBeHidden();
+    await expect(page.locator('.light-curve-settings')).toContainText(
+        'Eclipsing binaries often show at half their period.',
+    );
+    await expect(fit).toHaveText('Fit a transit');
+    await expect(peaks.first()).toContainText('Highest peak');
+    const period = Number(
+        await page.getByTestId('light-curve-period-chosen').inputValue(),
+    );
+    await fit.click();
+    await expect(page.getByTestId('light-curve-fit-model')).toHaveValue(
+        'transit',
+    );
+    const values = page.getByTestId('light-curve-fit-value');
+    await expect(values).toHaveCount(6);
+    // The period stays near that of the search.
+    await expect
+        .poll(async () => Number(await values.nth(5).inputValue()) / period)
+        .toBeCloseTo(1, 1);
+    await expect(
+        page.getByTestId('light-curve-fit-derived').first(),
+    ).toContainText('Relative depth');
+
+    // This method needs more times than the curve has.
+    await page.getByTestId('light-curve-period-tab').click();
+    await method.selectOption({ label: 'Phase dispersion' });
+    await expect(warnings).toHaveText(
+        'The search needs at least 20 times. The curve has 10.',
+    );
+    await expect(peaks).toHaveCount(0);
+});
+
 test('A workspace brings back the phases, and the range of the search for periods', async ({
     page,
 }) => {
     const name = `e2e-light-curve-period-${test.info().workerIndex}-${Date.now()}`;
     const carta = await openPeriods(page);
+    await page.getByTestId('light-curve-period-method').selectOption('box');
     await enter(page, 'light-curve-period-shortest', '300');
     await enter(page, 'light-curve-period-chosen', '700');
     await page.getByTestId('light-curve-period-fold').click();
@@ -1389,6 +1444,9 @@ test('A workspace brings back the phases, and the range of the search for period
         await expect(
             page.getByTestId('light-curve-period-shortest'),
         ).toHaveValue('300');
+        await expect(page.getByTestId('light-curve-period-method')).toHaveValue(
+            'box',
+        );
         await expect(page.getByTestId('light-curve-period-chosen')).toHaveValue(
             '700',
         );
