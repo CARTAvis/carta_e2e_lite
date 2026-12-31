@@ -1,6 +1,6 @@
 # Stokes test plan
 
-**Source:** [`tests/Stokes.spec.ts`](../tests/Stokes.spec.ts) · **Cases:** 11
+**Source:** [`tests/Stokes.spec.ts`](../tests/Stokes.spec.ts) · **Cases:** 12
 
 Stokes cube assembly and analysis widget controls.
 
@@ -53,3 +53,7 @@ On macOS, set `CARTA_TEST_ELECTRON` to the absolute path of `Electron.app/Conten
 ## Fractional scatter with missing intensity (two cases)
 
 At (8, 8) of `stokes-gaps.fits`, channel 1 has zero I and channel 3 has NaN I. Both fractional Q and U should have gaps at these positions. The zero divisor currently produces two infinities. The separate interaction test checks the original channel indices, selects the (250%, 250%) point at channel 2 and verifies all five absolute Q and U pairs after disabling fractional mode.
+
+## Late file information (#3318)
+
+Select stokes.I, Q, U and V, hold the FILE_INFO_RESPONSE of `stokes.U.fits` and choose Load as hypercube. Load stays disabled until the reply comes. The files then load in the order of the selection, because the backend refuses the order I, Q, V, U. See [#3318](https://github.com/CARTAvis/carta-frontend/issues/3318).

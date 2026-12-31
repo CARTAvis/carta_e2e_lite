@@ -1104,3 +1104,55 @@ test('Fractional scatter retains channel indices across zero and blank intensity
     await fractional.uncheck({ force: true });
     await expect.poll(points).toEqual(absolute);
 });
+
+test('Load as hypercube waits for the information of every file', async ({
+    page,
+    baseURL,
+}) => {
+    // Hold the information of stokes.U.fits after the files are selected.
+    const FILE_INFO_RESPONSE = 20;
+    const held: Array<() => void> = [];
+    let hold = false;
+    await page.routeWebSocket(
+        new RegExp('localhost:' + new URL(baseURL!).port + '/'),
+        (ws) => {
+            const server = ws.connectToServer();
+            server.onMessage((message) => {
+                const data = Buffer.from(message);
+                if (
+                    hold &&
+                    data.readUInt16LE(0) === FILE_INFO_RESPONSE &&
+                    data.includes('stokes.U.fits')
+                )
+                    held.push(() => ws.send(message));
+                else ws.send(message);
+            });
+        },
+    );
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await selectStokesFiles(page);
+    hold = true;
+    await page.getByRole('button', { name: 'Load as hypercube' }).click();
+    const dialog = page.getByTestId('stokes-dialog');
+    for (const name of ['stokes.I.fits', 'stokes.Q.fits', 'stokes.V.fits'])
+        await expect(dialog.getByText(name)).toBeVisible();
+    await expect.poll(() => held.length).toBe(1);
+    const load = dialog.getByTestId('load-hypercube-button');
+    await expect(load).toBeDisabled();
+
+    hold = false;
+    held.forEach((send) => send());
+    await expect(load).toBeEnabled();
+    await load.click();
+    await expect(dialog).toBeHidden();
+    await expect
+        .poll(() =>
+            page.evaluate(() =>
+                (window as any).app.activeFrame?.polarizationInfo
+                    ?.slice(0, 4)
+                    .join(','),
+            ),
+        )
+        .toBe('Stokes I,Stokes Q,Stokes U,Stokes V');
+});
