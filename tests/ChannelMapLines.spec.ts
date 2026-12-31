@@ -466,7 +466,7 @@ test('A workspace whose image has fewer channels now shows the nearest ones, and
                 startChannel: 20,
                 channelStep: 9,
             });
-            await apiService.setWorkspace(name, workspace);
+            await apiService.setWorkspace(name, workspace, true);
         }, name);
         await carta.goto();
         await app(page, `app.loadWorkspace('${name}')`);
