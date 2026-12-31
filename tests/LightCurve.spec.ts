@@ -1245,6 +1245,67 @@ test('A power law starts at a time of the user, is compared with others, and com
     }
 });
 
+test('A power law of all bands together has a spectral index, also with one day in a band', async ({
+    page,
+}) => {
+    await openCurve(page);
+    await choosePosition(page, 'Region center');
+    await expect
+        .poll(() => detail(page, 'Position'))
+        .toBe('The center of Quasar');
+    await measured(page);
+    await page
+        .getByTestId('light-curve-region')
+        .selectOption({ label: 'Quasar' });
+    await fitModel(page, 'Power law');
+    const start = page.getByTestId('light-curve-fit-start');
+    await start.fill('2015-05-01');
+    await start.press('Enter');
+    const statistics = page.getByTestId('light-curve-fit-statistics');
+    const together = page.getByTestId('light-curve-fit-bands');
+    await expect(statistics).toContainText('10 points and 2 parameters');
+    await expect(together).toHaveCount(0);
+
+    // The keyword is not in the image of one day, which is a band of its own.
+    await page.getByTestId('light-curve-plot-tab').click();
+    await page
+        .getByTestId('light-curve-band-mode')
+        .selectOption({ label: 'Header keyword' });
+    await enter(page, 'light-curve-band-keyword', 'INSTRUME');
+    await page.getByTestId('light-curve-fit-tab').click();
+    await expect(statistics).toContainText('9 points and 2 parameters');
+    await together.selectOption({ label: 'All bands together' });
+    await expect(statistics).toContainText(
+        '10 points and 3 parameters of all bands',
+    );
+    // The numbers are from the values, the errors, the dates and the frequencies of the images, with scipy.
+    const values = page.getByTestId('light-curve-fit-value');
+    const rows = page.getByTestId('light-curve-fit-parameter');
+    await expect(values).toHaveCount(4);
+    await expect(values.nth(1)).toHaveValue('4.1');
+    await expect(values.nth(2)).toHaveValue('0.80');
+    await expect(rows.nth(2)).toContainText('± 0.19');
+    await expect(rows.nth(3)).toContainText('Spectral index');
+    await expect(values.nth(3)).toHaveValue('-1.3');
+    await expect(rows.nth(3)).toContainText('± 1.4');
+
+    // The band with one day shows the same numbers.
+    const band = page.getByTestId('light-curve-fit-band');
+    await band.selectOption({ label: 'No INSTRUME' });
+    await expect(values.nth(3)).toHaveValue('-1.3');
+    // Bands with the same width have a brightness of their own, and one day is too few for that.
+    await page
+        .getByTestId('light-curve-fit-model')
+        .selectOption({ label: 'Exponential' });
+    await expect(page.getByTestId('light-curve-fit-warning')).toHaveText(
+        'This model needs at least 2 times. The curve has 1.',
+    );
+    await together.selectOption({ label: 'Each band alone' });
+    await expect(page.getByTestId('light-curve-fit-warning')).toHaveText(
+        'This model needs at least 5 times. The curve has 1.',
+    );
+});
+
 /** Opens the curve at the center of the region, with its settings beside it. */
 async function openPeriods(page: Page) {
     const carta = await openCurve(page);
