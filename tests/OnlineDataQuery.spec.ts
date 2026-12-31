@@ -1,6 +1,10 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { expect, test } from '../fixtures';
 import {
     fixtureBrowserPath,
+    fixtureFolder,
     getFrames,
     pixel,
     renderedPixelRgb,
@@ -605,6 +609,251 @@ test('Draws only the online sources a filter keeps when they are not adjacent ro
         body: await page.getByTestId('viewer-div').screenshot(),
         contentType: 'image/png',
     });
+});
+
+test('Exports an online catalog to a VOTable that opens as the same catalog without a query', async ({
+    page,
+}, testInfo) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    const fileBrowser = page.locator('.file-browser-dialog');
+    const openDirectory = async (directory: string) => {
+        await fileBrowser.locator('.edit-path-button').click();
+        const input = fileBrowser.getByPlaceholder(
+            'Input directory path with respect to the top level folder',
+        );
+        await input.fill(directory);
+        await input.press('Enter');
+    };
+    await openDirectory(
+        process.env.CATALOG_IMAGE_DIRECTORY ?? `${fixtureBrowserPath}/catalogs`,
+    );
+    await carta.loadImage('catalog-image.fits');
+
+    // B has no nbref, and 40000 does not fit in the Int16 that CARTA labels an INT column as.
+    const rows: [number, number, string, number | null][] = [
+        [180.004, -30.003, 'A & <A>', 40000],
+        [179.999, -30, 'B', null],
+        [180.002, -29.998, 'C', 3],
+        [179.997, -30.002, 'D', 4],
+    ];
+    let queries = 0;
+    await page.route('**/sim-tap/sync?**', (route) => {
+        queries++;
+        return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            headers: { 'access-control-allow-origin': '*' },
+            body: JSON.stringify({
+                metadata: [
+                    {
+                        name: 'ra',
+                        datatype: 'DOUBLE',
+                        unit: 'deg',
+                        description: 'Right ascension',
+                    },
+                    { name: 'dec', datatype: 'DOUBLE', unit: 'deg' },
+                    { name: 'main_id', datatype: 'CHAR' },
+                    { name: 'nbref', datatype: 'INT' },
+                    { name: 'source_id', datatype: 'LONG' },
+                ],
+                // The largest signed 64-bit integer rounds up to 2^63 in JSON.
+                data: rows.map((row) => [
+                    ...row,
+                    Number('9223372036854775807'),
+                ]),
+            }),
+        });
+    });
+    await carta.selectMenuItem('View', 'Online Data Query');
+    const dialog = page.getByRole('dialog', { name: 'Online Data Query' });
+    await dialog.getByRole('button', { name: 'Query', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    const catalog = page.locator('.catalog-overlay');
+    const info = catalog.getByTestId('catalog-table-filtering-info');
+    await expect(info).toContainText('total 4 entries');
+
+    const exportButton = catalog.getByTestId('catalog-export-button');
+    const exportItem = (rowsToExport: string) =>
+        page.getByTestId(`catalog-export-${rowsToExport}-rows`);
+    const download = async (rowsToExport: string) => {
+        const pending = page.waitForEvent('download');
+        await exportItem(rowsToExport).click();
+        const file = await pending;
+        const text = await readFile((await file.path())!, 'utf8');
+        await expect(exportItem(rowsToExport)).toBeHidden();
+        return {
+            file,
+            fields: [...text.matchAll(/<FIELD name="([^"]*)"/g)].map(
+                (match) => match[1],
+            ),
+            ras: [...text.matchAll(/<TR><TD>([^<]*)<\/TD>/g)].map((match) =>
+                Number(match[1]),
+            ),
+        };
+    };
+
+    const root = mkdtempSync(
+        path.join(path.dirname(fixtureFolder), 'catalog-export-'),
+    );
+    try {
+        // Nothing is filtered or selected yet.
+        await exportButton.click();
+        await expect(exportItem('filtered')).toHaveAttribute(
+            'aria-disabled',
+            'true',
+        );
+        await expect(exportItem('selected')).toHaveAttribute(
+            'aria-disabled',
+            'true',
+        );
+        const all = await download('all');
+        expect(all.file.suggestedFilename()).toMatch(
+            /^SIMBAD_ICRS_.*-catalog-[\d-]+\.vot$/,
+        );
+        // RA_HMS and DEC_DMS are the columns that CARTA adds to a SIMBAD catalog.
+        expect(all.fields).toEqual([
+            'ra',
+            'dec',
+            'main_id',
+            'nbref',
+            'source_id',
+            'RA_HMS',
+            'DEC_DMS',
+        ]);
+        const xml = await readFile((await all.file.path())!, 'utf8');
+        expect(xml).toContain('<FIELD name="source_id" datatype="char"');
+        expect(xml).toContain('<TD>9223372036854775808</TD>');
+        expect(all.ras).toEqual(rows.map((row) => row[0]));
+        await all.file.saveAs(path.join(root, 'exported.vot'));
+
+        await catalog
+            .getByTestId('filterable-table-filter-input-0')
+            .first()
+            .fill('>=180');
+        await catalog.getByTestId('catalog-filter-button').click();
+        await expect(info).toContainText('of top 2 entries. Total 4 entries');
+        await exportButton.click();
+        await page.getByTestId('catalog-export-displayed-columns').click();
+        const filtered = await download('filtered');
+        expect(filtered.fields).toEqual(['ra', 'dec', 'main_id']);
+        expect(filtered.ras).toEqual([180.004, 180.002]);
+
+        await catalog
+            .locator('[data-testid^="filterable-table-"][data-testid$="-2"]')
+            .filter({ hasText: /^C$/ })
+            .click();
+        await exportButton.click();
+        expect((await download('selected')).ras).toEqual([180.002]);
+
+        // Open the export through the backend, with the online catalog gone.
+        await catalog.getByTestId('catalog-close-button').click();
+        await expect(info).toHaveCount(0);
+        const queriesBefore = queries;
+        await carta.selectMenuItem('File', 'Import Catalog');
+        await openDirectory(
+            `${path.posix.dirname(fixtureBrowserPath)}/${path.basename(root)}`,
+        );
+        await fileBrowser.getByText('exported.vot', { exact: true }).click();
+        await fileBrowser
+            .getByRole('button', { name: 'Load catalog', exact: true })
+            .click();
+        await expect(info).toContainText('total 4 entries');
+        await expect(exportButton).toHaveAttribute('aria-disabled', 'true');
+        // The table shows only the first columns, so ask for the rest.
+        await page.evaluate(() => {
+            const store = (window as any).app.catalogStore;
+            const id = store.activeCatalogFiles[0];
+            for (const name of ['main_id', 'nbref', 'source_id'])
+                store.getCatalogDisplayStore(id).setColumnDisplayed(name, true);
+        });
+        const imported = () =>
+            page.evaluate(() => {
+                const store = (window as any).app.catalogStore;
+                const profile = store.catalogProfileStores.get(
+                    store.activeCatalogFiles[0],
+                );
+                const column = (name: string) => {
+                    const header = profile.getColumnHeader(name);
+                    return {
+                        units: header.units,
+                        description: header.description,
+                        data: Array.from(
+                            profile.rows.data.get(header.columnIndex)?.data ??
+                                [],
+                            (value) =>
+                                Number.isNaN(value) ? 'missing' : value,
+                        ),
+                    };
+                };
+                return {
+                    system: profile.catalogCoordinateSystem.system,
+                    ra: column('ra'),
+                    dec: column('dec').data,
+                    main_id: column('main_id').data,
+                    nbref: column('nbref').data,
+                    source_id: column('source_id').data,
+                };
+            });
+        await expect.poll(imported).toEqual({
+            system: 'ICRS',
+            ra: {
+                units: 'deg',
+                description: 'Right ascension',
+                data: rows.map((row) => row[0]),
+            },
+            dec: rows.map((row) => row[1]),
+            main_id: rows.map((row) => row[2]),
+            nbref: rows.map((row) => row[3] ?? 'missing'),
+            source_id: rows.map(() => '9223372036854775808'),
+        });
+
+        await expect(
+            catalog.getByTestId('catalog-rendering-column-x-dropdown'),
+        ).toContainText('ra');
+        await expect(
+            catalog.getByTestId('catalog-rendering-column-y-dropdown'),
+        ).toContainText('dec');
+        await catalog.getByTestId('catalog-plot-button').click();
+        // Independent SIN projection from the fixture's reference pixel and WCS.
+        const radians = Math.PI / 180;
+        const reference = -30 * radians;
+        await expect
+            .poll(() =>
+                page.evaluate(() => {
+                    const store = (window as any).app.catalogStore;
+                    const id = store.activeCatalogFiles[0];
+                    const points = store.catalogGLData.get(id);
+                    return Array.from(
+                        { length: store.catalogCounts.get(id) ?? 0 },
+                        (_, i) => ({ x: points.x[i], y: points.y[i] }),
+                    );
+                }),
+            )
+            .toEqual(
+                rows.map(([ra, dec]) => {
+                    const delta = (ra - 180) * radians;
+                    const latitude = dec * radians;
+                    const y =
+                        Math.sin(latitude) * Math.cos(reference) -
+                        Math.cos(latitude) *
+                            Math.sin(reference) *
+                            Math.cos(delta);
+                    const x = Math.cos(latitude) * Math.sin(delta);
+                    return {
+                        x: expect.closeTo(7 - x / radians / 0.001, 3),
+                        y: expect.closeTo(7 + y / radians / 0.001, 3),
+                    };
+                }),
+            );
+        expect(queries).toBe(queriesBefore);
+        await testInfo.attach('exported-catalog-reopened.png', {
+            body: await page.screenshot(),
+            contentType: 'image/png',
+        });
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 });
 
 for (const mode of ['object', 'center'] as const) {
