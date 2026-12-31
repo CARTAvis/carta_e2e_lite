@@ -1930,23 +1930,25 @@ test('Image export waits for the vectors of a matched image', async ({
         (window as any).app.imageViewConfigStore.setMultiPanelEnabled(false),
     );
     await activateRow(page, 1);
-    await page.evaluate(() => {
-        const frame = (window as any).app.frames[1];
-        // The angle is the pixel value, without an intensity.
-        frame.vectorOverlayConfig.setVectorOverlayConfiguration(
-            0,
-            -1,
-            true,
-            4,
-            false,
-            false,
-            0,
-            false,
-            0,
-            0,
-        );
-        frame.applyVectorOverlay();
-    });
+    const showVectors = (pixelAveraging: number) =>
+        page.evaluate((pixelAveraging) => {
+            const frame = (window as any).app.frames[1];
+            // The angle is the pixel value, without an intensity.
+            frame.vectorOverlayConfig.setVectorOverlayConfiguration(
+                0,
+                -1,
+                pixelAveraging,
+                false,
+                false,
+                0,
+                false,
+                0,
+                0,
+                1,
+            );
+            frame.applyVectorOverlay();
+        }, pixelAveraging);
+    await showVectors(4);
     await activateRow(page, 0);
     await expect.poll(() => held.length).toBeGreaterThan(0);
 
@@ -1973,4 +1975,23 @@ test('Image export waits for the vectors of a matched image', async ({
     await settle(page);
     const late = await exportPng('late.png');
     expect(early.equals(late)).toBe(true);
+
+    // An error of the backend ends the wait, also for the next export.
+    hold = true;
+    held.length = 0;
+    await showVectors(8);
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+    downloads = 0;
+    await exportPng('failed.png', async () => {
+        await page.waitForTimeout(3000);
+        expect.soft(downloads).toBe(0);
+        await page.evaluate(() =>
+            (window as any).app.handleErrorStream({
+                severity: 1,
+                tags: ['vector field'],
+                message: 'Error processing vector field image',
+            }),
+        );
+    });
+    await exportPng('after-failed.png');
 });

@@ -449,6 +449,38 @@ test.describe('Positions Outside the Sky', () => {
         await expect.poll(centers).toEqual([7]);
     });
 
+    test('Closing a matched image does not warn about the regions of the reference', async ({
+        page,
+    }) => {
+        const carta = await open(page);
+        // One of these points is not on the other image.
+        for (const x of [10, 54])
+            await addRegion(page, regionType.point, [{ x, y: 32 }]);
+        await carta.loadImage('outside-sky-60.fits', true);
+        const match = (isMatched: boolean) =>
+            page.evaluate((isMatched) => {
+                const { app } = window as any;
+                return app.setSpatialMatchingEnabled(app.frames[1], isMatched);
+            }, isMatched);
+        const warning = page.getByText('were not copied to');
+        await match(true);
+        await match(false);
+        await expect(warning).toHaveCount(1);
+        await page.locator('.bp6-toast button').last().click();
+        await expect(warning).toHaveCount(0);
+
+        await match(true);
+        await page.evaluate(() => {
+            const { app } = window as any;
+            app.closeFile(app.frames[1], false);
+        });
+        await expect
+            .poll(() => page.evaluate(() => (window as any).app.frames.length))
+            .toBe(1);
+        await waitForPaint(page);
+        await expect(warning).toHaveCount(0);
+    });
+
     test('Matching hides the regions that the reference cannot show until unmatching', async ({
         page,
     }) => {

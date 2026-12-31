@@ -1,6 +1,6 @@
 # OutsideSky test plan
 
-**Source:** [`tests/OutsideSky.spec.ts`](../tests/OutsideSky.spec.ts) · **Cases:** 10
+**Source:** [`tests/OutsideSky.spec.ts`](../tests/OutsideSky.spec.ts) · **Cases:** 11
 
 Pixels that have no world coordinate, such as the corners of an all-sky image: annotations, region coordinates, offset coordinates, the Spatial Profiler axis, online catalog queries and regions on matched images ([carta-frontend #3106](https://github.com/CARTAvis/carta-frontend/issues/3106)).
 
@@ -23,6 +23,7 @@ Pixels that have no world coordinate, such as the corners of an all-sky image: a
 | A region that a matched image shows in part is drawn without its center          | Match the image 60° away. Add a rectangle that only reaches into the shared sky, then move it out of it.                                                                     | The region layer has ink, then none.                                                                                                                                                                                           |
 | Dragging a region corner on a matched image stops where the reference has no sky | Drag the corner of a rectangle on the matched image over the shared sky and then beyond it.                                                                                  | The rectangle grows, and its center and size stay within the image.                                                                                                                                                            |
 | No region is created on a matched image where the reference has no sky           | Click with the point tool beyond the shared sky, then on it.                                                                                                                 | The first click adds no region. The second adds one at the pixel of the reference.                                                                                                                                             |
+| Closing a matched image does not warn about the regions of the reference         | Add two points to the reference, one of them beyond the shared sky. Match and unmatch the other image, then match it again and close it.                                     | Unmatching warns that a region was not copied. Closing gives no such warning ([#3318](https://github.com/CARTAvis/carta-frontend/issues/3318)).                                                                                |
 | Matching hides the regions that the reference cannot show until unmatching       | Add a point on the shared sky, a point beyond it, and a triangle with one corner beyond it, to the image 60° away. Match it, save and reload the workspace, then unmatch it. | A warning says that 2 regions are hidden. The reference has the first point only. After unmatching, the image shows all three regions with their own points ([#3318](https://github.com/CARTAvis/carta-frontend/issues/3318)). |
 
 ## Run

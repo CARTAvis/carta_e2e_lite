@@ -3751,6 +3751,10 @@ test.describe('Spatial profile values and exports', () => {
         await page.addInitScript(() => {
             const urls = new Set<string>();
             (window as any).heldUrls = urls;
+            // The data is kept for 40 s. Shorten this to 1 s.
+            const timeout = window.setTimeout.bind(window) as any;
+            window.setTimeout = ((run: any, delay: number, ...args: any[]) =>
+                timeout(run, delay === 40_000 ? 1000 : delay, ...args)) as any;
             const create = URL.createObjectURL.bind(URL);
             const revoke = URL.revokeObjectURL.bind(URL);
             URL.createObjectURL = (data: any) => {
