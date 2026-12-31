@@ -3636,3 +3636,140 @@ test('Delayed Q cannot replace a U spectrum, channel marker or TSV', async ({
     await select('Q');
     await expect.poll(series).toEqual([q]);
 });
+
+// gaussian-emission-line.fits has 31 channels: 1 K plus a 6 K line at channel 15
+// with a sigma of 3 channels. The zoom keeps channels 6 to 25, so it starts and
+// ends inside a group of 4 channels. The groups start at channel 0.
+for (const { method, widthInput, channels } of [
+    {
+        method: 'Binning',
+        widthInput: 'smoothing-settings-binning-width-input',
+        // The centers of the groups 4-7, 8-11, ..., 24-27
+        channels: [5.5, 9.5, 13.5, 17.5, 21.5, 25.5],
+    },
+    {
+        method: 'Decimation',
+        widthInput: 'smoothing-settings-decimation-width-input',
+        // The line only rises or only falls in each group, so its minimum and maximum are at the ends
+        channels: [4, 7, 8, 11, 12, 15, 16, 19, 20, 23, 24, 27],
+    },
+    {
+        method: 'Hanning',
+        widthInput: undefined,
+        // The kernel reads channels outside the zoom, so no channel is blank
+        channels: Array.from({ length: 20 }, (_, index) => index + 6),
+    },
+]) {
+    test(`TSV export has the fit of every sample of a zoomed profile with ${method} smoothing`, async ({
+        page,
+    }, info) => {
+        const carta = new PlaywrightDevPage(page);
+        const filename = 'gaussian-emission-line.fits';
+        await carta.goto();
+        await carta.loadImage(filename);
+        await page.evaluate(async () => {
+            const frame = (window as any).app.activeFrame;
+            await frame.regionSet.addRegionAsync(0, [{ x: 8, y: 8 }]);
+        });
+        await page.locator('#SpectralProfilerButton').click();
+        const profiler = page.getByTestId('spectral-profiler-0-content');
+        await profiler.getByTestId('spectral-profiler-region-dropdown').click();
+        await page
+            .getByTestId('spectral-profiler-region-dropdown-region-1')
+            .click();
+        await waitForSpectralProfile(page, filename);
+        const plottedX = (key: 'data' | 'smoothedData') =>
+            page.evaluate(
+                (key) =>
+                    (window as any).app.widgetsStore.spectralProfileWidgets
+                        .get('spectral-profiler-0')
+                        .plotData[key][0].map((point: any) => point.x),
+                key,
+            ) as Promise<number[]>;
+        await expect.poll(async () => (await plottedX('data')).length).toBe(31);
+        const x = await plottedX('data');
+        const step = (x[30] - x[0]) / 30;
+
+        await page
+            .getByTestId('spectral-profiler-0-header-settings-button')
+            .click();
+        await page.getByRole('tab', { name: 'Smoothing' }).click();
+        await page
+            .getByTestId('smoothing-settings-method-dropdown')
+            .selectOption(method);
+        if (widthInput) {
+            await page.getByTestId(widthInput).fill('4');
+        }
+
+        await page.getByRole('tab', { name: 'Styling' }).click();
+        const limits = [x[0] + 5.5 * step, x[0] + 25.5 * step].sort(
+            (a, b) => a - b,
+        );
+        for (const [label, limit] of [
+            ['X min', limits[0]],
+            ['X max', limits[1]],
+        ] as const) {
+            const input = page
+                .getByRole('tabpanel', { name: 'Styling' })
+                .locator('.bp6-form-group')
+                .filter({ hasText: label })
+                .locator('input');
+            await input.fill(limit.toFixed(6));
+            await input.press('Enter');
+        }
+        await expect.poll(async () => (await plottedX('data')).length).toBe(20);
+        await expect
+            .poll(async () => (await plottedX('smoothedData')).length)
+            .toBe(channels.length);
+
+        await page.getByRole('tab', { name: 'Fitting' }).click();
+        await page
+            .getByRole('tabpanel', { name: 'Fitting' })
+            .getByRole('combobox')
+            .nth(2)
+            .selectOption({ label: '0th order' });
+        await page.getByTestId('profile-fitting-center-input').fill('0.985');
+        await page.getByTestId('profile-fitting-amplitude-input').fill('6');
+        await page.getByTestId('profile-fitting-fwhm-input').fill('0.007');
+        await page
+            .getByRole('tabpanel', { name: 'Fitting' })
+            .getByRole('textbox')
+            .last()
+            .fill('1');
+        await page.getByTestId('profile-fitting-fit-button').click();
+        await expect(page.getByTestId('profile-fitting-result')).toContainText(
+            'Component #1',
+        );
+        await carta.closeWidget('spectral-profiler-0-floating-settings');
+
+        const plot = profiler.locator('.line-plot-component');
+        await plot.hover();
+        await info.attach('zoomed-fit.png', {
+            body: await plot.screenshot(),
+            contentType: 'image/png',
+        });
+        const pending = page.waitForEvent('download', (download) =>
+            download.suggestedFilename().includes('-smoothed-'),
+        );
+        await plot
+            .locator('.profiler-toolbar a')
+            .filter({ has: page.locator('[data-icon="th"]') })
+            .click();
+        const lines = (await readFile((await (await pending).path())!, 'utf8'))
+            .trim()
+            .split('\n');
+        expect(lines).toContain('# x\ty\tfittingModel\tfittingResidual');
+        const rows = lines
+            .filter((line) => !line.startsWith('#'))
+            .map((line) => line.split('\t').map(Number));
+        expect(rows.map((row) => (row[0] - x[0]) / step)).toEqual(
+            channels.map((channel) => expect.closeTo(channel, 3)),
+        );
+        // Every sample has a model and a residual, and they add up to the sample.
+        for (const row of rows) {
+            expect(row).toHaveLength(4);
+            const [, y, model, residual] = row;
+            expect(model + residual).toBeCloseTo(y, 5);
+        }
+    });
+}
