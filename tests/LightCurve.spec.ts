@@ -187,6 +187,39 @@ test('The source is found in a circle beside it, and measured there on all days'
     await expect
         .poll(async () => Math.abs((await points(page))[sharp].value ?? 9))
         .toBeLessThan(0.01);
+    // The warning names the days, and the text of a day says it too.
+    await warnings.hover();
+    await expect(
+        page.getByText(
+            /^At \d+ times \(20[\d-]+ [\d:.]+, .*\), the source does not look like a single point/,
+        ),
+    ).toBeVisible();
+    const before = await page.evaluate(
+        () => (window as any).app.timeSeriesStore.currentIndex,
+    );
+    const doubtful = await page.evaluate(() => {
+        const { widgetsStore, timeSeriesStore } = (window as any).app;
+        const [widget] = widgetsStore.lightCurveWidgets.values();
+        const isDoubtful = ({ point }: any) =>
+            point.pointSource.residualRatio > 1.5 &&
+            point.pointSource.residualRatio * point.pointSource.rms >
+                0.02 * Math.abs(point.pointSource.peak);
+        const index = widget.selectedCurve.samples.findIndex(isDoubtful);
+        timeSeriesStore.setIndex(index);
+        return index;
+    });
+    expect(doubtful).toBeGreaterThan(-1);
+    await page.mouse.move(0, 0);
+    await expect(page.getByTestId('light-curve-sample')).toContainText(
+        EPOCHS[doubtful].date,
+    );
+    await expect(page.getByTestId('light-curve-sample')).toContainText(
+        'does not look like a single point',
+    );
+    await page.evaluate(
+        (index) => (window as any).app.timeSeriesStore.setIndex(index),
+        before,
+    );
     await choosePosition(page, 'Automatic');
     await expect.poll(async () => await points(page)).toEqual(curve);
 
