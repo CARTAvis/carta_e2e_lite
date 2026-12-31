@@ -727,6 +727,64 @@ test('The lines below the plot tell the point under the pointer, of any curve', 
     ]);
 });
 
+test('A keyword of the header divides the curve into bands, which their labels hide and show', async ({
+    page,
+}) => {
+    await openCurve(page);
+    await choosePosition(page, 'Region center');
+    await expect
+        .poll(() => detail(page, 'Position'))
+        .toBe('The center of Quasar');
+    await measured(page);
+    const bands = page.getByTestId('light-curve-band');
+    const variability = page.getByTestId('light-curve-variability');
+    const sample = page.getByTestId('light-curve-sample');
+    // All images are between 211 and 275 GHz, so there is one band.
+    await expect(variability).toContainText('mean 2.25 Jy');
+    await expect(bands).toHaveCount(0);
+
+    await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
+    await page.getByTestId('light-curve-plot-tab').click();
+    const mode = page.getByTestId('light-curve-band-mode');
+    await mode.selectOption({ label: 'Header keyword' });
+    // No image has the keyword FILTER.
+    await expect(bands).toHaveCount(0);
+    const keyword = page.getByTestId('light-curve-band-keyword');
+    await expect(keyword).toHaveValue('FILTER');
+    await keyword.fill('instrume');
+    await keyword.press('Enter');
+    await expect(keyword).toHaveValue('INSTRUME');
+    await expect(bands).toHaveText(['ALMA', 'No INSTRUME']);
+    await mode.hover();
+    await page
+        .getByTestId(/floating-settings-\d+-header-close-button$/)
+        .click();
+
+    // Only 2015-07-22 has no such keyword. The mean is that of the other nine days, from the values above.
+    await page.mouse.move(0, 0);
+    await expect(sample).toContainText('ALMA');
+    await expect(variability).toContainText('ALMA: mean 2.38 Jy');
+
+    const [alma, none] = [bands.first(), bands.last()];
+    await alma.click();
+    await expect(alma).toHaveAttribute('aria-pressed', 'false');
+    const box = (await widget(page)
+        .locator('.light-curve-plot')
+        .boundingBox())!;
+    // Only the day of the other band is left, so the pointer finds it from everywhere.
+    for (const x of [0.2, 0.5, 0.8]) {
+        await page.mouse.move(box.x + x * box.width, box.y + box.height / 3);
+        await expect(sample).toHaveText(/^2015-07-22.* · No INSTRUME · 1\.147/);
+        await expect(variability).toHaveText('No INSTRUME: one time only');
+    }
+    await none.click();
+    await expect(widget(page)).toContainText('All bands are hidden');
+    await alma.click();
+    await expect(alma).toHaveAttribute('aria-pressed', 'true');
+    await expect(widget(page)).not.toContainText('All bands are hidden');
+    await pointAt(page, '2022-01-07');
+});
+
 test('A workspace restores two curves, the hidden day and the time axis, and measures again', async ({
     page,
 }) => {
@@ -762,6 +820,7 @@ test('A workspace restores two curves, the hidden day and the time axis, and mea
                     store.valueScale,
                     store.detectionLimit,
                     { ...store.typedLimits },
+                    [store.bandMode, store.bandKeyword, ...store.hiddenBands],
                 ]
             );
         });
@@ -774,6 +833,9 @@ test('A workspace restores two curves, the hidden day and the time axis, and mea
         store.setLimits({ min: 0.5 });
         store.setValueScale('logarithmic');
         store.setDetectionLimit(5);
+        store.setBandMode('keyword');
+        store.setBandKeyword('INSTRUME');
+        store.toggleBand(store.bands[0]);
     });
     const saved = await state();
     expect(saved).toEqual([
@@ -786,6 +848,7 @@ test('A workspace restores two curves, the hidden day and the time axis, and mea
         'logarithmic',
         5,
         { min: 0.5, unit: 'Jy/beam' },
+        ['keyword', 'INSTRUME', 'value:ALMA'],
     ]);
     const run = (code: string) =>
         page.evaluate(
