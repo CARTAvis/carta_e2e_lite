@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { test, expect, type Page } from '../fixtures';
+import { test, expect, type Locator, type Page } from '../fixtures';
 import {
     PlaywrightDevPage,
     LayoutName,
@@ -9,109 +9,128 @@ import {
     waitForSpectralProfiles,
 } from '../utilities';
 
+/** Clicks an export button of a plot, and returns the downloaded file. */
+async function exportPlot(page: Page, plot: Locator, icon: string) {
+    await plot.hover();
+    const toolbar = plot.locator('.profiler-toolbar');
+    await expect(toolbar).toHaveCSS('opacity', '1');
+    const pending = page.waitForEvent('download');
+    await toolbar
+        .locator('a')
+        .filter({ has: page.locator(`[data-icon="${icon}"]`) })
+        .click();
+    return readFile(await (await pending).path());
+}
+
 for (const [axis, widget] of [
     ['X', 'spatial-profiler-0'],
     ['Y', 'spatial-profiler-1'],
     ['Z', 'spectral-profiler-0'],
 ] as const) {
-    for (const [extension, icon] of [
-        ['png', 'floppy-disk'],
-        ['tsv', 'th'],
-    ] as const) {
-        test(`${axis} profiler ${extension.toUpperCase()} export uses a complete filename`, async ({
-            page,
-        }, testInfo) => {
-            test.setTimeout(60_000);
-            page.setDefaultTimeout(10_000);
-            const carta = new PlaywrightDevPage(page);
-            await carta.goto();
-            await carta.setTestPreferences();
-            await carta.loadImage('cube.fits');
-            if (axis === 'Z') {
-                await carta.selectMenuItem('Widgets', [
-                    'Profiles',
-                    'Spectral Profiler',
-                ]);
-            }
-            await page.mouse.move(0, 0);
-            await page.evaluate(() => {
-                const frame = (window as any).app.activeFrame;
-                frame.setCursorPosition({ x: 8, y: 8 });
-                frame.updateCursorRegion({ x: 8, y: 8 });
-            });
-            const profiler = page.getByTestId(`${widget}-content`);
-            const plot = profiler.locator('.line-plot-component');
-            await expect(plot).toBeVisible();
-            await expect
-                .poll(() =>
-                    page.evaluate(
-                        ({ axis, widget }) => {
-                            const app = (window as any).app;
-                            if (axis === 'Z')
-                                return (
-                                    app.widgetsStore.spectralProfileWidgets.get(
-                                        widget,
-                                    )?.plotData?.data?.[0]?.length ?? 0
-                                );
-                            return (
-                                app.spatialProfiles
-                                    .get(
-                                        `${app.activeFrame.frameInfo.fileId}-0`,
-                                    )
-                                    ?.getProfile(axis.toLowerCase())?.values
-                                    ?.length ?? 0
-                            );
-                        },
-                        { axis, widget },
-                    ),
-                )
-                .toBe(axis === 'Z' ? 5 : 16);
-            await plot.hover();
-            const toolbar = plot.locator('.profiler-toolbar');
-            await expect(toolbar).toHaveCSS('opacity', '1');
-            const pending = page.waitForEvent('download');
-            await toolbar
-                .locator('a')
-                .filter({ has: page.locator(`[data-icon="${icon}"]`) })
-                .click();
-            const download = await pending;
-            const content =
-                axis !== 'Z'
-                    ? `${axis}-profile`
-                    : 'Z-profile-Cursor-Statistic_Sum-Coordinate_Current';
-            const output = testInfo.outputPath(`${axis}-profile.${extension}`);
-            await download.saveAs(output);
-            const data = await readFile(output);
-            if (extension === 'png') {
-                expect(data.subarray(0, 8)).toEqual(
-                    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-                );
-            } else {
-                const rows = data
-                    .toString('utf8')
-                    .trim()
-                    .split('\n')
-                    .filter((line) => !line.startsWith('#'));
-                expect(rows).toHaveLength(axis === 'Z' ? 5 : 16);
-                expect(
-                    rows.some((line) =>
-                        Number.isFinite(Number(line.split('\t')[1])),
-                    ),
-                ).toBe(true);
-            }
-            await plot.screenshot({
-                path: testInfo.outputPath(`${axis}-profile-rendered.png`),
-            });
-            await page.getByTestId('viewer-div').screenshot({
-                path: testInfo.outputPath(`${axis}-profile-viewer.png`),
-            });
-            expect(download.suggestedFilename()).toMatch(
-                new RegExp(
-                    `^cube\\.fits-${content}-\\d{4}(?:-\\d{2}){5}\\.${extension}$`,
-                ),
-            );
+    test(`${axis} profiler PNG and TSV exports use complete filenames`, async ({
+        page,
+    }, testInfo) => {
+        test.setTimeout(60_000);
+        page.setDefaultTimeout(10_000);
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.setTestPreferences();
+        await carta.loadImage('cube.fits');
+        if (axis === 'Z') {
+            await carta.selectMenuItem('Widgets', [
+                'Profiles',
+                'Spectral Profiler',
+            ]);
+        }
+        await page.mouse.move(0, 0);
+        await page.evaluate(() => {
+            const frame = (window as any).app.activeFrame;
+            frame.setCursorPosition({ x: 8, y: 8 });
+            frame.updateCursorRegion({ x: 8, y: 8 });
         });
-    }
+        const profiler = page.getByTestId(`${widget}-content`);
+        const plot = profiler.locator('.line-plot-component');
+        await expect(plot).toBeVisible();
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    ({ axis, widget }) => {
+                        const app = (window as any).app;
+                        if (axis === 'Z')
+                            return (
+                                app.widgetsStore.spectralProfileWidgets.get(
+                                    widget,
+                                )?.plotData?.data?.[0]?.length ?? 0
+                            );
+                        return (
+                            app.spatialProfiles
+                                .get(`${app.activeFrame.frameInfo.fileId}-0`)
+                                ?.getProfile(axis.toLowerCase())?.values
+                                ?.length ?? 0
+                        );
+                    },
+                    { axis, widget },
+                ),
+            )
+            .toBe(axis === 'Z' ? 5 : 16);
+        for (const [extension, icon] of [
+            ['png', 'floppy-disk'],
+            ['tsv', 'th'],
+        ] as const) {
+            await test.step(`Export ${extension.toUpperCase()}`, async () => {
+                await plot.hover();
+                const toolbar = plot.locator('.profiler-toolbar');
+                await expect(toolbar).toHaveCSS('opacity', '1');
+                const pending = page.waitForEvent('download');
+                await toolbar
+                    .locator('a')
+                    .filter({ has: page.locator(`[data-icon="${icon}"]`) })
+                    .click();
+                const download = await pending;
+                const content =
+                    axis !== 'Z'
+                        ? `${axis}-profile`
+                        : 'Z-profile-Cursor-Statistic_Sum-Coordinate_Current';
+                const output = testInfo.outputPath(
+                    `${axis}-profile.${extension}`,
+                );
+                await download.saveAs(output);
+                const data = await readFile(output);
+                if (extension === 'png') {
+                    expect(data.subarray(0, 8)).toEqual(
+                        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+                    );
+                } else {
+                    const rows = data
+                        .toString('utf8')
+                        .trim()
+                        .split('\n')
+                        .filter((line) => !line.startsWith('#'));
+                    expect(rows).toHaveLength(axis === 'Z' ? 5 : 16);
+                    expect(
+                        rows.some((line) =>
+                            Number.isFinite(Number(line.split('\t')[1])),
+                        ),
+                    ).toBe(true);
+                }
+                await plot.screenshot({
+                    path: testInfo.outputPath(
+                        `${axis}-profile-${extension}-rendered.png`,
+                    ),
+                });
+                await page.getByTestId('viewer-div').screenshot({
+                    path: testInfo.outputPath(
+                        `${axis}-profile-${extension}-viewer.png`,
+                    ),
+                });
+                expect(download.suggestedFilename()).toMatch(
+                    new RegExp(
+                        `^cube\\.fits-${content}-\\d{4}(?:-\\d{2}){5}\\.${extension}$`,
+                    ),
+                );
+            });
+        }
+    });
 }
 
 test('Spectral line query retries and plots a known frequency', async ({
@@ -2035,6 +2054,34 @@ test.describe('Spectral Profilers', () => {
             '.line-plot-component .annotation-stage canvas',
         );
         await expect(plot).toHaveScreenshot('gaussian-emission-line-fit.png');
+
+        // The file has a column for each series of the plot.
+        const linePlot = profiler.locator('.line-plot-component');
+        for (const [isResidualShown, names] of [
+            [true, ['x', 'y', 'fittingModel', 'fittingResidual']],
+            [false, ['x', 'y', 'fittingModel']],
+        ] as const) {
+            await page.evaluate(
+                (isShown) =>
+                    (window as any).app.widgetsStore.spectralProfileWidgets
+                        .get('spectral-profiler-0')
+                        .fittingStore.setEnableResidual(isShown),
+                isResidualShown,
+            );
+            const rows = (await exportPlot(page, linePlot, 'th'))
+                .toString('utf8')
+                .trim()
+                .split('\n')
+                .filter((line) => /^(# x\t|[^#])/.test(line))
+                .map((line) => line.replace('# ', '').split('\t'));
+            expect(rows).toHaveLength(32);
+            expect(rows[0]).toEqual(names);
+            expect(new Set(rows.map((row) => row.length))).toEqual(
+                new Set([names.length]),
+            );
+            // The model peaks at 1 + 6 in the middle sample.
+            expect(Number(rows[16][2])).toBeCloseTo(7, 3);
+        }
         await page.keyboard.press('Escape');
         await page.mouse.move(0, 0);
         await carta.closeWidget('spectral-profiler');
@@ -3433,29 +3480,534 @@ test('Savitzky-Golay smoothing of a frequency profile uses the fitting order', a
     };
     // The line has a continuum of 1 K, a peak of 6 K and a sigma of 3 channels.
     const line = (offset: number) => 1 + 6 * Math.exp(-(offset ** 2) / 18);
+    const peaks: number[] = [];
     for (const fittingOrder of [2, 4]) {
         await order.fill(String(fittingOrder));
         await order.press('Tab');
-        const peak = weights[fittingOrder].reduce(
-            (sum, w, i) => sum + (i ? 2 : 1) * w * line(i),
-            0,
+        // Center the nine-sample window both on the peak and two
+        // channels down the asymmetric shoulder of the line.
+        const expected = [0, 2].map((offset) =>
+            weights[fittingOrder].reduce(
+                (sum, w, i) =>
+                    sum + w * (line(offset + i) + (i ? line(offset - i) : 0)),
+                0,
+            ),
         );
+        const samples = () =>
+            page.evaluate(() => {
+                const { x, y } = (
+                    window as any
+                ).app.widgetsStore.spectralProfileWidgets.get(
+                    'spectral-profiler-0',
+                ).fittingStore.fittingData;
+                const center = Math.floor(x.length / 2);
+                return [y[center], y[center + 2]];
+            });
+        // 0.0005 K allows float32 rounding, well below the order effect.
         await expect
-            .poll(() =>
-                page.evaluate(
-                    (peak) =>
-                        Math.abs(
-                            Math.max(
-                                ...((
-                                    window as any
-                                ).app.widgetsStore.spectralProfileWidgets.get(
-                                    'spectral-profiler-0',
-                                ).fittingStore.fittingData.y as number[]),
-                            ) - peak,
-                        ),
-                    peak,
+            .poll(samples)
+            .toEqual(expected.map((v) => expect.closeTo(v, 3)));
+        peaks.push((await samples())[0]);
+        await test.info().attach(`order-${fittingOrder}.png`, {
+            body: await profiler.screenshot(),
+            contentType: 'image/png',
+        });
+    }
+    expect(Math.abs(peaks[0] - peaks[1])).toBeGreaterThan(0.01);
+});
+
+test('Spatial profile clears a peak on a blank row and recovers the next row', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('conv-blank-rows.fits');
+    await page.evaluate(() => (window as any).app.activeFrame.setChannel(2));
+    await expect
+        .poll(() =>
+            page.evaluate(() => (window as any).app.activeFrame.channel),
+        )
+        .toBe(2);
+    const plot = page
+        .getByTestId('spatial-profiler-0-content')
+        .locator('.line-plot-component');
+    for (const y of [6, 7, 8]) {
+        await page.evaluate((y) => {
+            const f = (window as any).app.activeFrame;
+            const pos = { x: 5, y };
+            f.setCursorPosition(pos);
+            f.updateCursorRegion(pos);
+        }, y);
+        const samples = () =>
+            page.evaluate((y) => {
+                const app = (window as any).app;
+                const store = app.spatialProfiles.get(
+                    `${app.activeFrame.frameInfo.fileId}-0`,
+                );
+                return store?.y === y
+                    ? Array.from(store.getProfile('x')?.values ?? [])
+                    : [];
+            }, y);
+        await expect
+            .poll(samples)
+            .toEqual(
+                Array.from({ length: 16 }, (_, x) =>
+                    y === 7 ? NaN : x + y + (y === 6 && x === 5 ? 50 : 0),
                 ),
-            )
-            .toBeLessThan(1e-3);
+            );
+        await waitForPaint(page);
+        await expect(page.getByTestId('x-profiler-info')).toContainText(
+            y === 7 ? 'NaN' : y === 6 ? '6.1e+1' : '1.3e+1',
+        );
+        await test.info().attach(`row-${y}.png`, {
+            body: await plot.screenshot(),
+            contentType: 'image/png',
+        });
     }
 });
+
+test('Delayed Q cannot replace a U spectrum, channel marker or TSV', async ({
+    page,
+}, info) => {
+    let hold = true;
+    const delayed: Buffer[] = [];
+    let release = () => {};
+    await page.routeWebSocket(
+        (url) => url.hostname === 'localhost',
+        (ws) => {
+            const server = ws.connectToServer();
+            server.onMessage((msg) => {
+                // SPECTRAL_PROFILE_DATA carries the coordinate string in each profile.
+                if (
+                    hold &&
+                    Buffer.isBuffer(msg) &&
+                    msg.length >= 8 &&
+                    msg.readUInt16LE(0) === 26 &&
+                    msg.includes(Buffer.from('Qz'))
+                ) {
+                    delayed.push(msg);
+                    release = () => {
+                        hold = false;
+                        for (const data of delayed) ws.send(data);
+                    };
+                    return;
+                }
+                ws.send(msg);
+            });
+        },
+    );
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('stokes-varying.fits');
+    await carta.applyLayout(LayoutName.CubeView);
+    await page.evaluate(async () => {
+        const f = (window as any).app.activeFrame;
+        f.setChannel(1);
+        const r = await f.regionSet.addRegionAsync(0, [{ x: 8, y: 8 }]);
+        f.regionSet.setFocusedRegion(r);
+    });
+    const widget = page.getByTestId('spectral-profiler-0-content');
+    const select = async (s: string) => {
+        await widget
+            .getByTestId('spectral-profiler-polarization-dropdown')
+            .click();
+        await page
+            .getByRole('menuitem', { name: 'Stokes ' + s, exact: true })
+            .click();
+        await page.keyboard.press('Escape');
+    };
+    const plot = widget.locator('.line-plot-component');
+    const series = () =>
+        page.evaluate(() =>
+            (window as any).app.widgetsStore.spectralProfileWidgets
+                .get('spectral-profiler-0')
+                .plotData?.data.map((row: any[]) => row.map((p) => p.y)),
+        );
+    await select('Q');
+    await expect.poll(() => delayed.length).toBeGreaterThan(0);
+    await select('U');
+    // I=1.5*2^z, Q/I=2+z/4, U/I=3-z/4 at (8,8).
+    const u = [4.5, 8.25, 15, 27, 48],
+        q = [3, 6.75, 15, 33, 72];
+    await expect.poll(series).toEqual([u]);
+    release();
+    // Wait for the late Q data to reach the point's profile cache.
+    await expect
+        .poll(() =>
+            page.evaluate(() => {
+                const app = (window as any).app;
+                const profile = app.spectralProfiles
+                    .get(app.activeFrame.frameInfo.fileId)
+                    ?.get(1)
+                    ?.profiles.get('Qz')
+                    ?.values()
+                    .next().value;
+                return Array.from(profile?.values ?? []);
+            }),
+        )
+        .toEqual(q);
+    await waitForPaint(page);
+    await expect.poll(series).toEqual([u]);
+    const marker = await plot.locator('canvas[role="img"]').evaluate((c) => {
+        let f = (c as any)[
+            Object.keys(c).find((k) => k.startsWith('__reactFiber$'))!
+        ];
+        while (f && !f.stateNode?.props?.markers) f = f.return;
+        return f.stateNode.props.markers
+            .filter((m: any) => m.id === 'marker-channel-current')
+            .map((m: any) => m.value);
+    });
+    // Native GHz frequency at channel one (1 km/s radio velocity).
+    expect(marker).toEqual([expect.closeTo(1 - 1 / 299792.458, 9)]);
+    await info.attach('u-after-q.png', {
+        body: await plot.screenshot(),
+        contentType: 'image/png',
+    });
+    await plot.hover();
+    const pending = page.waitForEvent('download');
+    await plot
+        .locator('.profiler-toolbar a')
+        .filter({ has: page.locator('[data-icon="th"]') })
+        .click();
+    const rows = (await readFile((await (await pending).path())!, 'utf8'))
+        .trim()
+        .split('\n')
+        .filter((l) => !l.startsWith('#'));
+    expect(rows.map((l) => Number(l.split('\t')[1]))).toEqual(u);
+    await select('Q');
+    await expect.poll(series).toEqual([q]);
+});
+
+test.describe('Spatial profile values and exports', () => {
+    async function openProfile(page: Page, file: string, y: number) {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage(file);
+        await page.mouse.move(0, 0);
+        await page.evaluate((y) => {
+            const frame = (window as any).app.activeFrame;
+            frame.setCursorPosition({ x: 8, y });
+            frame.updateCursorRegion({ x: 8, y });
+        }, y);
+        await waitForSpatialProfile(page, 'x', 0);
+        return page.getByTestId('spatial-profiler-0-content');
+    }
+
+    const callWidget = (page: Page, method: string, ...args: unknown[]) =>
+        page.evaluate(
+            ({ method, args }) =>
+                (window as any).app.widgetsStore.spatialProfileWidgets
+                    .get('spatial-profiler-0')
+                    [method](...args),
+            { method, args },
+        );
+
+    test('A blank profile has no mean and RMS', async ({ page }) => {
+        const profiler = await openProfile(page, 'conv-blank-rows.fits', 8);
+        const info = page.getByTestId('x-profiler-info');
+        await callWidget(page, 'setMeanRmsVisible', true);
+        const moveTo = (z: number, y: number) =>
+            page.evaluate(
+                ({ z, y }) => {
+                    const frame = (window as any).app.activeFrame;
+                    frame.setChannel(z);
+                    frame.setCursorPosition({ x: 8, y });
+                    frame.updateCursorRegion({ x: 8, y });
+                },
+                { z, y },
+            );
+        // Channel 1 is zero, and row 7 of channel 2 is blank.
+        await moveTo(1, 8);
+        await expect(info).toContainText('Mean/RMS: 0.0 / 0.0');
+        await moveTo(2, 7);
+        await expect(info).toContainText('Mean/RMS: N/A');
+        await expect(profiler).toBeVisible();
+    });
+
+    test('A zoomed profile exports no pixel past the edge of the image', async ({
+        page,
+    }) => {
+        // Pixel (x, 8) of cube.fits is 1.5 for x > 2, and the image is 16 pixels wide.
+        const profiler = await openProfile(page, 'cube.fits', 8);
+        await callWidget(page, 'setXBounds', 12, 16);
+        const plot = profiler.locator('.line-plot-component');
+        const rows = (await exportPlot(page, plot, 'th'))
+            .toString('utf8')
+            .trim()
+            .split('\n')
+            .filter((line) => !line.startsWith('#'))
+            .map((line) => line.split('\t').map(Number));
+        expect(rows).toEqual([
+            [12, 1.5],
+            [13, 1.5],
+            [14, 1.5],
+            [15, 1.5],
+        ]);
+    });
+
+    test('PNG exports show the mean of a smoothed profile and free their data', async ({
+        page,
+    }) => {
+        await page.addInitScript(() => {
+            const urls = new Set<string>();
+            (window as any).heldUrls = urls;
+            // The data is kept for 40 s. Shorten this to 1 s.
+            const timeout = window.setTimeout.bind(window) as any;
+            window.setTimeout = ((run: any, delay: number, ...args: any[]) =>
+                timeout(run, delay === 40_000 ? 1000 : delay, ...args)) as any;
+            const create = URL.createObjectURL.bind(URL);
+            const revoke = URL.revokeObjectURL.bind(URL);
+            URL.createObjectURL = (data: any) => {
+                const url = create(data);
+                if (data.type === 'image/png') urls.add(url);
+                return url;
+            };
+            URL.revokeObjectURL = (url) => {
+                urls.delete(url);
+                revoke(url);
+            };
+        });
+        const profiler = await openProfile(page, 'cube.fits', 8);
+        await page.evaluate(() =>
+            (window as any).app.widgetsStore.spatialProfileWidgets
+                .get('spatial-profiler-0')
+                .smoothingStore.setType('Boxcar'),
+        );
+        const plot = profiler.locator('.line-plot-component');
+        const exportPng = async (isMeanVisible: boolean) => {
+            await callWidget(page, 'setMeanRmsVisible', isMeanVisible);
+            await page.mouse.move(0, 0);
+            await waitForPaint(page);
+            const png = await exportPlot(page, plot, 'floppy-disk');
+            // Counts the green pixels, which only the mean and RMS have.
+            return page.evaluate(async (data) => {
+                const image = new Image();
+                image.src = `data:image/png;base64,${data}`;
+                await image.decode();
+                const canvas = document.createElement('canvas');
+                canvas.width = image.width;
+                canvas.height = image.height;
+                const ctx = canvas.getContext('2d')!;
+                ctx.drawImage(image, 0, 0);
+                const rgba = ctx.getImageData(
+                    0,
+                    0,
+                    image.width,
+                    image.height,
+                ).data;
+                let count = 0;
+                for (let i = 0; i < rgba.length; i += 4)
+                    if (
+                        rgba[i + 1] > rgba[i] + 15 &&
+                        rgba[i + 1] > rgba[i + 2] + 5
+                    )
+                        count++;
+                return count;
+            }, png.toString('base64'));
+        };
+        expect(await exportPng(false)).toBe(0);
+        expect(await exportPng(true)).toBeGreaterThan(100);
+        await expect
+            .poll(() => page.evaluate(() => (window as any).heldUrls.size))
+            .toBe(0);
+    });
+});
+
+test('A filter of the shifted frequency follows the redshift', async ({
+    page,
+}) => {
+    await page.route('https://splatalogue.online/**', (route) =>
+        route.fulfill({
+            json: ['1000', '2000'].map((orderedFreq, index) => ({
+                species_id: index,
+                name: `Molecule ${index}`,
+                chemical_name: `Molecule ${index}`,
+                orderedFreq,
+                resolved_QNs: '1-0',
+                linelist: 'Mock',
+            })),
+        }),
+    );
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.selectMenuItem('Widgets', 'Spectral Line Query');
+    const query = page.locator('.spectral-line-query-widget');
+    await page
+        .getByTestId('spectral-line-query-mode-dropdown')
+        .selectOption('Range');
+    await page
+        .getByTestId('spectral-line-query-unit-dropdown')
+        .selectOption('MHz');
+    for (const [name, value] of [
+        ['from', '900'],
+        ['to', '2100'],
+    ]) {
+        const input = page.getByTestId(`spectral-line-query-${name}-input`);
+        await input.fill(value);
+        await input.press('Tab');
+    }
+    await query.getByRole('button', { name: 'Query', exact: true }).click();
+    const info = page.getByTestId('spectral-line-query-result-info');
+    await expect(info).toContainText('Showing 2 line(s)');
+
+    await query
+        .getByTestId('filterable-table-filter-input-3')
+        .last()
+        .fill('< 1500');
+    await query
+        .getByRole('button', { name: 'Apply filter', exact: true })
+        .click();
+    await expect(info).toContainText('Showing 1 filtered line(s)');
+
+    // At z = 1 the lines are at 500 and 1000 MHz.
+    const shiftType = page.getByTestId(
+        'spectral-line-query-frequency-shift-reference',
+    );
+    await shiftType.selectOption('Redshift');
+    const shift = page.getByTestId('spectral-line-query-frequency-shift-input');
+    await shift.fill('1');
+    await shift.press('Enter');
+    await expect(info).toContainText('Showing 2 filtered line(s)');
+    await expect(query).toContainText('Molecule 1');
+    // At a velocity of 1 km/s they are close to 1000 and 2000 MHz again.
+    await shiftType.selectOption('Velocity (km/s)');
+    await expect(info).toContainText('Showing 1 filtered line(s)');
+    await expect(query).not.toContainText('Molecule 1');
+});
+
+// gaussian-emission-line.fits has 31 channels: 1 K plus a 6 K line at channel 15
+// with a sigma of 3 channels. The zoom keeps channels 6 to 25, so it starts and
+// ends inside a group of 4 channels. The groups start at channel 0.
+for (const { method, widthInput, channels } of [
+    {
+        method: 'Binning',
+        widthInput: 'smoothing-settings-binning-width-input',
+        // The centers of the groups 4-7, 8-11, ..., 24-27
+        channels: [5.5, 9.5, 13.5, 17.5, 21.5, 25.5],
+    },
+    {
+        method: 'Decimation',
+        widthInput: 'smoothing-settings-decimation-width-input',
+        // The line only rises or only falls in each group, so its minimum and maximum are at the ends
+        channels: [4, 7, 8, 11, 12, 15, 16, 19, 20, 23, 24, 27],
+    },
+    {
+        method: 'Hanning',
+        widthInput: undefined,
+        // The kernel reads channels outside the zoom, so no channel is blank
+        channels: Array.from({ length: 20 }, (_, index) => index + 6),
+    },
+]) {
+    test(`TSV export has the fit of every sample of a zoomed profile with ${method} smoothing`, async ({
+        page,
+    }, info) => {
+        const carta = new PlaywrightDevPage(page);
+        const filename = 'gaussian-emission-line.fits';
+        await carta.goto();
+        await carta.loadImage(filename);
+        await page.evaluate(async () => {
+            const frame = (window as any).app.activeFrame;
+            await frame.regionSet.addRegionAsync(0, [{ x: 8, y: 8 }]);
+        });
+        await page.locator('#SpectralProfilerButton').click();
+        const profiler = page.getByTestId('spectral-profiler-0-content');
+        await profiler.getByTestId('spectral-profiler-region-dropdown').click();
+        await page
+            .getByTestId('spectral-profiler-region-dropdown-region-1')
+            .click();
+        await waitForSpectralProfile(page, filename);
+        const plottedX = (key: 'data' | 'smoothedData') =>
+            page.evaluate(
+                (key) =>
+                    (window as any).app.widgetsStore.spectralProfileWidgets
+                        .get('spectral-profiler-0')
+                        .plotData[key][0].map((point: any) => point.x),
+                key,
+            ) as Promise<number[]>;
+        await expect.poll(async () => (await plottedX('data')).length).toBe(31);
+        const x = await plottedX('data');
+        const step = (x[30] - x[0]) / 30;
+
+        await page
+            .getByTestId('spectral-profiler-0-header-settings-button')
+            .click();
+        await page.getByRole('tab', { name: 'Smoothing' }).click();
+        await page
+            .getByTestId('smoothing-settings-method-dropdown')
+            .selectOption(method);
+        if (widthInput) {
+            await page.getByTestId(widthInput).fill('4');
+        }
+
+        await page.getByRole('tab', { name: 'Styling' }).click();
+        const limits = [x[0] + 5.5 * step, x[0] + 25.5 * step].sort(
+            (a, b) => a - b,
+        );
+        for (const [label, limit] of [
+            ['X min', limits[0]],
+            ['X max', limits[1]],
+        ] as const) {
+            const input = page
+                .getByRole('tabpanel', { name: 'Styling' })
+                .locator('.bp6-form-group')
+                .filter({ hasText: label })
+                .locator('input');
+            await input.fill(limit.toFixed(6));
+            await input.press('Enter');
+        }
+        await expect.poll(async () => (await plottedX('data')).length).toBe(20);
+        await expect
+            .poll(async () => (await plottedX('smoothedData')).length)
+            .toBe(channels.length);
+
+        await page.getByRole('tab', { name: 'Fitting' }).click();
+        await page
+            .getByRole('tabpanel', { name: 'Fitting' })
+            .getByRole('combobox')
+            .nth(2)
+            .selectOption({ label: '0th order' });
+        await page.getByTestId('profile-fitting-center-input').fill('0.985');
+        await page.getByTestId('profile-fitting-amplitude-input').fill('6');
+        await page.getByTestId('profile-fitting-fwhm-input').fill('0.007');
+        await page
+            .getByRole('tabpanel', { name: 'Fitting' })
+            .getByRole('textbox')
+            .last()
+            .fill('1');
+        await page.getByTestId('profile-fitting-fit-button').click();
+        await expect(page.getByTestId('profile-fitting-result')).toContainText(
+            'Component #1',
+        );
+        await carta.closeWidget('spectral-profiler-0-floating-settings');
+
+        const plot = profiler.locator('.line-plot-component');
+        await plot.hover();
+        await info.attach('zoomed-fit.png', {
+            body: await plot.screenshot(),
+            contentType: 'image/png',
+        });
+        const pending = page.waitForEvent('download', (download) =>
+            download.suggestedFilename().includes('-smoothed-'),
+        );
+        await plot
+            .locator('.profiler-toolbar a')
+            .filter({ has: page.locator('[data-icon="th"]') })
+            .click();
+        const lines = (await readFile((await (await pending).path())!, 'utf8'))
+            .trim()
+            .split('\n');
+        expect(lines).toContain('# x\ty\tfittingModel\tfittingResidual');
+        const rows = lines
+            .filter((line) => !line.startsWith('#'))
+            .map((line) => line.split('\t').map(Number));
+        expect(rows.map((row) => (row[0] - x[0]) / step)).toEqual(
+            channels.map((channel) => expect.closeTo(channel, 3)),
+        );
+        // Every sample has a model and a residual, and they add up to the sample.
+        for (const row of rows) {
+            expect(row).toHaveLength(4);
+            const [, y, model, residual] = row;
+            expect(model + residual).toBeCloseTo(y, 5);
+        }
+    });
+}

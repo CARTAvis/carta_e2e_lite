@@ -1,6 +1,6 @@
 # ImageViewer test plan
 
-**Source:** [`tests/ImageViewer.spec.ts`](../tests/ImageViewer.spec.ts) · **Cases:** 42
+**Source:** [`tests/ImageViewer.spec.ts`](../tests/ImageViewer.spec.ts) · **Cases:** 45 (1 expected failure)
 
 Viewer controls, settings, layouts and raster appearance.
 
@@ -96,6 +96,11 @@ These cases exercise mounted UI conversion and rendering; coordinate parser synt
 
 ## Regression checks
 
-| Case                       | Action                                                                | Expected result                                                                                                                 |
-| -------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Zoom to 1x after an export | Export `cube.fits` at 200% and 400%, and click 1.0x right after each. | The zoom level is 1 and the view has the same width as before ([#3261](https://github.com/CARTAvis/carta-frontend/issues/3261)) |
+| Case                       | Action                                                                                                             | Expected result                                                                                                                                           |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Zoom to 1x after an export | Export `cube.fits` at 100%, 200% and 400%. Click 1.0x immediately and mark the same off-center location each time. | Zoom, field width, selected point and pixel coordinates agree with the pre-export view ([#3261](https://github.com/CARTAvis/carta-frontend/issues/3261)). |
+
+## PNG encoding and colorbar limits
+
+- Return a null blob asynchronously for a single 200% PNG export. Check that exporting ends at scale 1 with no download. The feedback test expects guidance to retry or reduce resolution and currently exposes a silent failure. The recovery test checks a single valid 100% PNG at half the attempted width and an opaque viewer pixel.
+- Set tick, border and colorbar widths to 5, 2 and 36 px. Enter 40, 45 and 500 and leave the fields. Check that the text, accepted settings and canvas drawing commands retain the previous values after reopening. Enter 4, 3 and 32 and check the new strokes and rectangle width.

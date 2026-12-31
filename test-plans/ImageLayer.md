@@ -1,6 +1,6 @@
 # ImageLayer test plan
 
-**Source:** [`tests/ImageLayer.spec.ts`](../tests/ImageLayer.spec.ts) · **Cases:** 7
+**Source:** [`tests/ImageLayer.spec.ts`](../tests/ImageLayer.spec.ts) · **Cases:** 8
 
 Layer visibility, matching, WCS alignment, time series, context actions, and reordering.
 
@@ -35,3 +35,7 @@ Layer visibility, matching, WCS alignment, time series, context actions, and reo
 ```sh
 npm test -- --project=test-group2 tests/ImageLayer.spec.ts
 ```
+
+## Reorder and remove a spatial reference
+
+Match Q and U to `cube.fits` and add a point at (5, 9). Move U first, verify the outlined XY control follows the reference and close the reference. U becomes the reference and both remaining images are unlinked. Hide Q, switch to U and back and verify raster alpha on each. Show Q and click the transferred point. Require selection on Q within 10⁻⁶ pixel after WCS conversion.

@@ -1,6 +1,6 @@
 # ViewerWorkspace test plan
 
-**Source:** [`tests/ViewerWorkspace.spec.ts`](../tests/ViewerWorkspace.spec.ts) · **Cases:** 8
+**Source:** [`tests/ViewerWorkspace.spec.ts`](../tests/ViewerWorkspace.spec.ts) · **Cases:** 9
 
 Offset coordinate grids, the popped-out image viewer, beams in the channel map, workspace save and restore (regions, an appended HDU, matching, contours, multicolor blending).
 
@@ -38,3 +38,7 @@ npm test -- --project=test-group5 tests/ViewerWorkspace.spec.ts
 
 - Rectangles drawn by dragging use the default center-to-corner creation mode.
 - Workspace save in image coordinates with spatial matching ("not supporting spatial matching in image cooordinates") cannot be reached from the UI: switching to image coordinates asks to drop spatial matching first. The test covers that prompt instead.
+
+## Pop-out display scale and pointer alignment
+
+Emulate a change in Chromium device scale, return to the original scale and resize the pop-out. Hover at (5, 10) in cube.fits and place a point. Verify the cursor and selected point agree, then redock and confirm a single viewer with the same selection and pixel value. For native macOS coverage, repeat after moving the window to another Space or display and back.

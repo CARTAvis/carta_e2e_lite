@@ -1,7 +1,9 @@
 import { expect, test } from '../fixtures';
 import {
+    copyFileSync,
     existsSync,
     mkdirSync,
+    rmdirSync,
     mkdtempSync,
     utimesSync,
     writeFileSync,
@@ -17,6 +19,7 @@ import {
     fixtureFolder,
     getFrames,
     LayoutName,
+    load,
     PlaywrightDevPage,
     pixel,
     renderedRgb,
@@ -32,17 +35,31 @@ test.describe('Loading Files', () => {
     }, testInfo) => {
         const carta = new PlaywrightDevPage(page);
         const filename = `e2e-save-${randomUUID()}.fits`;
-        const output = path.join(fixtureFolder, filename);
-        await carta.goto();
-        await carta.loadImage('cube.fits');
+        const folder = mkdtempSync(path.join(fixtureFolder, 'save-'));
+        const output = path.join(folder, filename);
+        let writes = 0;
+        page.on('websocket', (ws) =>
+            ws.on('framesent', ({ payload }) => {
+                if (
+                    Buffer.isBuffer(payload) &&
+                    payload.length >= 8 &&
+                    payload.readUInt16LE(0) === 65
+                )
+                    writes++;
+            }),
+        );
         try {
+            await carta.goto();
+            await carta.loadImage('cube.fits');
             await carta.selectMenuItem('File', 'Save Image');
             const browser = page.getByTestId('file-browser-dialog');
             await browser.locator('.edit-path-button').click();
             const directory = browser.getByPlaceholder(
                 'Input directory path with respect to the top level folder',
             );
-            await directory.fill(fixtureBrowserPath.slice(1));
+            await directory.fill(
+                fixtureBrowserPath.slice(1) + '/' + path.basename(folder),
+            );
             await directory.press('Enter');
             const name = browser.getByPlaceholder('Enter file name');
             await name.fill('');
@@ -51,6 +68,10 @@ test.describe('Loading Files', () => {
                 exact: true,
             });
             await expect(save).toBeDisabled();
+            await name.press('Enter');
+            await expect(browser).toBeVisible();
+            expect(writes).toBe(0);
+            expect(readdirSync(folder)).toEqual([]);
             await browser
                 .locator('.coordinate-select select')
                 .first()
@@ -59,15 +80,18 @@ test.describe('Loading Files', () => {
             await browser.getByPlaceholder('First channel').press('Tab');
             await browser.getByPlaceholder('Last channel').fill('3');
             await browser.getByPlaceholder('Last channel').press('Tab');
+            expect(writes).toBe(0);
             await name.fill(filename);
+            await expect(save).toBeEnabled();
             await save.click();
             await expect(browser).toBeHidden({ timeout: 30_000 });
             await expect.poll(() => existsSync(output)).toBe(true);
+            expect(writes).toBe(1);
             const header = readFileSync(output)
                 .subarray(0, 2880)
                 .toString('ascii');
             expect(header).toMatch(/NAXIS3\s*=\s*3\s/);
-            await carta.loadImage(filename);
+            await load(page, filename, false, folder);
             await expect
                 .poll(() => getFrames(page))
                 .toMatchObject([{ filename, channels: 3 }]);
@@ -80,8 +104,8 @@ test.describe('Loading Files', () => {
                 contentType: 'image/png',
             });
         } finally {
-            // Only this test's UUID-named export is removed.
             if (existsSync(output)) rmSync(output);
+            rmdirSync(folder);
         }
     });
 
@@ -1023,3 +1047,55 @@ for (const catalog of [false, true]) {
         }
     });
 }
+
+test('A sign-in redirect preserves a filename with reserved characters after refresh', async ({
+    page,
+    baseURL,
+}) => {
+    const name = 'cube + %23 # ' + randomUUID() + '.fits';
+    const file = path.join(fixtureFolder, name);
+    copyFileSync(path.join(fixtureFolder, 'cube.fits'), file);
+    try {
+        const target = new URL('/', baseURL);
+        target.searchParams.set('folder', fixtureBrowserPath);
+        target.searchParams.set('files', name);
+        const login = new URL('/test-login', baseURL);
+        login.searchParams.set('next', target.href);
+        await page.route(login.href, (route) =>
+            route.fulfill({
+                status: 302,
+                headers: {
+                    location: new URL(route.request().url()).searchParams.get(
+                        'next',
+                    )!,
+                },
+            }),
+        );
+        await page.route('**/database/preferences', (route) =>
+            route.fulfill({
+                json: {
+                    success: true,
+                    preferences: {
+                        telemetryMode: 'none',
+                        telemetryConsentShown: true,
+                    },
+                },
+            }),
+        );
+        await page.goto(login.href);
+        async function check() {
+            await expect
+                .poll(() => getFrames(page))
+                .toMatchObject([{ filename: name, channels: 5 }]);
+            await expect(
+                page.getByTestId('image-view-header-title'),
+            ).toHaveText(name);
+            expect(await pixel(page, 8, 8, true)).toBeCloseTo(1.5, 5);
+        }
+        await check();
+        await page.reload();
+        await check();
+    } finally {
+        rmSync(file);
+    }
+});

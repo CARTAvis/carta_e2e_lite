@@ -1,6 +1,6 @@
 # Matching test plan
 
-**Source:** [`tests/Matching.spec.ts`](../tests/Matching.spec.ts) · **Cases:** 14 (1 expected failure)
+**Source:** [`tests/Matching.spec.ts`](../tests/Matching.spec.ts) · **Cases:** 19 (1 expected failure)
 
 Spatial matching of wide-field and rotated images, and what follows a matched image: cursor info, catalog and vector overlays, region rendering, region files, region inheritance, moments and PV images.
 
@@ -50,6 +50,13 @@ npm test -- --project=test-group3 tests/Matching.spec.ts
 
 ## Regression checks
 
-| Case                                 | Action                                                                                                 | Expected result                                                                                                                                                       |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Unmatch an image with smaller pixels | Freeze the cursor on `contour-dashes.fits`, match `contour-dashes-matched.fits` to it, and unmatch it. | The cursor value is asked for at the matched position. The view spans the same sky after unmatching ([#3262](https://github.com/CARTAvis/carta-frontend/issues/3262)) |
+| Case                                 | Action                                                                                                                                                                                    | Expected result                                                                                                                                                                           |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Frozen cursor                        | Freeze at (40, 12) before XY matching the two contour-dashes images. Unfreeze and move to (44, 9).                                                                                        | On the fine grid the displayed, requested and sampled pixels agree at (81, 25) then (89, 19). Values are 12.5 and 9.5.                                                                    |
+| Unmatch an image with smaller pixels | Match the two grids with 2:1 pixel scales, activate the finer one and turn off XY matching.                                                                                               | The angular width, sky center and screen position of the off-center landmark stay fixed ([#3262](https://github.com/CARTAvis/carta-frontend/issues/3262)).                                |
+| Regions of one clock reading         | Hold the browser clock while adding a point to each of two unmatched cubes. Add a line with width 7 to the second one. Match, unmatch, change the second line to width 9 and match again. | Both points remain. The two lines keep widths 7 and 9 ([#3318](https://github.com/CARTAvis/carta-frontend/issues/3318)).                                                                  |
+| Export with late vectors             | Hold the vector data of a matched image, export the reference as PNG, then release the data and export again. Hold new data, and send the error of the backend during an export.          | The first export waits for the data. The two PNG files are the same. The error ends the wait, also for the next export ([#3318](https://github.com/CARTAvis/carta-frontend/issues/3318)). |
+
+## Matched rotated region in DS9 and CRTF (two cases)
+
+With the shifted cube active and spatially matched, export a 5 × 3 pixel rectangle at (5, 9) in the reference grid, rotated by 30°. Parse each world-coordinate file. Compare its ICRS position with the independent SIN projection to seven decimal places and its size with 18 × 10.8 arcsec. Delete the source, import with the reference active and check sky position, rotation, exact enclosed pixel set and the Statistics count and mean.

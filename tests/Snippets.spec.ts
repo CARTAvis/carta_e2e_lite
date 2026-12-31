@@ -307,3 +307,58 @@ colorBlendingStore.setAlpha(1, 0.7); // The second layer
         await carta.screenShot(viewerCanvas, 'snippets-color-blending3.png');
     });
 });
+
+const scriptingTest = test.extend<{}, { scripting: boolean }>({
+    scripting: [true, { scope: 'worker' }],
+});
+scriptingTest(
+    'The scripting bridge recovers after an invalid map projection',
+    async ({ page, request }) => {
+        await new PlaywrightDevPage(page).goto();
+        await page.waitForFunction(
+            () => (window as any).app.backendService.sessionId > 0,
+        );
+        const session_id = await page.evaluate(() => {
+            const app = (window as any).app;
+            app.sampleProfiles = new Map([
+                ['a', { samples: new Float32Array([-1.5, 0, 2]) }],
+                ['b', { samples: new Float32Array([4, 8]) }],
+            ]);
+            return app.backendService.sessionId;
+        });
+        async function project(return_path: string) {
+            const result = await request.post(
+                new URL('/api/scripting/action', page.url()).href,
+                {
+                    data: {
+                        session_id,
+                        path: '',
+                        action: 'fetchParameter',
+                        parameters: [
+                            {
+                                macroTarget: '',
+                                macroVariable: 'sampleProfiles',
+                            },
+                        ],
+                        async: false,
+                        return_path,
+                    },
+                },
+            );
+            expect(result.ok()).toBe(true);
+            return result.json();
+        }
+        const expected = {
+            success: true,
+            response: { a: [-1.5, 0, 2], b: [4, 8] },
+        };
+        expect(await project('samples')).toEqual(expected);
+        for (const path of ['samples.missing', 'samples[']) {
+            expect(await project(path)).toEqual({
+                success: false,
+                message: 'Response path not found: ' + path,
+            });
+        }
+        expect(await project('samples')).toEqual(expected);
+    },
+);

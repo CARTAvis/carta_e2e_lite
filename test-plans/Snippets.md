@@ -1,6 +1,6 @@
 # Snippets test plan
 
-**Source:** [`tests/Snippets.spec.ts`](../tests/Snippets.spec.ts) · **Cases:** 6
+**Source:** [`tests/Snippets.spec.ts`](../tests/Snippets.spec.ts) · **Cases:** 7
 
 Code Snippets workflows that create or modify image products.
 
@@ -33,3 +33,7 @@ npm test -- --project=test-group3 tests/snippets.spec.ts
 ## Coverage additions
 
 Require exactly four fitted components, four finite positive amplitudes and eight finite positive FWHM axes. Remove the broad assertion catch/fallback; retain model/residual PNG comparisons.
+
+## Scripting bridge recovery
+
+The bridge test uses its own loopback worker with scripting enabled. An externally managed backend must provide the scripting endpoint. Project two Float32Array profiles from a Map through fetchParameter and compare both arrays exactly. Verify samples.missing and samples[ return explicit path errors. Repeat the valid projection in the same session.

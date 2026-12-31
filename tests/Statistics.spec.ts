@@ -1,7 +1,13 @@
 import { readFile } from 'node:fs/promises';
 
 import { test, expect, type Locator, type Page } from '../fixtures';
-import { PlaywrightDevPage, pixel } from '../utilities';
+import {
+    PlaywrightDevPage,
+    pixel,
+    open,
+    control,
+    waitForPaint,
+} from '../utilities';
 
 async function checkDerivedStatistics(table: Locator, scale = 1) {
     const samples = Array.from({ length: 256 }, (_, index) => {
@@ -1116,4 +1122,276 @@ test.describe('Extra statistics quantities', () => {
             await carta.resetAllPreferences();
         }
     });
+});
+
+for (const scenario of ['settled', 'rapid', 'delayed']) {
+    const delayed = scenario === 'delayed';
+    const rapid = scenario === 'rapid';
+    test(
+        delayed
+            ? 'A late region statistics reply cannot replace the image table or TSV'
+            : rapid
+              ? 'Replacing a statistics region within one requirements interval uses the new mean'
+              : 'Deleting the only statistics and moments region allows a new selection',
+        async ({ page }) => {
+            // Put deletion and reselection in one requirements interval
+            // without relying on the speed of the browser or backend.
+            if (rapid)
+                await page.addInitScript(() => {
+                    const schedule = window.setInterval.bind(window);
+                    window.setInterval = ((
+                        callback: TimerHandler,
+                        delay?: number,
+                        ...args: any[]
+                    ) => {
+                        if (typeof callback !== 'function')
+                            return schedule(callback, delay, ...args);
+                        return schedule(
+                            function (this: Window, ...values: any[]) {
+                                const w = window as any;
+                                if (
+                                    w.pauseRequirements &&
+                                    callback === w.app?.recalculateRequirements
+                                )
+                                    return;
+                                return callback.apply(this, values);
+                            },
+                            delay,
+                            ...args,
+                        );
+                    }) as typeof window.setInterval;
+                });
+            let release: (() => void) | undefined;
+            if (delayed)
+                await page.routeWebSocket(
+                    (url) => url.hostname === 'localhost',
+                    (ws) => {
+                        const server = ws.connectToServer();
+                        server.onMessage((message) => {
+                            // REGION_STATS_DATA, field 2 is the signed fixed-width region ID.
+                            if (
+                                Buffer.isBuffer(message) &&
+                                message.length >= 13 &&
+                                message.readUInt16LE(0) === 27 &&
+                                message.readInt32LE(
+                                    message[8] === 0x0d ? 14 : 9,
+                                ) === 1
+                            ) {
+                                release = () => ws.send(message);
+                                return;
+                            }
+                            ws.send(message);
+                        });
+                    },
+                );
+            const carta = new PlaywrightDevPage(page);
+            if (delayed) {
+                await carta.goto();
+                await carta.loadImage('cube.fits');
+            } else await open(page);
+            await carta.selectMenuItem('Widgets', 'Statistics Widget');
+            const widget = page.getByTestId('stats-0-content');
+            const table = widget.getByTestId('statistics-table');
+            const source = widget.getByTestId('region-dropdown');
+            const add = async (y: number) =>
+                page.evaluate(async (y) => {
+                    const set = (window as any).app.activeFrame.regionSet;
+                    const region = await set.addRegionAsync(3, [
+                        { x: 8, y },
+                        { x: 3, y: 3 },
+                    ]);
+                    return String(region.regionId);
+                }, y);
+            // Prime the full-image result before the region subscription.
+            await expect
+                .poll(async () =>
+                    parseFloat(
+                        await statsValue(table, 'NumPixels').innerText(),
+                    ),
+                )
+                .toBe(255);
+            const first = await add(4);
+            await source.selectOption(first);
+            if (delayed) await expect.poll(() => !!release).toBe(true);
+            else {
+                await control(page, 'region-dropdown').selectOption(first);
+                await expect(statsValue(table, 'Mean')).toContainText('1.25');
+            }
+            await page.evaluate((rapid) => {
+                const w = window as any;
+                w.pauseRequirements = rapid;
+                w.app.deleteRegion(w.app.activeFrame.regionSet.regions[1]);
+            }, rapid);
+            await expect(source).toHaveValue('-3');
+            const values = cubeSamples(0);
+            const mean = values.reduce((a, b) => a + b, 0) / values.length;
+            const check = async () => {
+                await expect
+                    .poll(async () =>
+                        parseFloat(
+                            await statsValue(table, 'NumPixels').innerText(),
+                        ),
+                    )
+                    .toBe(255);
+                await expect
+                    .poll(async () =>
+                        parseFloat(await statsValue(table, 'Mean').innerText()),
+                    )
+                    .toBeCloseTo(mean, 6);
+            };
+            await check();
+            if (delayed) {
+                release!();
+                await waitForPaint(page);
+                await check();
+                await table.hover();
+                const pending = page.waitForEvent('download');
+                await widget
+                    .locator('.stats-export-data a')
+                    .filter({ has: page.locator('[data-icon="th"]') })
+                    .click();
+                const lines = (
+                    await readFile((await (await pending).path())!, 'utf8')
+                ).split('\n');
+                const value = (name: string) =>
+                    parseFloat(
+                        lines
+                            .find((line) => line.startsWith(name))!
+                            .split('\t')[1],
+                    );
+                expect(value('NumPixels')).toBe(255);
+                expect(value('Mean')).toBeCloseTo(mean, 6);
+            } else {
+                await expect(control(page, 'region-dropdown')).toHaveValue(
+                    '-3',
+                );
+                await expect(control(page, 'generate-button')).toBeEnabled();
+                if (!rapid)
+                    await expect
+                        .poll(() =>
+                            page.evaluate((id) => {
+                                const app = (window as any).app;
+                                return !app.statsRequirementsOf(
+                                    app.activeFrame.frameInfo.fileId,
+                                    Number(id),
+                                )?.statsConfigs.length;
+                            }, first),
+                        )
+                        .toBe(true);
+                const second = await add(12);
+                await source.selectOption(second);
+                await control(page, 'region-dropdown').selectOption(second);
+                await expect(source).toHaveValue(second);
+                await expect(control(page, 'region-dropdown')).toHaveValue(
+                    second,
+                );
+                const center = await page.evaluate(
+                    () =>
+                        (window as any).app.activeFrame.regionSet.regions[1]
+                            .center.y,
+                );
+                expect(center).toBe(12);
+                const regionMean = async () =>
+                    parseFloat(await statsValue(table, 'Mean').innerText());
+                await expect(control(page, 'generate-button')).toBeEnabled();
+                if (!rapid) {
+                    await expect.poll(regionMean).toBe(1.75);
+                    return;
+                }
+                await page.evaluate(() => {
+                    const w = window as any;
+                    w.pauseRequirements = false;
+                    w.app.recalculateRequirements();
+                });
+                // AppStore.recalculateStatsRequirements compares the IDs
+                // on consecutive ticks. Reusing an ID can hide a new region.
+                await expect
+                    .poll(regionMean)
+                    .toBe(1.75)
+                    .catch(async (error) => {
+                        if (first !== second || (await regionMean()) !== 1.25)
+                            throw error;
+                        expect(
+                            parseFloat(
+                                await statsValue(
+                                    table,
+                                    'NumPixels',
+                                ).innerText(),
+                            ),
+                        ).toBe(9);
+                    });
+                // Remove once replacing a region within one tick refreshes its data.
+                test.fail(
+                    true,
+                    'The replacement inherits the previous 1.25 K mean',
+                );
+                expect(await regionMean()).toBe(1.75);
+            }
+        },
+    );
+}
+
+test('Blank statistics become one finite zero in the table and TSV', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    // Channel 2 has NaN at (1,1) and an exact zero at (2,1).
+    await page.evaluate(() => (window as any).app.activeFrame.setChannel(2));
+    await expect
+        .poll(() =>
+            page.evaluate(() => (window as any).app.activeFrame.channel),
+        )
+        .toBe(2);
+    await carta.selectMenuItem('Widgets', 'Statistics Widget');
+    const widget = page.getByTestId('stats-0-content');
+    const table = widget.getByTestId('statistics-table');
+    const id = await page.evaluate(
+        async () =>
+            (
+                await (window as any).app.activeFrame.regionSet.addRegionAsync(
+                    3,
+                    [
+                        { x: 1, y: 1 },
+                        { x: 1, y: 1 },
+                    ],
+                )
+            ).regionId,
+    );
+    await widget.getByTestId('region-dropdown').selectOption(String(id));
+    for (const count of [0, 1]) {
+        if (count)
+            await page.evaluate(() =>
+                (
+                    window as any
+                ).app.activeFrame.regionSet.regions[1].setControlPoints([
+                    { x: 1.5, y: 1 },
+                    { x: 2, y: 1 },
+                ]),
+            );
+        await expect
+            .poll(async () =>
+                parseFloat(await statsValue(table, 'NumPixels').innerText()),
+            )
+            .toBe(count);
+        await expect(statsValue(table, 'Mean')).toContainText(
+            count ? /^0(?:\.0+)?(?:e[+-]?0+)?\s*K/i : /NaN/i,
+        );
+        await table.hover();
+        const pending = page.waitForEvent('download');
+        await widget
+            .locator('.stats-export-data a')
+            .filter({ has: page.locator('[data-icon="th"]') })
+            .click();
+        const lines = (
+            await readFile((await (await pending).path())!, 'utf8')
+        ).split('\n');
+        const value = (key: string) =>
+            lines.find((l) => l.split('\t')[0].trim() === key)!.split('\t')[1];
+        expect(Number(value('NumPixels'))).toBe(count);
+        expect(value('Mean')).toMatch(
+            count ? /^0(?:\.0+)?(?:e[+-]?0+)?$/i : /^NaN$/i,
+        );
+    }
 });
