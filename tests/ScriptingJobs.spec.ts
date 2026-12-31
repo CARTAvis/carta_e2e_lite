@@ -19,7 +19,7 @@ const cube = (x: number, y: number, channel = 0) =>
         : (x === 2 ? channel - 2 : 2 ** channel) * (1 + y / 16);
 
 /** The CARTA.RegionType of the regions that the tests add. */
-const RegionType = { line: 1, rectangle: 3 };
+const RegionType = { line: 1, polyline: 2, rectangle: 3 };
 
 /** Runs a method of the scripting API in the page. Gives the message of the error when it throws. */
 const call = (page: Page, method: string, ...args: unknown[]) =>
@@ -99,6 +99,9 @@ async function holdMessages(page: Page, baseURL: string, held: number) {
     );
     return {
         count: () => waiting.length,
+        hold: () => {
+            isHolding = true;
+        },
         release: () => {
             isHolding = false;
             waiting.splice(0).forEach((send) => send());
@@ -106,6 +109,7 @@ async function holdMessages(page: Page, baseURL: string, held: number) {
     };
 }
 
+const RASTER_TILE_DATA = 32;
 const VECTOR_OVERLAY_TILE_DATA = 82;
 
 /** Draws vectors of the intensity in every pixel. */
@@ -588,6 +592,46 @@ test.describe('Scripting Jobs', () => {
         await expect(page.locator('.pv-preview-widget')).toHaveCount(0);
     });
 
+    test('Previews a PV image along a polyline', async ({ page }) => {
+        const fileId = await openImage(page, 'pv-matched-cube.fits', {
+            imageCompressionQuality: 24,
+        });
+        const regionId = await addRegion(page, RegionType.polyline, [
+            { x: 20, y: 50 },
+            { x: 40, y: 50 },
+            { x: 40, y: 70 },
+        ]);
+        const started = await call(
+            page,
+            'startPvPreview',
+            fileId,
+            { regionId, width: 1, channels: { min: 1, max: 3 } },
+            { waitMs: 20_000 },
+        );
+        expect(started).toMatchObject({
+            status: 'done',
+            result: { height: 3 },
+        });
+        // One sample for each pixel of the path, from its start: x goes from 20 to 40, then stays.
+        const columns = Array.from({ length: 41 }, (_, i) =>
+            Math.min(20 + i, 40),
+        );
+        const samples = await page.evaluate(() => {
+            const [frame] = (window as any).app.previewFrames.values() as any[];
+            return Array.from(frame.previewPVRasterData as Float32Array);
+        });
+        expect(samples).toHaveLength(3 * columns.length);
+        [100, 200, 300].forEach((base, row) =>
+            columns.forEach((x, i) =>
+                expect(samples[row * columns.length + i]).toBeCloseTo(
+                    base + x,
+                    2,
+                ),
+            ),
+        );
+        await call(page, 'stopPvPreview', started.result.previewId);
+    });
+
     test('Exports the image after its vectors are drawn', async ({
         page,
         baseURL,
@@ -645,6 +689,140 @@ test.describe('Scripting Jobs', () => {
         vectors.release();
         expect(await call(page, 'waitForDrawn', { timeoutMs: 10_000 })).toEqual(
             { isComplete: true, pending: [] },
+        );
+    });
+
+    test('Waits for the tiles of a channel map', async ({ page, baseURL }) => {
+        const tiles = await holdMessages(page, baseURL!, RASTER_TILE_DATA);
+        tiles.release();
+        await openImage(page, 'cube.fits');
+        expect(await call(page, 'waitForDrawn', { timeoutMs: 10_000 })).toEqual(
+            { isComplete: true, pending: [] },
+        );
+
+        tiles.hold();
+        await page.evaluate(() =>
+            (window as any).app.channelMapStore.setChannelMapEnabled(true),
+        );
+        await expect.poll(tiles.count).toBeGreaterThan(0);
+        expect(
+            await call(page, 'waitForDrawn', { timeoutMs: 2_000 }),
+        ).toMatchObject({ isComplete: false, pending: ['tiles'] });
+
+        tiles.release();
+        expect(await call(page, 'waitForDrawn', { timeoutMs: 10_000 })).toEqual(
+            { isComplete: true, pending: [] },
+        );
+    });
+
+    test('Takes a screenshot with a region that was just added', async ({
+        page,
+    }) => {
+        await openImage(page, 'cube.fits');
+        await call(page, 'waitForDrawn', { timeoutMs: 10_000 });
+        // A color that the color map and the axes do not have.
+        const magenta = [255, 0, 255];
+        const count = async () => {
+            const { dataUrl } = await call(page, 'screenshot', { maxWidth: 0 });
+            return page.evaluate(
+                async ({ dataUrl, rgb }) => {
+                    const image = new Image();
+                    image.src = dataUrl;
+                    await image.decode();
+                    const canvas = document.createElement('canvas');
+                    canvas.width = image.width;
+                    canvas.height = image.height;
+                    const context = canvas.getContext('2d')!;
+                    context.drawImage(image, 0, 0);
+                    const { data } = context.getImageData(
+                        0,
+                        0,
+                        image.width,
+                        image.height,
+                    );
+                    let pixels = 0;
+                    for (let i = 0; i < data.length; i += 4)
+                        if (rgb.every((c, k) => Math.abs(data[i + k] - c) < 10))
+                            pixels++;
+                    return pixels;
+                },
+                { dataUrl: dataUrl as string, rgb: magenta },
+            );
+        };
+        expect(await count()).toBe(0);
+        await page.evaluate(async (type) => {
+            const { regionSet } = (window as any).app.activeFrame;
+            const region = await regionSet.addRegionAsync(type, [
+                { x: 8, y: 8 },
+                { x: 6, y: 6 },
+            ]);
+            region.setColor('#ff00ff');
+        }, RegionType.rectangle);
+        // The outline is hundreds of pixels long.
+        expect(await count()).toBeGreaterThan(200);
+    });
+
+    test('Reads the value of a pixel in a polarization that is not shown', async ({
+        page,
+    }) => {
+        const fileId = await openImage(page, 'stokes-varying.fits');
+        // Pixel (8, 8) is 3 in Q and 4.5 in U in the first channel. The image shows I.
+        for (const [stokes, value] of [
+            ['Q', 3],
+            ['U', 4.5],
+        ])
+            expect(
+                await call(page, 'getPixelValue', fileId, 8, 8, { stokes }),
+            ).toMatchObject({ stokes, value, channel: 0 });
+        expect(await call(page, 'getPixelValue', fileId, 8, 8)).toMatchObject({
+            stokes: 'I',
+        });
+    });
+
+    test('Reads the value of a pixel without moving the cursor', async ({
+        page,
+    }) => {
+        const fileId = await openImage(page, 'cube.fits');
+        const state = () =>
+            page.evaluate(() => {
+                const app = (window as any).app;
+                const { regionSet, cursorInfo } = app.activeFrame;
+                return {
+                    cursor: cursorInfo.posImageSpace,
+                    regions: regionSet.regions.map((r: any) => r.regionId),
+                    profiles: [...app.spatialProfiles.keys()],
+                };
+            });
+        await call(page, 'waitForDrawn', { timeoutMs: 10_000 });
+        const before = await state();
+        for (const channel of [0, 3]) {
+            if (channel) await setChannel(page, channel);
+            for (const [x, y] of [
+                [2, 8],
+                [15, 0],
+                [0, 15],
+            ])
+                expect(await call(page, 'getPixelValue', fileId, x, y)).toEqual(
+                    {
+                        fileId,
+                        x,
+                        y,
+                        channel,
+                        stokes: null,
+                        value: cube(x, y, channel),
+                        unit: 'K',
+                    },
+                );
+        }
+        expect(await call(page, 'getPixelValue', fileId, 1, 1)).toMatchObject({
+            value: null,
+        });
+        expect(await call(page, 'getPixelValue', fileId, 16, 0)).toContain(
+            '[invalid_settings]',
+        );
+        expect(await state()).toEqual(before);
+        expect(await call(page, 'devicePixelRatio')).toBe(
+            await page.evaluate(() => window.devicePixelRatio),
         );
     });
 
