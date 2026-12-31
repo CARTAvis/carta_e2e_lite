@@ -1,5 +1,12 @@
 import { expect, test, type Page } from '../fixtures';
-import { PlaywrightDevPage } from '../utilities';
+import {
+    PlaywrightDevPage,
+    fixtureBrowserPath,
+    fixtureFolder,
+} from '../utilities';
+import { readFile, unlink } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 
 // test_data/create-regions.mjs writes the same five shapes in five dialects.
 // CARTA control points: rectangle = [center, full size]; ellipse = [center,
@@ -458,8 +465,13 @@ test('Selecting all annotations to export keeps the selected regions', async ({
             { x: 3, y: 3 },
         ];
         // Rectangles are type 3 and rectangle annotations are type 10.
-        for (const type of [3, 10, 3, 10])
-            await regionSet.addRegionAsync(type, points);
+        for (const [i, type] of [3, 10, 3, 10].entries()) {
+            const region = await regionSet.addRegionAsync(type, [
+                { x: 3 + i * 3, y: 5 },
+                points[1],
+            ]);
+            region.setName('shape' + (i + 1));
+        }
     });
     await carta.selectMenuItem('File', 'Export Regions');
     const dialog = browser(page);
@@ -471,16 +483,55 @@ test('Selecting all annotations to export keeps the selected regions', async ({
     const annotations = dialog.getByLabel('Select all annotations');
     const regions = dialog.getByLabel('Select all regions');
     await expect.poll(selected).toEqual([1, 2, 3, 4]);
-    for (const [toggled, kept] of [
-        [annotations, regions],
-        [regions, annotations],
+    const toggleAnnotations = dialog.getByText('Select all annotations', {
+        exact: true,
+    });
+    const toggleRegions = dialog.getByText('Select all regions', {
+        exact: true,
+    });
+    for (const [toggled, kept, label] of [
+        [annotations, regions, toggleAnnotations],
+        [regions, annotations, toggleRegions],
     ]) {
-        await toggled.click({ force: true });
+        await label.click();
         await expect(toggled).not.toBeChecked();
         await expect(kept).toBeChecked();
-        await toggled.click({ force: true });
+        await label.click();
         await expect(toggled).toBeChecked();
         await expect(kept).toBeChecked();
         expect(await selected()).toEqual([1, 2, 3, 4]);
+    }
+    await dialog.getByText('shape3', { exact: true }).click();
+    await expect.poll(selected).toEqual([1, 2, 4]);
+    await toggleAnnotations.click();
+    await expect.poll(selected).toEqual([1]);
+    await toggleAnnotations.click();
+    await expect.poll(selected).toEqual([1, 2, 4]);
+    const filename = 'subset-' + randomUUID() + '.reg';
+    const output = path.join(fixtureFolder, filename);
+    await dialog.locator('.edit-path-button').click();
+    const directory = dialog.getByPlaceholder(
+        'Input directory path with respect to the top level folder',
+    );
+    await directory.fill(fixtureBrowserPath);
+    await directory.press('Enter');
+    await dialog.getByTestId('export-region-file-type-dropdown').click();
+    await page.getByRole('menuitem', { name: 'DS9 region file' }).click();
+    await dialog.getByPlaceholder('Enter file name').fill(filename);
+    try {
+        await dialog
+            .getByRole('button', { name: 'Export regions', exact: true })
+            .click();
+        await expect(dialog).toBeHidden();
+        const file = await readFile(output, 'utf8');
+        expect(file.match(/shape[1-4]/g)?.sort()).toEqual([
+            'shape1',
+            'shape2',
+            'shape4',
+        ]);
+    } finally {
+        await unlink(output).catch((error) => {
+            if (error.code !== 'ENOENT') throw error;
+        });
     }
 });

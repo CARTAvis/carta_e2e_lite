@@ -1,6 +1,6 @@
 # Profilers test plan
 
-**Source:** [`tests/Profilers.spec.ts`](../tests/Profilers.spec.ts) · **Cases:** 36
+**Source:** [`tests/Profilers.spec.ts`](../tests/Profilers.spec.ts) · **Cases:** 37
 
 Spatial and spectral profiles, formatting, smoothing, fitting and viewer connection.
 
@@ -90,3 +90,7 @@ The frontend unit tests retain the conversion coefficient matrix. These E2E case
 ## Blank spatial row
 
 In channel 2 of `conv-blank-rows.fits`, move from row 6 to row 7 and then row 8. Check every X sample and the visible readout at X = 5. The 61 K peak becomes NaN and recovers to 13 K. Attach one plot PNG per row.
+
+## Delayed Q while displaying U
+
+Use the point (8, 8) on `stokes-varying.fits`. Hold the real Q spectrum, switch to U, then deliver Q and wait for it in the cache. The only active line and TSV must contain 4.5, 8.25, 15, 27 and 48 K. Check the channel-one frequency marker and switch back to Q for 3, 6.75, 15, 33 and 72 K.

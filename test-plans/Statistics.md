@@ -1,6 +1,6 @@
 # Statistics test plan
 
-**Source:** [`tests/Statistics.spec.ts`](../tests/Statistics.spec.ts) · **Cases:** 14
+**Source:** [`tests/Statistics.spec.ts`](../tests/Statistics.spec.ts) · **Cases:** 15
 
 Statistics for regions across images and Stokes planes, computed polarization components, recomputation after animating other planes, and the optional extra quantities.
 
@@ -62,3 +62,7 @@ Full-image checks cover all ten statistics. Independently derive RMS, sample sta
 - Select a 3 × 3 rectangle at (8, 4) in Statistics and Moments. Delete it and verify Active falls back to the whole image, including all 255 finite pixels and the independent mean. Generate stays available. Wait until the previous statistics request is cleared. A new rectangle at (8, 12) should give 1.75 K.
 - Repeat the replacement within one 200 ms update interval by holding the requirements callback through deletion and reselection. Resume updates and require 1.75 K. The expected failure applies only when the new rectangle reuses the ID and still reports the previous nine pixels’ mean of 1.25 K.
 - Hold the real region statistics reply, delete its source and release it after the image results arrive. Both the table and exported TSV must keep the full-image pixel count and mean.
+
+## No finite samples and one zero
+
+On channel 2 of `cube.fits`, select the blank pixel (1, 1). Check zero pixels and a NaN mean in the table and exported TSV. Extend the same rectangle to include (2, 1). Both outputs must now show one pixel and a mean of 0 K.

@@ -100,6 +100,77 @@ test.describe('Channel Map Widget', () => {
         await expect(
             page.getByTestId('channel-map-control-0-header-title'),
         ).toBeVisible();
+        await carta.loadImage('cube.fits');
+        await toggle(page, 'Enable channel map mode');
+        await toggle(page, 'Show channel string');
+        await widget(page)
+            .locator('.channel-map-channel-control-buttons button')
+            .last()
+            .click();
+        await expectChannels(page, [4]);
+        await page.evaluate(() => (window as any).app.closeCurrentFile(false));
+        await expect(widget(page)).toContainText('No file loaded');
+        await expect(labels(page)).toHaveCount(0);
+        await carta.loadImage('faint.fits');
+        if (
+            !(await widget(page)
+                .locator('input[type=checkbox]')
+                .first()
+                .isChecked())
+        )
+            await toggle(page, 'Enable channel map mode');
+        await expectChannels(page, [0, 1, 2, 3]);
+        await expect(startChannel(page)).toHaveValue('0');
+        await waitForChannelTiles(page, [0, 1, 2, 3]);
+        await page.evaluate(() => {
+            const app = (window as any).app;
+            app.preferenceStore.preferences.set('pixelGridVisible', false);
+            const c = app.activeFrame.renderConfig;
+            c.setColorMap('gray');
+            c.setScaling(0);
+            c.setCustomScale(0, 12e-6);
+        });
+        const centers = () =>
+            page
+                .locator('#raster-canvas')
+                .first()
+                .evaluate((source: HTMLCanvasElement) => {
+                    const copy = document.createElement('canvas');
+                    copy.width = source.width;
+                    copy.height = source.height;
+                    const ctx = copy.getContext('2d')!;
+                    ctx.drawImage(source, 0, 0);
+                    return [0, 1, 2, 3].map((i) =>
+                        Array.from(
+                            ctx.getImageData(
+                                Math.floor(copy.width * (i % 2 ? 0.75 : 0.25)),
+                                Math.floor(copy.height * (i < 2 ? 0.25 : 0.75)),
+                                1,
+                                1,
+                            ).data,
+                        ),
+                    );
+                });
+        // The central raster pixel falls on row 7 or 8 depending on panel rounding.
+        // Under a 0–12 microkelvin clip the four panels double in brightness.
+        await expect
+            .poll(async () =>
+                (await centers()).map(([r, g, b, a], i) => {
+                    const unit = (255 * 2 ** i) / 12;
+                    return (
+                        a === 255 &&
+                        r === g &&
+                        g === b &&
+                        r >= Math.floor(1.4375 * unit) - 1 &&
+                        r <= Math.ceil(1.5 * unit) + 1
+                    );
+                }),
+            )
+            .toEqual([true, true, true, true]);
+        await test.info().attach('shorter-map.png', {
+            body: await page.getByTestId('viewer-div').screenshot(),
+            contentType: 'image/png',
+        });
     });
 
     test('Navigates channels and pages, resizes the grid, and rejects invalid input', async ({

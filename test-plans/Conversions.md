@@ -51,3 +51,7 @@ CARTA_EXTERNAL_BACKEND=1 npx playwright test tests/Conversions.spec.ts --project
 ## Spectral intensity conversion (4 cases)
 
 Open the four `conv-intensity-*.fits` cubes and check the native menu selection and samples 1 through 5. Convert to K and export TSV. For the same velocity grid in m/s and km/s, the two Jy/beam profiles must match the same Rayleigh-Jeans prediction. Repeat with Jy/arcsec² and MJy/beam, accounting for beam area and the mega prefix. Check the axis labels and compare channels 0 and 4 in both plot and file within 0.02% ([#3264](https://github.com/CARTAvis/carta-frontend/issues/3264)).
+
+## Relative time across a leap day
+
+In the three-file time series, set a custom UTC reference and show hours. Enter 30 February 2024 at 16:00. Require a validation message and unchanged labels. Correct the day to 29 February. Compute elapsed hours from that epoch to 1 January 2026 at 16:00 UTC and check all three daily labels.

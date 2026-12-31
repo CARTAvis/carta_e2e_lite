@@ -1336,3 +1336,76 @@ test('Blank and flat planes recover contrast after percentile and bin edits', as
         }
     }
 });
+
+test('Empty histogram tail resets without changing raster clipping', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    const content = await openRenderConfig(page);
+    const canvas = content.locator('.histogram-plot canvas[role="img"]');
+    await expect(canvas).toBeVisible();
+    const axes = () =>
+        canvas.evaluate((element) => {
+            let fiber = (element as any)[
+                Object.keys(element).find((k) => k.startsWith('__reactFiber$'))!
+            ];
+            while (fiber && !fiber.stateNode?.plotRef) fiber = fiber.return;
+            const { x, y } = fiber.stateNode.plotRef.scales;
+            return [x.min, x.max, y.min, y.max];
+        });
+    const clip = () =>
+        page.evaluate(() => {
+            const c = (window as any).app.activeFrame.renderConfig;
+            return [c.scaleMinVal, c.scaleMaxVal];
+        });
+    const plottedCount = () =>
+        canvas.evaluate((element) => {
+            let fiber = (element as any)[
+                Object.keys(element).find((k) => k.startsWith('__reactFiber$'))!
+            ];
+            while (
+                fiber &&
+                !fiber.stateNode?.props?.multiPlotPropsMap?.has('histogram')
+            )
+                fiber = fiber.return;
+            const data =
+                fiber.stateNode.props.multiPlotPropsMap.get('histogram').data;
+            return data.reduce((sum: number, p: any) => sum + p.y, 0);
+        });
+    await expect.poll(async () => (await axes())[0]).toBeLessThan(-3);
+    await page.evaluate(() =>
+        (window as any).app.activeFrame.renderConfig.setCustomScale(0, 3),
+    );
+    await expect
+        .poll(async () =>
+            Math.abs((await renderedPixelRgb(page, 8, 8))[0] - 127.5),
+        )
+        .toBeLessThan(1);
+    const before = await axes();
+    const limits = await clip();
+    const rgb = await renderedPixelRgb(page, 8, 8);
+    // Channel zero has no pixels between the negative stripe and +1 K.
+    await page.evaluate(() =>
+        (window as any).app.widgetsStore.renderConfigWidgets
+            .get('render-config-0')
+            .setXBounds(-1, 0.5),
+    );
+    await expect
+        .poll(async () => (await axes()).slice(0, 2))
+        .toEqual([-1, 0.5]);
+    await expect.poll(plottedCount).toBe(0);
+    const [, , lo, hi] = await axes();
+    expect([lo, hi].every(Number.isFinite)).toBe(true);
+    expect(hi).toBeGreaterThan(lo);
+    expect(await clip()).toEqual(limits);
+    await canvas.dblclick({ force: true });
+    await expect.poll(axes).toEqual(before);
+    await expect.poll(plottedCount).toBe(255);
+    expect(await clip()).toEqual(limits);
+    expect(await renderedPixelRgb(page, 8, 8)).toEqual(rgb);
+    await content.getByTestId('clip-button-100').click();
+    await expect.poll(clip).toEqual([-3.875, 1.9375]);
+    await expect.poll(() => renderedPixelRgb(page, 8, 8)).not.toEqual(rgb);
+});

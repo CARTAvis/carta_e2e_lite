@@ -1,6 +1,6 @@
 # Stokes test plan
 
-**Source:** [`tests/Stokes.spec.ts`](../tests/Stokes.spec.ts) · **Cases:** 13
+**Source:** [`tests/Stokes.spec.ts`](../tests/Stokes.spec.ts) · **Cases:** 15
 
 Stokes cube assembly and analysis widget controls.
 
@@ -49,3 +49,7 @@ These cases inspect the props of the mounted scatter component to check the plot
 ## Paired downloads in Electron
 
 On macOS, set `CARTA_TEST_ELECTRON` to the absolute path of `Electron.app/Contents/MacOS/Electron` and run `npm test -- --workers=1 --retries=0 -g 'quLine TSV'` with the usual worker backend. The test uses a standalone Electron window and checks both completed native downloads in an isolated profile. This exercises the frontend without the packaged CARTA desktop shell. Leave the variable unset for Chromium.
+
+## Fractional scatter with missing intensity (two cases)
+
+At (8, 8) of `stokes-gaps.fits`, channel 1 has zero I and channel 3 has NaN I. Both fractional Q and U should have gaps at these positions. The zero divisor currently produces two infinities. The separate interaction test checks the original channel indices, selects the (250%, 250%) point at channel 2 and verifies all five absolute Q and U pairs after disabling fractional mode.

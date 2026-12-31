@@ -31,3 +31,7 @@ Merged dated selection/order/spatial matching into Animator. Reject single selec
 ## Close during playback
 
 Hold a raster tile after starting playback of `cube.fits`. Close the playing cube, release the tile and open `matching-cube.fits`. Require one frame, stopped playback, channel zero and 3 K at (8, 8). Under linear gray clipping at 0–3 K the reference pixels must be white and black.
+
+## Playback step controls
+
+Check First, Previous, Next and Last before, during and after playback. All four must be disabled while channels advance. After Stop, use First, Next, Last and Previous on the 110-channel cube and verify the active channel and slider show 0, 1, 109 and 108.

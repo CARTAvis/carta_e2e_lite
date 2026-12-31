@@ -47,3 +47,7 @@ The side-move and rotation arithmetic for simple shapes is covered by frontend `
 | Case                              | Action                                                                               | Expected result                                                                                                                      |
 | --------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Select all annotations or regions | With two rectangles and two annotations, untick and tick each of the two checkboxes. | The other kind stays selected and all four are selected at the end ([#3270](https://github.com/CARTAvis/carta-frontend/issues/3270)) |
+
+## Export a subset with annotations
+
+Create four named rectangles, alternating regions and annotations. Deselect shape3 and toggle all annotations off and on. Check the selected IDs after each change. Export DS9 and read the file. Only shape1, shape2 and shape4 should appear, each once. Delete the temporary file.

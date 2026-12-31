@@ -610,3 +610,104 @@ test('Set rest frequency selects the clicked image below a color-blended image',
     // The panel puts the focus in the field of the selected image.
     await expect(page.getByTestId('rest-freq-input-0')).toBeFocused();
 });
+
+test('Reordering three matched images and closing the reference preserves row targets', async ({
+    page,
+}, info) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    await carta.loadImage('stokes.Q.fits', true);
+    await carta.loadImage('stokes.U.fits', true);
+    await page.evaluate(() =>
+        (window as any).app.imageViewConfigStore.setMultiPanelEnabled(false),
+    );
+    const widget = page.getByTestId('layer-list-0-content');
+    await page.getByTestId('layer-list-0-header-title').click();
+    const row = (i: number) =>
+        widget.getByTestId('image-list-' + i + '-image-name');
+    const xy = (i: number) =>
+        widget.getByTestId('image-list-' + i + '-matching-xy');
+    for (const i of [1, 2])
+        if (!(await matchingState(page, 'xy'))[i].reference)
+            await xy(i).click();
+    await expect
+        .poll(async () =>
+            (await matchingState(page, 'xy')).map((f: any) => f.reference),
+        )
+        .toEqual([null, 'cube.fits', 'cube.fits']);
+    await page.evaluate(async () => {
+        const app = (window as any).app;
+        await app.spatialReference.regionSet.addRegionAsync(0, [
+            { x: 5, y: 9 },
+        ]);
+        app.reorderFrame(2, 0, 1);
+    });
+    await expect(row(0)).toHaveText('stokes.U.fits');
+    await expect(xy(1)).toHaveClass(/outlined/);
+    await row(1).click();
+    await page.evaluate(() => (window as any).app.closeCurrentFile(false));
+    await expect(row(1)).toHaveText('stokes.Q.fits');
+    await expect(xy(0)).toHaveClass(/outlined/);
+    await row(1).click();
+    await expect
+        .poll(() => matchingState(page, 'xy'))
+        .toEqual([
+            { filename: 'stokes.U.fits', reference: null },
+            { filename: 'stokes.Q.fits', reference: null },
+        ]);
+    // The matching column has another R button for raster scaling.
+    const layer = widget
+        .getByRole('button', { name: 'R', exact: true })
+        .and(widget.locator(':not([data-testid$="-matching-r"])'))
+        .nth(1);
+    await layer.click();
+    await expect.poll(() => rasterCenter(page)).toEqual([0, 0, 0, 0]);
+    await row(0).click();
+    await expect.poll(async () => (await rasterCenter(page))[3]).toBe(255);
+    await row(1).click();
+    await expect.poll(async () => (await rasterCenter(page))[3]).toBe(0);
+    await layer.click();
+    await expect.poll(async () => (await rasterCenter(page))[3]).toBe(255);
+    const v = await page.evaluate(() => {
+        const app = (window as any).app;
+        for (const f of app.frames) f.regionSet.clearSelection();
+
+        return app.activeFrame.requiredFrameView;
+    });
+    const canvas = page
+        .getByTestId('viewer-div')
+        .locator('.region-stage > .konvajs-content > canvas')
+        .first();
+    const box = (await canvas.boundingBox())!;
+    await page.mouse.click(
+        box.x + ((5 - v.xMin) / (v.xMax - v.xMin)) * box.width,
+        box.y + ((v.yMax - 9) / (v.yMax - v.yMin)) * box.height,
+    );
+    await expect
+        .poll(() =>
+            page.evaluate(() => {
+                const app = (window as any).app;
+                const set = app.activeFrame.regionSet;
+                return [
+                    app.activeFrame.filename,
+                    app.spatialReference.filename,
+                    set.selectedRegionIds.size,
+                    set.focusedRegion?.center.x,
+                    set.focusedRegion?.center.y,
+                ];
+            }),
+        )
+        // The point makes a pixel-to-sky round trip on unlinking.
+        .toEqual([
+            'stokes.Q.fits',
+            'stokes.U.fits',
+            1,
+            expect.closeTo(5, 6),
+            expect.closeTo(9, 6),
+        ]);
+    await info.attach('reordered-region.png', {
+        body: await page.getByTestId('viewer-div').screenshot(),
+        contentType: 'image/png',
+    });
+});

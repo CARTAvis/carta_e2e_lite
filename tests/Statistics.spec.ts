@@ -1330,3 +1330,68 @@ for (const scenario of ['settled', 'rapid', 'delayed']) {
         },
     );
 }
+
+test('Blank statistics become one finite zero in the table and TSV', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    // Channel 2 has NaN at (1,1) and an exact zero at (2,1).
+    await page.evaluate(() => (window as any).app.activeFrame.setChannel(2));
+    await expect
+        .poll(() =>
+            page.evaluate(() => (window as any).app.activeFrame.channel),
+        )
+        .toBe(2);
+    await carta.selectMenuItem('Widgets', 'Statistics Widget');
+    const widget = page.getByTestId('stats-0-content');
+    const table = widget.getByTestId('statistics-table');
+    const id = await page.evaluate(
+        async () =>
+            (
+                await (window as any).app.activeFrame.regionSet.addRegionAsync(
+                    3,
+                    [
+                        { x: 1, y: 1 },
+                        { x: 1, y: 1 },
+                    ],
+                )
+            ).regionId,
+    );
+    await widget.getByTestId('region-dropdown').selectOption(String(id));
+    for (const count of [0, 1]) {
+        if (count)
+            await page.evaluate(() =>
+                (
+                    window as any
+                ).app.activeFrame.regionSet.regions[1].setControlPoints([
+                    { x: 1.5, y: 1 },
+                    { x: 2, y: 1 },
+                ]),
+            );
+        await expect
+            .poll(async () =>
+                parseFloat(await statsValue(table, 'NumPixels').innerText()),
+            )
+            .toBe(count);
+        await expect(statsValue(table, 'Mean')).toContainText(
+            count ? /^0(?:\.0+)?(?:e[+-]?0+)?\s*K/i : /NaN/i,
+        );
+        await table.hover();
+        const pending = page.waitForEvent('download');
+        await widget
+            .locator('.stats-export-data a')
+            .filter({ has: page.locator('[data-icon="th"]') })
+            .click();
+        const lines = (
+            await readFile((await (await pending).path())!, 'utf8')
+        ).split('\n');
+        const value = (key: string) =>
+            lines.find((l) => l.split('\t')[0].trim() === key)!.split('\t')[1];
+        expect(Number(value('NumPixels'))).toBe(count);
+        expect(value('Mean')).toMatch(
+            count ? /^0(?:\.0+)?(?:e[+-]?0+)?$/i : /^NaN$/i,
+        );
+    }
+});

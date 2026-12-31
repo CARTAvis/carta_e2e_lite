@@ -643,3 +643,96 @@ test('Histogram widgets with different bins both follow the channel', async ({
         });
     }
 });
+
+for (const [file, scale] of [
+    ['cube.fits', 1],
+    ['faint.fits', 1e-6],
+] as const) {
+    test(
+        'Manual pixel bounds ignore histogram zoom on ' + file,
+        async ({ page }) => {
+            const carta = new PlaywrightDevPage(page);
+            await carta.goto();
+            await carta.loadImage(file);
+            await carta.selectMenuItem('Widgets', 'Histogram Widget');
+            await expect(
+                page.locator('.histogram-widget canvas[role="img"]'),
+            ).toBeVisible();
+            const state = () =>
+                page.evaluate(() => {
+                    const app = (window as any).app,
+                        f = app.activeFrame,
+                        w =
+                            app.widgetsStore.histogramWidgets.get(
+                                'histogram-0',
+                            );
+                    const all = app.regionHistograms
+                        .get(f.frameInfo.fileId)
+                        ?.get(-1)
+                        ?.get(f.requiredStokes);
+                    const h = (all?.get?.(w.configKey) ?? all)?.histograms;
+                    return {
+                        bounds: [w.minPix, w.maxPix],
+                        bins: Array.from(h?.bins ?? []),
+                        width: h?.binWidth,
+                        first: h?.firstBinCenter,
+                    };
+                });
+            await expect.poll(async () => (await state()).bins.length).toBe(16);
+            await page.evaluate(
+                (s) =>
+                    (window as any).app.widgetsStore.histogramWidgets
+                        .get('histogram-0')
+                        .setXBounds(s, 1.25 * s),
+                scale,
+            );
+            await page
+                .getByTestId('histogram-0-header-settings-button')
+                .click();
+            const field = (name: string) =>
+                page
+                    .locator('.histogram-settings-panel .bp6-form-group')
+                    .filter({ hasText: name });
+            await field('Auto pixel bounds')
+                .locator('.bp6-control-indicator')
+                .click();
+            const min = field('X min').getByRole('spinbutton'),
+                max = field('X max').getByRole('spinbutton');
+            // The bounds are the first and last centers of 16 bins across the data range.
+            const half = (1.9375 + 3.875) / 32;
+            expect(Number(await min.inputValue()) / scale).toBeCloseTo(
+                -3.875 + half,
+                4,
+            );
+            expect(Number(await max.inputValue()) / scale).toBeCloseTo(
+                1.9375 - half,
+                4,
+            );
+            await min.fill(String(-scale));
+            await min.press('Tab');
+            await max.fill(String(1.5 * scale));
+            await max.press('Tab');
+            await expect
+                .poll(async () => (await state()).bounds)
+                .toEqual([-scale, 1.5 * scale]);
+            await expect
+                .poll(async () => (await state()).width / scale)
+                .toBeCloseTo(2.5 / 16, 6);
+            const data = await state();
+            expect(data.first / scale).toBeCloseTo(-1 + 1.25 / 16, 6);
+            const bins = Array(16).fill(0);
+            for (let y = 0; y <= 8; y++) {
+                const i = Math.min(
+                    15,
+                    Math.floor(
+                        (Math.fround((1 + y / 16) * scale) + scale) /
+                            ((2.5 * scale) / 16),
+                    ),
+                );
+                // The backend includes the upper edge, rounded to float32 like the input pixels.
+                bins[i] += y === 1 ? 14 : 15;
+            }
+            expect(data.bins).toEqual(bins);
+        },
+    );
+}
