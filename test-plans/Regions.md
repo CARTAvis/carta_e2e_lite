@@ -53,3 +53,7 @@ npm test -- --project=test-group3 tests/Regions.spec.ts
 ## Point on a rotated grid
 
 On `conv-quarter-turn.fits`, edit the central point's world RA to 10:00:00.5. At zero declination the 90° rotation maps that 7.5 arcsec offset onto Y. Compare the SIN projection with the stored center and rendered anchor, then reopen the dialog and check the RA ([#3266](https://github.com/CARTAvis/carta-frontend/issues/3266)).
+
+## Draw over a point annotation and drag it
+
+Start a rectangle exactly on an existing point annotation. Verify the point stays fixed and the rectangle is a distinct region. Press Escape and drag from the original anchor toward the upper left. Only the point should move, with smaller image X and larger image Y.

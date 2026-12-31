@@ -1,7 +1,11 @@
+import { readFile, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { expect, test, type Page } from '../fixtures';
 import {
     control,
     fixtureBrowserPath,
+    fixtureFolder,
     generate,
     generateButton,
     generatorCloseBtn,
@@ -1672,3 +1676,166 @@ test('Unmatching an image with smaller pixels keeps the sky and landmark in plac
     // 1e-5 degree is 2% of a fine pixel.
     after.forEach((value, i) => expect(value).toBeCloseTo(before[i], 5));
 });
+
+for (const format of ['DS9', 'CRTF']) {
+    test(
+        'Matched rotated rectangle exports world coordinates to ' + format,
+        async ({ page }) => {
+            const carta = new PlaywrightDevPage(page);
+            await carta.goto();
+            await carta.loadImage('cube.fits');
+            await carta.loadImage('matching-cube.fits', true);
+            await toggleSpatialMatch(page, 1, true);
+            await activateRow(page, 1);
+            const center = { x: 5, y: 9 },
+                size = { x: 5, y: 3 };
+            await page.evaluate(
+                async ({ center, size }) => {
+                    await (
+                        window as any
+                    ).app.activeFrame.regionSet.addRegionAsync(
+                        3,
+                        [center, size],
+                        30,
+                        'SkyBox',
+                    );
+                },
+                { center, size },
+            );
+            const name =
+                'skybox-' +
+                randomUUID() +
+                (format === 'DS9' ? '.reg' : '.crtf');
+            const output = path.join(fixtureFolder, name);
+            const dialog = page.getByTestId('file-browser-dialog');
+            const directory = dialog.getByPlaceholder(
+                'Input directory path with respect to the top level folder',
+            );
+            try {
+                await carta.selectMenuItem('File', 'Export Regions');
+                await dialog.locator('.edit-path-button').click();
+                await directory.fill(fixtureBrowserPath);
+                await directory.press('Enter');
+                await dialog
+                    .getByTestId('export-region-file-type-dropdown')
+                    .click();
+                await page
+                    .getByRole('menuitem', { name: format + ' region file' })
+                    .click();
+                await dialog
+                    .getByRole('button', { name: /^(World|Pixel)$/ })
+                    .click();
+                await page
+                    .getByRole('menuitem', { name: 'World coordinates' })
+                    .click();
+                await dialog.getByPlaceholder('Enter file name').fill(name);
+                await dialog
+                    .getByRole('button', {
+                        name: 'Export regions',
+                        exact: true,
+                    })
+                    .click();
+                await expect(dialog).toBeHidden();
+                const text = await readFile(output, 'utf8');
+                expect(text).toMatch(/icrs/i);
+                const row = text
+                    .split('\n')
+                    .find((line) =>
+                        line.startsWith(format === 'DS9' ? 'box(' : 'rotbox'),
+                    )!;
+                const [lon, lat, width, height, angle] = row
+                    .match(/-?\d+(?:\.\d+)?/g)!
+                    .map(Number);
+                // Matched regions use the reference grid. Compare ICRS degrees before importing.
+                const expected = sinWorld(center, cubeGrid);
+                expect(lon).toBeCloseTo(expected.lon, 7);
+                expect(lat).toBeCloseTo(expected.lat, 7);
+                expect([width, height, angle]).toEqual([18, 10.8, 30]);
+                await activateRow(page, 0);
+                await page.evaluate(() => {
+                    const f = (window as any).app.activeFrame;
+                    f.regionSet.deleteRegion(f.regionSet.regions[1]);
+                });
+                await carta.selectMenuItem('File', 'Import Regions');
+                await pickFile(
+                    page,
+                    name,
+                    fixtureBrowserPath,
+                    'fileList',
+                    'Load region',
+                );
+                const geometry = () =>
+                    page.evaluate(() => {
+                        const r = (window as any).app.activeFrame.regionSet
+                            .regions[1];
+                        return (
+                            r && {
+                                center: r.center,
+                                size: r.size,
+                                rotation: r.rotation,
+                            }
+                        );
+                    });
+                await expect.poll(geometry).toBeTruthy();
+                const got = await geometry();
+                const sky = sinWorld(got.center, cubeGrid);
+                expect(sky.lon).toBeCloseTo(expected.lon, 7);
+                expect(sky.lat).toBeCloseTo(expected.lat, 7);
+                expect(got.rotation).toBeCloseTo(30, 4);
+                const pixels = (p: Point, s: Point, angle: number) => {
+                    const selected: number[] = [];
+                    const c = Math.cos(angle * rad),
+                        t = Math.sin(angle * rad);
+                    for (let y = 0; y < 16; y++)
+                        for (let x = 0; x < 16; x++) {
+                            const dx = x - p.x,
+                                dy = y - p.y;
+                            if (
+                                Math.abs(dx * c + dy * t) <= s.x / 2 &&
+                                Math.abs(-dx * t + dy * c) <= s.y / 2
+                            )
+                                selected.push(16 * y + x);
+                        }
+                    return selected;
+                };
+                const inside = pixels(center, size, 30);
+                expect(pixels(got.center, got.size, got.rotation)).toEqual(
+                    inside,
+                );
+                // Confirm that the backend samples the same pixels after the import.
+                await carta.selectMenuItem('Widgets', 'Statistics Widget');
+                const widget = page.getByTestId('stats-0-content');
+                const id = await page.evaluate(
+                    () =>
+                        (window as any).app.activeFrame.regionSet.regions[1]
+                            .regionId,
+                );
+                await widget
+                    .getByTestId('region-dropdown')
+                    .selectOption(String(id));
+                const value = async (key: string) =>
+                    parseFloat(
+                        await widget
+                            .getByTestId('statistics-table')
+                            .locator('tbody tr')
+                            .filter({ hasText: new RegExp('^' + key) })
+                            .locator('td')
+                            .nth(1)
+                            .innerText(),
+                    );
+                await expect.poll(() => value('NumPixels')).toBe(inside.length);
+                const mean =
+                    inside.reduce(
+                        (sum, i) =>
+                            sum +
+                            (i % 16 === 2 ? -2 : 1) *
+                                (1 + Math.floor(i / 16) / 16),
+                        0,
+                    ) / inside.length;
+                await expect.poll(() => value('Mean')).toBeCloseTo(mean, 5);
+            } finally {
+                await rm(output, { force: true });
+            }
+        },
+    );
+}

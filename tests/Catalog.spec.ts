@@ -616,6 +616,48 @@ test.describe('Catalog Widget', () => {
         await checkViewerAndProfiler(page, testInfo, 'sky-catalog');
     });
 
+    async function emptyAndRecover(
+        page: Page,
+        catalog: Locator,
+        selector: string,
+    ) {
+        page.setDefaultTimeout(7000);
+        // Keep both the table and the plot accessible after applying a filter.
+        const title = page
+            .locator(
+                '[data-testid^="catalog-plot-"][data-testid$="-header-title"]',
+            )
+            .first();
+        await title.hover({ position: { x: 15, y: 10 } });
+        await page.mouse.down();
+        await page.mouse.move(1270, 80, { steps: 12 });
+        await page.mouse.up();
+        const filter = catalog
+            .getByTestId('filterable-table-filter-input-3')
+            .first();
+        const apply = catalog.getByTestId('catalog-filter-button');
+        await filter.fill('>90');
+        await apply.click();
+        await expectCatalogInfo(catalog, '0 filtered entries');
+        await expect
+            .poll(() => rgbPixelCount(page, selector, [33, 93, 176]))
+            .toBe(0);
+        const canvas = page.locator(selector).first();
+        await expect(title).toBeVisible();
+        if (await canvas.isVisible()) {
+            const box = (await canvas.boundingBox())!;
+            await page.mouse.click(
+                box.x + box.width / 2,
+                box.y + box.height / 2,
+            );
+        }
+        await expect.poll(() => selectedSourceIndices(page)).toEqual([]);
+        await filter.fill('>=10');
+        await apply.click();
+        await expectCatalogInfo(catalog, '5 filtered entries');
+        await expectCanvasRgb(page, selector, [33, 93, 176]);
+    }
+
     test('Verifies histogram bins and selects catalog rows from a bar', async ({
         page,
     }, testInfo) => {
@@ -642,6 +684,19 @@ test.describe('Catalog Widget', () => {
         for (const [index, bin] of bins.entries()) {
             expect(bin[0]).toBeCloseTo(10 + ((index + 0.5) * 40.04) / 3, 6);
         }
+        await emptyAndRecover(page, catalog, selector);
+        await page
+            .locator(
+                '[data-testid^="catalog-plot-"][data-testid$="-header-title"]',
+            )
+            .first()
+            .click();
+        await plot.hover();
+        await expect(plot.locator('.profiler-toolbar')).toHaveCSS(
+            'opacity',
+            '1',
+        );
+        expect(await exportedPlotBins(page, plot, 'histogram')).toEqual(bins);
         // Locate the first bar by its rendered RGB, in CSS pixels.
         const position = await canvas.evaluate((canvas: HTMLCanvasElement) => {
             const { width, height } = canvas;
@@ -710,6 +765,17 @@ test.describe('Catalog Widget', () => {
             [40, 10],
             [50, 12],
         ]);
+        await emptyAndRecover(page, catalog, selector);
+        await catalog.getByTestId('filterable-table-header-1').last().click();
+        await expect(catalog.getByTestId('filterable-table-1-0')).toHaveText(
+            'Gamma',
+        );
+        await page
+            .locator(
+                '[data-testid^="catalog-plot-"][data-testid$="-header-title"]',
+            )
+            .first()
+            .click();
         // The middle source (30, 8) is at the center of the rendered point bounds.
         const position = await plot
             .locator('canvas[data-overlay]')
@@ -752,8 +818,39 @@ test.describe('Catalog Widget', () => {
                 };
             });
         await plot.locator('.annotation-stage canvas').click({ position });
-        await expectSelectedSources(page, catalog, [2]);
+        // Gamma moved from index 2 to index 1 in ascending RA order.
+        await expectSelectedSources(page, catalog, [1]);
+        await expect(catalog.getByTestId('filterable-table-1-0')).toHaveText(
+            'Gamma',
+        );
         await page.mouse.move(0, 0);
+        await expect
+            .poll(() =>
+                plot
+                    .locator('canvas[data-overlay]')
+                    .evaluate((canvas: HTMLCanvasElement, position) => {
+                        const copy = document.createElement('canvas');
+                        copy.width = canvas.width;
+                        copy.height = canvas.height;
+                        const ctx = copy.getContext('2d')!;
+                        ctx.drawImage(canvas, 0, 0);
+                        const rect = canvas.getBoundingClientRect();
+                        const bytes = ctx.getImageData(
+                            (position.x * canvas.width) / rect.width - 4,
+                            (position.y * canvas.height) / rect.height - 4,
+                            9,
+                            9,
+                        ).data;
+                        return bytes.some(
+                            (r, i) =>
+                                i % 4 === 0 &&
+                                r === 172 &&
+                                bytes[i + 1] === 47 &&
+                                bytes[i + 2] === 51,
+                        );
+                    }, position),
+            )
+            .toBe(true);
         await expectCanvasRgb(page, selector, [172, 47, 51]);
         await plot.screenshot({
             path: testInfo.outputPath('scatter-selection.png'),

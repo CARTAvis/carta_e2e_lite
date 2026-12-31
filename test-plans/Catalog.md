@@ -77,3 +77,7 @@ The configured frontend (`carta-frontend`) owns radius/diameter arithmetic in `s
 ## Return to file order and replot after an empty filter
 
 Plot the four on-image sources of `catalog-sky.vot`. Right ascensions are unsorted. Click the RA header three times. Require ascending and descending orders and then the five original rows in the table. Filter to no matches and immediately filter for Alpha. Replot and check one active source at Alpha's original coordinates with the expected teal overlay.
+
+## Open histogram and scatter through an empty filter
+
+Filter Flux above 90 and require zero entries, no blue bars or points and no row selection after clicking the empty plot if the canvas is present. Recover all five rows with Flux ≥ 10. Recheck histogram TSV bins and bar selection. Sort the scatter table by ascending RA. Select (30, 8) and verify Gamma at its new index, highlighted row and red marker at that point.

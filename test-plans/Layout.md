@@ -1,6 +1,6 @@
 # Layout test plan
 
-**Source:** [`tests/Layout.spec.ts`](../tests/Layout.spec.ts) · **Cases:** 14
+**Source:** [`tests/Layout.spec.ts`](../tests/Layout.spec.ts) · **Cases:** 15
 
 ## Cases
 
@@ -36,3 +36,7 @@ npm test -- --project=test-group2 tests/Layout.spec.ts
 ## Coverage additions
 
 Save/reopen workspaces using the real serializer/loader and isolated in-memory database routes. Reject first save, verify error/re-enabled Save and retry. Change channel, reopen and assert channel 4, 24 K pixel and restored RGB; attach viewer PNG. No developer workspace is modified.
+
+## Log severity and tag filters
+
+Emit distinct tagged Info, Warning and Error entries. Set the minimum severity to Warning and hide the warning tag. Save a workspace, change the filters and restore in a fresh session. Clear the log and add another warning and info entry. Check the level, hidden tag, visible rows after re-enabling the tag and absence of cleared messages.
