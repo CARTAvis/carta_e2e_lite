@@ -723,6 +723,21 @@ test('Angular widths follow the fitted axes on rectangular pixels', async ({
     });
     // 10 px * 1 arcsec/px and 20 px * 0.5 arcsec/px.
     for (const width of widths) expectNear(width, 10, 0.05);
+
+    // The log lists the widths in px on their own, as they do not pair up with the axes on the sky.
+    await page.getByRole('tab', { name: 'Full Log' }).click();
+    const log = await page
+        .getByTestId('image-fitting-full-log-tab')
+        .innerText();
+    const [along, across] = ['along', 'across'].map((direction) =>
+        Number(
+            log.match(
+                new RegExp(`FWHM ${direction} PA\\s*= (\\S+) ± \\S+ \\(px\\)`),
+            )?.[1],
+        ),
+    );
+    expectNear(Math.min(along, across), 10, 0.05);
+    expectNear(Math.max(along, across), 20, 0.05);
 });
 
 test('Automatic initial values ignore the locks of the manual ones', async ({
