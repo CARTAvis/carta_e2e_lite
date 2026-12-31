@@ -1,6 +1,6 @@
 # Matching test plan
 
-**Source:** [`tests/Matching.spec.ts`](../tests/Matching.spec.ts) · **Cases:** 17 (1 expected failure)
+**Source:** [`tests/Matching.spec.ts`](../tests/Matching.spec.ts) · **Cases:** 19 (1 expected failure)
 
 Spatial matching of wide-field and rotated images, and what follows a matched image: cursor info, catalog and vector overlays, region rendering, region files, region inheritance, moments and PV images.
 
@@ -50,10 +50,12 @@ npm test -- --project=test-group3 tests/Matching.spec.ts
 
 ## Regression checks
 
-| Case                                 | Action                                                                                             | Expected result                                                                                                                                            |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Frozen cursor                        | Freeze at (40, 12) before XY matching the two contour-dashes images. Unfreeze and move to (44, 9). | On the fine grid the displayed, requested and sampled pixels agree at (81, 25) then (89, 19). Values are 12.5 and 9.5.                                     |
-| Unmatch an image with smaller pixels | Match the two grids with 2:1 pixel scales, activate the finer one and turn off XY matching.        | The angular width, sky center and screen position of the off-center landmark stay fixed ([#3262](https://github.com/CARTAvis/carta-frontend/issues/3262)). |
+| Case                                 | Action                                                                                                                             | Expected result                                                                                                                                            |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Frozen cursor                        | Freeze at (40, 12) before XY matching the two contour-dashes images. Unfreeze and move to (44, 9).                                 | On the fine grid the displayed, requested and sampled pixels agree at (81, 25) then (89, 19). Values are 12.5 and 9.5.                                     |
+| Unmatch an image with smaller pixels | Match the two grids with 2:1 pixel scales, activate the finer one and turn off XY matching.                                        | The angular width, sky center and screen position of the off-center landmark stay fixed ([#3262](https://github.com/CARTAvis/carta-frontend/issues/3262)). |
+| Regions of one clock reading         | Hold the browser clock while adding a point to each of two unmatched cubes. Add a line with width 7 to the second one. Match them. | The reference has both points, and the line with width 7 ([#3318](https://github.com/CARTAvis/carta-frontend/issues/3318)).                                |
+| Export with late vectors             | Hold the vector data of a matched image, export the reference as PNG, then release the data and export again.                      | The first export waits for the data. The two PNG files are the same ([#3318](https://github.com/CARTAvis/carta-frontend/issues/3318)).                     |
 
 ## Matched rotated region in DS9 and CRTF (two cases)
 
