@@ -56,6 +56,7 @@ const testGroups = [
             '**/PVImage.spec.ts',
             '**/RegionFiles.spec.ts',
             '**/Regions.spec.ts',
+            '**/ScriptingJobs.spec.ts',
             '**/Snippets.spec.ts',
             '**/Statistics.spec.ts',
             '**/Stokes.spec.ts',
