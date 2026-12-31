@@ -140,6 +140,20 @@ const start = async (page: Page) => {
     return carta;
 };
 
+/** Keeps the texts that the canvases draw, such as the numbers and titles of the axes. */
+const recordTexts = (page: Page) =>
+    page.addInitScript(() => {
+        const texts = new Set<string>();
+        (window as any).drawnTexts = texts;
+        const { fillText } = CanvasRenderingContext2D.prototype;
+        CanvasRenderingContext2D.prototype.fillText = function (...args) {
+            texts.add(args[0]);
+            return fillText.apply(this, args);
+        };
+    });
+const drawnTexts = (page: Page) =>
+    page.evaluate(() => Array.from<string>((window as any).drawnTexts));
+
 test.setTimeout(90_000);
 
 test('The times of a cube have a slider, are played in their order, and come from the cache when they are shown again', async ({
@@ -346,26 +360,166 @@ test('The dialog opens the waterfall of a cube, whose sky axes have sliders', as
 test('A day begins at 00:00:00 on the time axis, not at 24:00:00 of the day before', async ({
     page,
 }) => {
-    await page.addInitScript(() => {
-        const texts = new Set<string>();
-        (window as any).drawnTexts = texts;
-        const { fillText } = CanvasRenderingContext2D.prototype;
-        CanvasRenderingContext2D.prototype.fillText = function (...args) {
-            texts.add(args[0]);
-            return fillText.apply(this, args);
-        };
-    });
+    await recordTexts(page);
     await start(page);
     await open(page, 'axes-midnight.fits', { x: FREQ, y: TIME });
-    const dates = () =>
-        page.evaluate(() =>
-            Array.from<string>((window as any).drawnTexts).filter((text) =>
-                /^\d{4}-\d\d-\d\d/.test(text),
-            ),
+    const dates = async () =>
+        (await drawnTexts(page)).filter((text) =>
+            /^\d{4}-\d\d-\d\d/.test(text),
         );
     await expect.poll(dates).toContain('2020-05-31T00:00:00');
     expect((await dates()).filter((date) => /[ T]24:/.test(date))).toEqual([]);
 });
+
+const PLANES: {
+    name: string;
+    file: string;
+    axes?: Selection;
+    title: string;
+}[] = [
+    { name: 'a PV image', file: 'pv-freq.fits', title: 'Radio velocity' },
+    {
+        name: 'a cube with DEC as its channels',
+        file: 'axes-turned.fits',
+        title: 'Right ascension',
+    },
+    {
+        name: 'a waterfall',
+        file: 'axes-times.fits',
+        axes: { x: FREQ, y: TIME },
+        title: 'Time (UTC)',
+    },
+    {
+        name: 'a plane of RA and frequency',
+        file: 'axes-times.fits',
+        axes: { x: RA, y: FREQ },
+        title: 'Frequency',
+    },
+    { name: 'a UV image', file: 'fmt-casa-uv.image', title: 'lambda' },
+];
+
+for (const hasSkyImage of [true, false]) {
+    test(`Image shows the pixels of every kind of image, ${hasSkyImage ? 'beside a sky image' : 'without a sky image'}`, async ({
+        page,
+    }) => {
+        await recordTexts(page);
+        await start(page);
+        // One panel, so that the texts are those of the active image
+        await app(page, 'app.imageViewConfigStore.setMultiPanelEnabled(false)');
+        const button = page.getByTestId('overlay-coordinate-button');
+        const item = (name: string) =>
+            page
+                .locator('.bp6-popover-content .bp6-menu-item')
+                .filter({ hasText: new RegExp(`^${name}$`) });
+        const choose = async (name: string) => {
+            await page.getByTestId('viewer-div').hover();
+            await button.click();
+            await item(name).click();
+        };
+        const system = () => app(page, 'app.overlaySettings.global.system');
+        const cursorText = (text: RegExp) =>
+            page.locator('.cursor-info-item').filter({ hasText: text });
+        const texts = async () => (await drawnTexts(page)).join('\n');
+        /** Draws the image again, so that only its present texts count. */
+        const redraw = async () => {
+            await page.evaluate(() => (window as any).drawnTexts.clear());
+            await app(
+                page,
+                'app.overlaySettings.numbers.setFontSize(app.overlaySettings.numbers.fontSize === 12 ? 13 : 12)',
+            );
+        };
+        if (hasSkyImage) {
+            await open(page, 'axes-between.fits');
+            await choose('FK5');
+            await expect(button).toHaveText('FK5');
+        }
+        const usual = hasSkyImage ? 'FK5' : 'AUTO';
+
+        for (const { name, file, axes, title } of PLANES) {
+            await test.step(name, async () => {
+                await open(page, file, axes);
+                await app(
+                    page,
+                    'app.activeFrame.setCursorPosition({x: 1, y: 2})',
+                );
+                await expect(button).toHaveText('WCS');
+                await expect(cursorText(/^WCS: \(/)).toBeVisible();
+                await redraw();
+                await expect.poll(texts).toContain(title);
+
+                await page.getByTestId('viewer-div').hover();
+                await button.click();
+                for (const sky of ['FK5', 'FK4', 'GAL', 'ECL', 'ICRS']) {
+                    await expect(item(sky)).toHaveClass(/bp6-disabled/);
+                }
+                for (const format of ['degrees', 'sexagesimal']) {
+                    await expect(
+                        page.getByTestId(`coordinate-format-${format}`),
+                    ).toHaveClass(/bp6-disabled/);
+                }
+                await item('WCS').click();
+                expect(await system()).toBe(usual);
+
+                await choose('IMG');
+                await expect(button).toHaveText('IMG');
+                await redraw();
+                await expect.poll(texts).toContain('X coordinate (pixel)');
+                const drawn = await texts();
+                expect(drawn).toContain('Y coordinate (pixel)');
+                expect(drawn).not.toContain(title);
+                expect(drawn, 'no dates or angles').not.toMatch(/\d[-:]\d/);
+                const download = page.waitForEvent('download');
+                await page.evaluate(() =>
+                    (window as any).app.exportSvgImage(1),
+                );
+                const svg = readFileSync(await (await download).path(), 'utf8');
+                expect(svg).toContain('X coordinate (pixel)');
+                expect(svg).not.toContain(title);
+                await app(
+                    page,
+                    'app.activeFrame.setCursorPosition({x: 2, y: 3})',
+                );
+                await expect(cursorText(/^Image: \(2/)).toBeVisible();
+                await expect(cursorText(/^WCS: \(/)).toHaveCount(0);
+
+                await choose('WCS');
+                expect(await system()).toBe(usual);
+                await expect(cursorText(/^WCS: \(/)).toBeVisible();
+                await redraw();
+                await expect.poll(texts).toContain(title);
+                expect(await texts()).not.toContain('X coordinate (pixel)');
+            });
+        }
+
+        await page.getByTestId('image-view-header-settings-button').click();
+        const settings = page.getByRole('tabpanel', {
+            name: 'Global',
+            exact: true,
+        });
+        await page.getByRole('tab', { name: 'Global', exact: true }).click();
+        const select = settings
+            .locator('.bp6-form-group')
+            .filter({ hasText: 'Coordinate system' })
+            .getByRole('combobox');
+        await expect(select).toBeEnabled();
+        await expect(select).toHaveValue('AUTO');
+        await expect(
+            select.getByRole('option', { disabled: false }),
+        ).toHaveText(['Auto', 'Image']);
+        await select.selectOption('Image');
+        await expect(button).toHaveText('IMG');
+        await select.selectOption('Auto');
+        expect(await system()).toBe(usual);
+        if (hasSkyImage) {
+            await show(page, 0);
+            await expect(button).toHaveText('FK5');
+            await expect(select).toHaveValue('FK5');
+            await expect(
+                select.getByRole('option', { disabled: true }),
+            ).toHaveCount(0);
+        }
+    });
+}
 
 test('A time axis without a date has the values of the file on the screen', async ({
     page,

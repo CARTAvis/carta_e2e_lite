@@ -1269,6 +1269,44 @@ test.describe('PV Preview', () => {
         await expect(cursorRow).toContainText(`${last.wcs.x}${last.wcs.y}`);
     });
 
+    test('The preview shows its pixels while the coordinate system is Image', async ({
+        page,
+    }) => {
+        await previewButton(page).click();
+        const infoBar = previewWidget(page).getByTestId(
+            'viewer-cursor-info-bar',
+        );
+        await expect
+            .poll(() =>
+                page.evaluate(() => (window as any).app.activeFrame?.isPreview),
+            )
+            .toBe(true);
+        await page.evaluate(() =>
+            (window as any).app.activeFrame.setCursorPosition({ x: 1, y: 12 }),
+        );
+        const setSystem = (system: string) =>
+            page.evaluate(
+                (system) =>
+                    (window as any).app.overlaySettings.global.setSystem(
+                        system,
+                    ),
+                system,
+            );
+        const titles = () =>
+            page.evaluate(() => {
+                const { app } = window as any;
+                return app.overlaySettings.global.styleString(app.activeFrame);
+            });
+        await expect(infoBar).toContainText('WCS: (');
+        await setSystem('CARTESIAN');
+        await expect(infoBar).toContainText('Image: (1');
+        await expect(infoBar).not.toContainText('WCS: (');
+        expect(await titles()).toContain('X coordinate (pixel)');
+        await setSystem('AUTO');
+        await expect(infoBar).toContainText('WCS: (');
+        expect(await titles()).not.toContain('(pixel)');
+    });
+
     test('Restarted preview applies width and axes order', async ({ page }) => {
         await previewButton(page).click();
         const preview = previewWidget(page);
