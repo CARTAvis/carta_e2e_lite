@@ -416,7 +416,8 @@ test('A nearby source is fitted too, and the pixels of a nearby region are left 
         regionSet
             .addRectangularRegion({ x: 190, y: 150 }, 20, 20)
             .setName('Corner');
-        const point = regionSet.addPointRegion({ x: 150, y: 150 }, false);
+        // About a quarter of a beam from the quasar
+        const point = regionSet.addPointRegion({ x: 151, y: 151 }, false);
         point.setName('Bright one');
         regionSet.setFocusedRegion(point);
     });
@@ -430,7 +431,17 @@ test('A nearby source is fitted too, and the pixels of a nearby region are left 
     await menu.getByText('Bright one').click();
     await expect(nearby).toHaveText('Bright one');
     await expect(widget(page)).toContainText('with 1 nearby source');
-    await expect.poll(async () => (await range())[1]).toBeLessThan(0.05);
+    await expect.poll(async () => (await range())[1]).toBeLessThan(1);
+    // With the position from the images, the nearby source is found too.
+    expect((await range())[1]).toBeGreaterThan(0.1);
+    await page
+        .getByTestId('light-curve-position')
+        .selectOption({ label: 'Automatic' });
+    // The coordinates of the days differ by some hundredths of a beam, so a little is left.
+    await expect.poll(async () => (await range())[1]).toBeLessThan(0.15);
+    await page
+        .getByTestId('light-curve-position')
+        .selectOption({ label: 'Region center' });
 
     await menu.getByText('Corner').click();
     await expect(widget(page)).toContainText('1 region left out');
