@@ -661,8 +661,8 @@ test.describe('Scripting Jobs', () => {
                         .catch(() => undefined),
                 fixtureBrowserPath,
             );
-        const alerts = async (since: number) =>
-            (await call(page, 'alerts', { since })).notices.filter(
+        const alerts = async (afterId: number) =>
+            (await call(page, 'alerts', { afterId })).notices.filter(
                 (notice: any) => notice.kind === 'alert',
             );
 
@@ -672,6 +672,8 @@ test.describe('Scripting Jobs', () => {
         expect(await alerts(lastId)).toMatchObject([
             { level: 'error', isShown: true },
         ]);
+        // The alert was read above, so only `afterId` gives it again.
+        expect(await alerts(lastId)).toHaveLength(1);
         await dialog.getByRole('button').first().click();
         await expect(dialog).toHaveCount(0);
 
