@@ -394,6 +394,57 @@ test('The ring for the noise can be changed, and gives other errors for the same
     await expect(page.getByTestId('light-curve-noise-inner')).toHaveValue('2');
 });
 
+test('The times are written in a time zone, another scale, or relative to a day of the user', async ({
+    page,
+}) => {
+    await openCurve(page);
+    await measured(page);
+    const sample = page.getByTestId('light-curve-sample');
+    const timeLabel = () =>
+        page.evaluate(() => {
+            const { app } = window as any;
+            const [store] = app.widgetsStore.lightCurveWidgets.values();
+            return store.timeLabel;
+        });
+    await expect(sample).toContainText('2022-01-07 03:09:58');
+    await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
+    await page.getByTestId('light-curve-time-axis-tab').click();
+
+    await page.getByTestId('light-curve-time-zone').selectOption('iana');
+    const zone = page.getByTestId('light-curve-iana-time-zone');
+    await zone.fill('Asia/Taipei');
+    await zone.press('Enter');
+    await expect(sample).toContainText('2022-01-07 11:09:58');
+    expect(await timeLabel()).toBe('Time (Asia/Taipei)');
+
+    // From astropy: Time('2022-01-07T03:09:58.56').utc.mjd is 59586.131928, and TT is 69.184 s later.
+    const format = page.getByTestId('light-curve-time-format');
+    await format.selectOption({ label: 'MJD' });
+    await expect(sample).toContainText('59586.13193');
+    await page.getByTestId('light-curve-time-scale').selectOption('TT');
+    await expect(sample).toContainText('59586.13273');
+    expect(await timeLabel()).toBe('MJD (TT)');
+
+    await page.getByTestId('light-curve-time-scale').selectOption('UTC');
+    await format.selectOption({ label: 'Relative' });
+    await page
+        .getByTestId('light-curve-relative-reference')
+        .selectOption('custom');
+    const reference = page.getByTestId('light-curve-relative-reference-iso');
+    await reference.fill('2022-01-01T00:00:00');
+    await reference.press('Enter');
+    await page
+        .getByTestId('light-curve-relative-time-unit')
+        .selectOption('day');
+    await expect(sample).toContainText('+6.132 d');
+    expect(await timeLabel()).toBe('Time since 2022-01-01 00:00:00 UTC (d)');
+
+    await page.getByTestId('light-curve-times-tab').click();
+    await expect(
+        page.getByTestId('light-curve-times-row').nth(REFERENCE),
+    ).toContainText('+6.132 d');
+});
+
 test('A workspace restores two curves, the hidden day and the time axis, and measures again', async ({
     page,
 }) => {
