@@ -133,18 +133,27 @@ test.describe('Workspace storage', () => {
         page,
     }) => {
         await useDatabaseMode(page, 'none');
-        // The browser refuses to store the workspaces, as it does when its storage is full.
-        await page.addInitScript(() => {
+        await newSession(page);
+        await load(page, 'cube.fits');
+        await saveAs(page, 'kept');
+        await expect(workspaceDialog(page)).toBeHidden();
+        const before = await browserWorkspaces(page);
+        expect(before.kept).toBeDefined();
+        await setColormap(page, 'viridis');
+        await page.evaluate(() => {
+            (window as any).app.activeFrame.setChannel(2);
+            // Refuse only workspace writes until the test frees space.
             const setItem = Storage.prototype.setItem;
             Storage.prototype.setItem = function (key: string, value: string) {
                 if (key === 'savedWorkspaces')
                     throw new DOMException('full', 'QuotaExceededError');
                 return setItem.call(this, key, value);
             };
+            (window as any).freeSpace = () => {
+                Storage.prototype.setItem = setItem;
+            };
         });
-        await newSession(page);
-        await load(page, 'cube.fits');
-
+        await expect.poll(() => pixel(page, 8, 8, true)).toBeCloseTo(6, 5);
         await saveAs(page, 'too-large');
         await expect(
             page.getByText(
@@ -153,6 +162,22 @@ test.describe('Workspace storage', () => {
             ),
         ).toBeVisible();
         await expect(workspaceDialog(page)).toBeVisible();
+        expect(await browserWorkspaces(page)).toEqual(before);
+        await page.evaluate(() => (window as any).freeSpace());
+        await workspaceSaveButton(workspaceDialog(page)).click();
+        await expect(workspaceDialog(page)).toBeHidden();
+        expect((await browserWorkspaces(page)).kept).toEqual(before.kept);
+        await setColormap(page, 'magma');
+        await page.evaluate(() =>
+            (window as any).app.activeFrame.setChannel(0),
+        );
+        await openWorkspace(page, 'too-large', { checkSave: false });
+        await expect.poll(() => pixel(page, 8, 8, true)).toBeCloseTo(6, 5);
+        expect(
+            await page.evaluate(
+                () => (window as any).app.activeFrame.renderConfig.colorMap,
+            ),
+        ).toBe('viridis');
     });
 
     test('Opens workspaces from a read-only server, and does not offer to save or delete them', async ({

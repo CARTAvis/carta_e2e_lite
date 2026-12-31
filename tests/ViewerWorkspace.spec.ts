@@ -1542,3 +1542,74 @@ test.describe('Workspaces', () => {
         }
     });
 });
+
+test('Popout maps a point after a display scale round trip and resize', async ({
+    page,
+    browserName,
+}) => {
+    test.skip(
+        browserName !== 'chromium',
+        'Device scale emulation uses Chromium CDP',
+    );
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    const opening = page.waitForEvent('popup');
+    await page.getByTestId('image-view-header-popout-button').click();
+    const popup = await opening;
+    await expect(popup.getByTestId('viewer-div')).toBeVisible();
+    await expect(page.getByTestId('viewer-div')).toHaveCount(0);
+    const cdp = await page.context().newCDPSession(popup);
+    const original = await popup.evaluate(() => devicePixelRatio);
+    for (const deviceScaleFactor of [original === 1 ? 2 : 1, original]) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', {
+            width: 950,
+            height: 740,
+            deviceScaleFactor,
+            mobile: false,
+        });
+        await expect
+            .poll(() => popup.evaluate(() => devicePixelRatio))
+            .toBe(deviceScaleFactor);
+        await expect.poll(() => popup.evaluate(() => innerWidth)).toBe(950);
+        await popup.evaluate(
+            () =>
+                new Promise<void>((resolve) =>
+                    requestAnimationFrame(() =>
+                        requestAnimationFrame(() => resolve()),
+                    ),
+                ),
+        );
+    }
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await cdp.detach();
+    await popup.setViewportSize({ width: 840, height: 680 });
+    await page.getByTestId('point-region-shortcut-button').click();
+    await popup.getByTestId('viewer-div').hover();
+    const point = await screenPoint(page, popup, 5, 10);
+    await popup.mouse.move(point.x, point.y);
+    await expect(popup.getByTestId('viewer-cursor-info-bar')).toContainText(
+        /Image:\s\(5,\s10\)/,
+    );
+    await popup.mouse.click(point.x, point.y);
+    const selected = () =>
+        page.evaluate(() => {
+            const set = (window as any).app.activeFrame.regionSet;
+            const region = set.selectedRegionsList[0];
+            if (set.regions.length !== 2 || !region || region.regionId <= 0)
+                return null;
+            return [
+                region.regionType,
+                ...region.controlPoints.flatMap((p: any) => [
+                    Math.round(p.x),
+                    Math.round(p.y),
+                ]),
+            ];
+        });
+    await expect.poll(selected).toEqual([0, 5, 10]);
+    await popup.close({ runBeforeUnload: true });
+    await expect(page.getByTestId('viewer-div')).toHaveCount(1);
+    await expect(page.locator('#raster-canvas')).toBeVisible();
+    expect(await selected()).toEqual([0, 5, 10]);
+    expect(await pixel(page, 5, 10)).toBeCloseTo(cubeValue(5, 10), 5);
+});

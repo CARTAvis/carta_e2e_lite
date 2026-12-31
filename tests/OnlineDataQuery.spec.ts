@@ -8,10 +8,15 @@ import {
     PlaywrightDevPage,
 } from '../utilities';
 
-for (const database of ['SIMBAD', 'VizieR']) {
-    test(`${database} online catalog query recovers from a failed mirror and plots sources`, async ({
-        page,
-    }, testInfo) => {
+for (const [database, cancel] of [
+    ['SIMBAD', false],
+    ['VizieR', false],
+    ['SIMBAD', true],
+] as const) {
+    const title = cancel
+        ? 'SIMBAD ignores a late response after cancellation and plots only the retry'
+        : `${database} online catalog query recovers from a failed mirror and plots sources`;
+    test(title, async ({ page }, testInfo) => {
         const carta = new PlaywrightDevPage(page);
         await carta.goto();
 
@@ -41,6 +46,7 @@ for (const database of ['SIMBAD', 'VizieR']) {
         <TR><TD>180.004</TD><TD>-30.003</TD><TD>Alpha</TD></TR>
         <TR><TD>179.999</TD><TD>-30</TD><TD>Beta</TD></TR>
         </TABLEDATA></DATA></TABLE></RESOURCE></VOTABLE>`;
+        let release: (() => Promise<void>) | undefined;
         let discoveries = 0;
         let requests = 0;
         await page.route('**/viz-bin/votable?**', async (route) => {
@@ -68,7 +74,24 @@ for (const database of ['SIMBAD', 'VizieR']) {
             const url = new URL(route.request().url());
             expect(url.searchParams.get('query')).toContain('FROM basic');
             requests++;
-            if (requests === 1) {
+            if (cancel && requests === 1) {
+                release = () =>
+                    route.fulfill({
+                        headers: { 'access-control-allow-origin': '*' },
+                        json: {
+                            metadata: [
+                                { name: 'ra', datatype: 'DOUBLE', unit: 'deg' },
+                                {
+                                    name: 'dec',
+                                    datatype: 'DOUBLE',
+                                    unit: 'deg',
+                                },
+                                { name: 'main_id', datatype: 'CHAR' },
+                            ],
+                            data: [[180, -30, 'Old source']],
+                        },
+                    });
+            } else if (requests === 1) {
                 await route.fulfill({
                     status: 503,
                     headers: { 'access-control-allow-origin': '*' },
@@ -144,11 +167,15 @@ for (const database of ['SIMBAD', 'VizieR']) {
                 : query;
         await expect(submit).toBeEnabled();
         await submit.click();
-        await expect(
-            page.getByText(
-                /(?:Request to mirror .* failed|Request failed with status code 503)/,
-            ),
-        ).toBeVisible();
+        if (cancel) {
+            await expect.poll(() => !!release).toBe(true);
+            await dialog.getByTestId('catalog-query-cancel-button').click();
+        } else
+            await expect(
+                page.getByText(
+                    /(?:Request to mirror .* failed|Request failed with status code 503)/,
+                ),
+            ).toBeVisible();
         await expect(dialog).toBeVisible();
         await expect(query).toBeEnabled();
         await expect(page.locator('.catalog-overlay')).toHaveCount(0);
@@ -171,6 +198,28 @@ for (const database of ['SIMBAD', 'VizieR']) {
             catalog.getByTestId('catalog-rendering-column-y-dropdown'),
         ).toContainText('dec');
         await catalog.getByTestId('catalog-plot-button').click();
+        if (cancel) {
+            const ids = () =>
+                page.evaluate(() =>
+                    Array.from(
+                        (window as any).app.catalogStore.activeCatalogFiles,
+                    ),
+                );
+            const current = await ids();
+            expect(current).toHaveLength(1);
+            await release!();
+            await page.getByTestId('viewer-div').screenshot();
+            expect(await ids()).toEqual(current);
+            await expect(
+                catalog.getByTestId('catalog-table-filtering-info'),
+            ).toContainText('total 2 entries');
+            await expect(
+                catalog.getByTestId('filterable-table-0-2'),
+            ).toHaveText('Alpha');
+            await expect(
+                catalog.getByTestId('filterable-table-1-2'),
+            ).toHaveText('Beta');
+        }
         // Independent SIN projection from the fixture's reference pixel and WCS.
         const radians = Math.PI / 180;
         const expected = [
