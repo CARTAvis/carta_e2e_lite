@@ -1,6 +1,6 @@
 # Profilers test plan
 
-**Source:** [`tests/Profilers.spec.ts`](../tests/Profilers.spec.ts) · **Cases:** 37
+**Source:** [`tests/Profilers.spec.ts`](../tests/Profilers.spec.ts) · **Cases:** 34
 
 Spatial and spectral profiles, formatting, smoothing, fitting and viewer connection.
 
@@ -45,10 +45,10 @@ Spatial and spectral profiles, formatting, smoothing, fitting and viewer connect
 
 ## Profiler export filenames
 
-- Six independent cases cover PNG and TSV downloads for spatial X, spatial Y and spectral Z profiles using `cube.fits` at cursor `(8,8)`.
+- Three cases each check PNG and TSV downloads in separate steps for spatial X, spatial Y and spectral Z profiles using `cube.fits` at cursor `(8,8)`.
 - Hover each plot to reveal its export buttons. Require the full source, content, `YYYY-MM-DD-HH-mm-ss` timestamp and correct extension, with no extra suffix.
 - Spatial names use `cube.fits-X-profile-...` and `cube.fits-Y-profile-...`. Spectral PNG and TSV both use `cube.fits-Z-profile-Cursor-Statistic_Sum-Coordinate_Current-...`, following the unified export naming in PR #3025.
-- Verify PNG signatures and TSV sample counts (16 spatial, 5 spectral) with finite values. Save exported files and rendered profiler/viewer PNGs as artifacts.
+- Verify PNG signatures and TSV sample counts (16 spatial, 5 spectral) with finite values. Save both downloads and keep the profiler and viewer screenshots for each format under distinct names.
 
 ## Regression checks
 

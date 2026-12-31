@@ -1,6 +1,6 @@
 # Stokes test plan
 
-**Source:** [`tests/Stokes.spec.ts`](../tests/Stokes.spec.ts) · **Cases:** 15
+**Source:** [`tests/Stokes.spec.ts`](../tests/Stokes.spec.ts) · **Cases:** 11
 
 Stokes cube assembly and analysis widget controls.
 
@@ -24,7 +24,7 @@ Stokes cube assembly and analysis widget controls.
 
 ## Export filenames
 
-- Eight independent cases exercise PNG and TSV export buttons on Q/U, polarized-intensity, polarization-angle and Q-versus-U plots with the lightweight `stokes-varying.fits` fixture.
+- Four cases each run separate PNG and TSV export steps on Q/U, polarized-intensity, polarization-angle and Q-versus-U plots with the lightweight `stokes-varying.fits` fixture.
 - Require the full `stokes-varying.fits-{content}-YYYY-MM-DD-HH-mm-ss.{png|tsv}` filename. These cases enable fractional polarization. PNG content names are `quLine`, `fractional-PI-profile`, `fractional-PA-profile`, `fractional-QU-scatter`; Q/U data export must produce both `fractional-Q-profile` and `fractional-U-profile` TSVs, while the other TSVs use the same content names as their PNGs. The filename matcher accepts only the expected content names for each export.
 - Check loaded Q/I and U/I values and all four rendered color counts before export. Check each filename against its series. Q/I rises from 200% to 300% by 25 percentage points and U/I falls from 300% to 200%. Validate PNG signatures and five finite rows in each TSV and retain exported files and plot/viewer PNGs as artifacts.
 
@@ -48,7 +48,7 @@ These cases inspect the props of the mounted scatter component to check the plot
 
 ## Paired downloads in Electron
 
-On macOS, set `CARTA_TEST_ELECTRON` to the absolute path of `Electron.app/Contents/MacOS/Electron` and run `npm test -- --workers=1 --retries=0 -g 'quLine TSV'` with the usual worker backend. The test uses a standalone Electron window and checks both completed native downloads in an isolated profile. This exercises the frontend without the packaged CARTA desktop shell. Leave the variable unset for Chromium.
+On macOS, set `CARTA_TEST_ELECTRON` to the absolute path of `Electron.app/Contents/MacOS/Electron` and run `npm test -- --workers=1 --retries=0 -g 'Stokes Analysis exports'` with the usual worker backend. The test uses a standalone Electron window and checks the PNG and TSV downloads in an isolated profile for each plot, including both Q and U files. This exercises the frontend without the packaged CARTA desktop shell. Leave the variable unset for Chromium.
 
 ## Fractional scatter with missing intensity (two cases)
 

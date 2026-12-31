@@ -169,160 +169,173 @@ test.describe('Stokes Analysis exports', () => {
             ['fractional-QU-scatter'],
         ],
     ] as const) {
-        for (const [extension, icon] of [
-            ['png', 'floppy-disk'],
-            ['tsv', 'th'],
-        ] as const) {
-            test(`${plotName} ${extension.toUpperCase()} export uses complete filenames`, async ({
-                page,
-                baseURL,
-            }, testInfo) => {
-                test.setTimeout(60_000);
-                page.setDefaultTimeout(10_000);
-                const carta = new PlaywrightDevPage(page);
-                await carta.goto(undefined, {}, baseURL);
-                await carta.setTestPreferences();
-                await carta.loadImage(
-                    'stokes-varying.fits',
-                    false,
-                    executablePath ? 20000 : undefined,
-                );
-                await carta.selectMenuItem('Widgets', 'Stokes Analysis Widget');
-                const widget = page.getByTestId('stokes-0-content');
-                await widget
-                    .getByTestId('image-dropdown')
-                    .selectOption({ index: 0 });
-                const regionId = await page.evaluate(async () => {
-                    const frame = (window as any).app.activeFrame;
-                    const region = await frame.regionSet.addRegionAsync(0, [
-                        { x: 8, y: 8 },
-                    ]);
-                    frame.regionSet.setFocusedRegion(region);
-                    return region.regionId;
-                });
-                await widget
-                    .getByTestId('region-dropdown')
-                    .selectOption(String(regionId));
-                await widget
-                    .locator('.stokes-analysis-toolbar input[type="checkbox"]')
-                    .check({ force: true });
-                await expect
-                    .poll(() => stokesPlotState(page))
-                    .toEqual({
-                        qOverI: [200, 225, 250, 275, 300],
-                        uOverI: [300, 275, 250, 225, 200],
-                    });
-                await expect
-                    .poll(
-                        async () =>
-                            (await stokesPlotColorCounts(page)).filter(
-                                (count) => count > 0,
-                            ).length,
-                    )
-                    .toBe(4);
-                const plot = widget.locator(selector);
-                await plot.hover();
-                const toolbar = plot.locator('.profiler-toolbar');
-                await expect(toolbar).toHaveCSS('opacity', '1');
-                const downloads: Pick<
-                    Download,
-                    'suggestedFilename' | 'saveAs'
-                >[] = [];
-                const collect = (download: Download) =>
-                    downloads.push(download);
-                if (!executablePath) page.on('download', collect);
-                const names: readonly string[] =
-                    extension === 'png' ? [pngName] : tsvNames;
-                try {
-                    await toolbar
-                        .locator('a')
-                        .filter({ has: page.locator(`[data-icon="${icon}"]`) })
-                        .click();
-                    if (executablePath) {
-                        const folder = testInfo.outputPath('electron');
-                        const files = async () =>
-                            (await readdir(folder)).filter((name) =>
-                                name.endsWith('.' + extension),
-                            );
-                        await expect
-                            .poll(async () => (await files()).length)
-                            .toBe(names.length);
-                        for (const name of await files())
-                            downloads.push({
-                                suggestedFilename: () => name,
-                                saveAs: (target) =>
-                                    copyFile(path.join(folder, name), target),
-                            });
-                    }
-                    await expect
-                        .poll(() => downloads.length)
-                        .toBe(names.length);
-                    const contents: string[] = [];
-                    for (const [index, download] of downloads.entries()) {
-                        const match = download
-                            .suggestedFilename()
-                            .match(
-                                new RegExp(
-                                    `^stokes-varying\\.fits-(${names.join('|')})-\\d{4}(?:-\\d{2}){5}\\.${extension}$`,
-                                ),
-                            );
-                        expect(
-                            match,
-                            download.suggestedFilename(),
-                        ).not.toBeNull();
-                        contents.push(match![1]);
-                        const output = testInfo.outputPath(
-                            `${plotName}-${index}.${extension}`,
-                        );
-                        await download.saveAs(output);
-                        const data = await readFile(output);
-                        if (extension === 'png') {
-                            expect(data.subarray(0, 8)).toEqual(
-                                Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-                            );
-                        } else {
-                            const rows = data
-                                .toString('utf8')
-                                .trim()
-                                .split('\n')
-                                .filter((line) => !line.startsWith('#'));
-                            expect(rows).toHaveLength(5);
-                            if (plotName === 'quLine') {
-                                const series = rows.map((line) =>
-                                    Number(line.split('\t')[1]),
-                                );
-
-                                // Q/I rises and U/I falls by 25 percentage points per channel.
-                                expect(series).toEqual(
-                                    match![1] === 'fractional-Q-profile'
-                                        ? [200, 225, 250, 275, 300]
-                                        : [300, 275, 250, 225, 200],
-                                );
-                            }
-                            expect(
-                                rows.every((line) =>
-                                    line
-                                        .split('\t')
-                                        .slice(0, 2)
-                                        .every((value) =>
-                                            Number.isFinite(Number(value)),
-                                        ),
-                                ),
-                            ).toBe(true);
-                        }
-                    }
-                    expect(contents.sort()).toEqual([...names].sort());
-                } finally {
-                    page.off('download', collect);
-                }
-                await plot.screenshot({
-                    path: testInfo.outputPath(`${plotName}-rendered.png`),
-                });
-                await page.getByTestId('viewer-div').screenshot({
-                    path: testInfo.outputPath(`${plotName}-viewer.png`),
-                });
+        test(`${plotName} PNG and TSV exports use complete filenames`, async ({
+            page,
+            baseURL,
+        }, testInfo) => {
+            test.setTimeout(60_000);
+            page.setDefaultTimeout(10_000);
+            const carta = new PlaywrightDevPage(page);
+            await carta.goto(undefined, {}, baseURL);
+            await carta.setTestPreferences();
+            await carta.loadImage(
+                'stokes-varying.fits',
+                false,
+                executablePath ? 20000 : undefined,
+            );
+            await carta.selectMenuItem('Widgets', 'Stokes Analysis Widget');
+            const widget = page.getByTestId('stokes-0-content');
+            await widget
+                .getByTestId('image-dropdown')
+                .selectOption({ index: 0 });
+            const regionId = await page.evaluate(async () => {
+                const frame = (window as any).app.activeFrame;
+                const region = await frame.regionSet.addRegionAsync(0, [
+                    { x: 8, y: 8 },
+                ]);
+                frame.regionSet.setFocusedRegion(region);
+                return region.regionId;
             });
-        }
+            await widget
+                .getByTestId('region-dropdown')
+                .selectOption(String(regionId));
+            await widget
+                .locator('.stokes-analysis-toolbar input[type="checkbox"]')
+                .check({ force: true });
+            await expect
+                .poll(() => stokesPlotState(page))
+                .toEqual({
+                    qOverI: [200, 225, 250, 275, 300],
+                    uOverI: [300, 275, 250, 225, 200],
+                });
+            await expect
+                .poll(
+                    async () =>
+                        (await stokesPlotColorCounts(page)).filter(
+                            (count) => count > 0,
+                        ).length,
+                )
+                .toBe(4);
+            const plot = widget.locator(selector);
+            for (const [extension, icon] of [
+                ['png', 'floppy-disk'],
+                ['tsv', 'th'],
+            ] as const) {
+                await test.step(`Export ${extension.toUpperCase()}`, async () => {
+                    await plot.hover();
+                    const toolbar = plot.locator('.profiler-toolbar');
+                    await expect(toolbar).toHaveCSS('opacity', '1');
+                    const downloads: Pick<
+                        Download,
+                        'suggestedFilename' | 'saveAs'
+                    >[] = [];
+                    const collect = (download: Download) =>
+                        downloads.push(download);
+                    if (!executablePath) page.on('download', collect);
+                    const names: readonly string[] =
+                        extension === 'png' ? [pngName] : tsvNames;
+                    try {
+                        await toolbar
+                            .locator('a')
+                            .filter({
+                                has: page.locator(`[data-icon="${icon}"]`),
+                            })
+                            .click();
+                        if (executablePath) {
+                            const folder = testInfo.outputPath('electron');
+                            const files = async () =>
+                                (await readdir(folder)).filter((name) =>
+                                    name.endsWith('.' + extension),
+                                );
+                            await expect
+                                .poll(async () => (await files()).length)
+                                .toBe(names.length);
+                            for (const name of await files())
+                                downloads.push({
+                                    suggestedFilename: () => name,
+                                    saveAs: (target) =>
+                                        copyFile(
+                                            path.join(folder, name),
+                                            target,
+                                        ),
+                                });
+                        }
+                        await expect
+                            .poll(() => downloads.length)
+                            .toBe(names.length);
+                        const contents: string[] = [];
+                        for (const [index, download] of downloads.entries()) {
+                            const match = download
+                                .suggestedFilename()
+                                .match(
+                                    new RegExp(
+                                        `^stokes-varying\\.fits-(${names.join('|')})-\\d{4}(?:-\\d{2}){5}\\.${extension}$`,
+                                    ),
+                                );
+                            expect(
+                                match,
+                                download.suggestedFilename(),
+                            ).not.toBeNull();
+                            contents.push(match![1]);
+                            const output = testInfo.outputPath(
+                                `${plotName}-${index}.${extension}`,
+                            );
+                            await download.saveAs(output);
+                            const data = await readFile(output);
+                            if (extension === 'png') {
+                                expect(data.subarray(0, 8)).toEqual(
+                                    Buffer.from([
+                                        137, 80, 78, 71, 13, 10, 26, 10,
+                                    ]),
+                                );
+                            } else {
+                                const rows = data
+                                    .toString('utf8')
+                                    .trim()
+                                    .split('\n')
+                                    .filter((line) => !line.startsWith('#'));
+                                expect(rows).toHaveLength(5);
+                                if (plotName === 'quLine') {
+                                    const series = rows.map((line) =>
+                                        Number(line.split('\t')[1]),
+                                    );
+
+                                    // Q/I rises and U/I falls by 25 percentage points per channel.
+                                    expect(series).toEqual(
+                                        match![1] === 'fractional-Q-profile'
+                                            ? [200, 225, 250, 275, 300]
+                                            : [300, 275, 250, 225, 200],
+                                    );
+                                }
+                                expect(
+                                    rows.every((line) =>
+                                        line
+                                            .split('\t')
+                                            .slice(0, 2)
+                                            .every((value) =>
+                                                Number.isFinite(Number(value)),
+                                            ),
+                                    ),
+                                ).toBe(true);
+                            }
+                        }
+                        expect(contents.sort()).toEqual([...names].sort());
+                    } finally {
+                        page.off('download', collect);
+                    }
+                    await plot.screenshot({
+                        path: testInfo.outputPath(
+                            `${plotName}-${extension}-rendered.png`,
+                        ),
+                    });
+                    await page.getByTestId('viewer-div').screenshot({
+                        path: testInfo.outputPath(
+                            `${plotName}-${extension}-viewer.png`,
+                        ),
+                    });
+                });
+            }
+        });
     }
 });
 

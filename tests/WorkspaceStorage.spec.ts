@@ -232,47 +232,55 @@ test.describe('Workspace storage', () => {
         expect(database.writes).toBe(writes);
     });
 
-    for (const { status, json, text } of [
-        {
-            status: 413,
-            json: { success: false },
-            text: /^Error saving workspace\. The workspace is too large for the server \(\d+\.\d MB\)\.$/,
-        },
-        {
-            status: 403,
-            json: {
-                status: 'error',
-                message:
-                    'You can store at most 2 workspaces. Delete one, or save over an existing one.',
-            },
-            text: /^Error saving workspace\. The server refused it: You can store at most 2 workspaces\. Delete one, or save over an existing one\.$/,
-        },
-        {
-            status: 400,
-            json: { success: false },
-            text: /^Error saving workspace\. The server refused it \(HTTP 400\)\.$/,
-        },
-    ]) {
-        test(`Says why the server refused a save with HTTP ${status}`, async ({
-            page,
-        }) => {
-            await useDatabaseMode(page, 'readWrite');
-            const database = new WorkspaceDatabase();
-            await database.install(page);
-            await page.route('**/database/workspace', (route) =>
-                route.request().method() === 'PUT'
-                    ? route.fulfill({ status, json })
-                    : route.fallback(),
-            );
-            await newSession(page);
-            await load(page, 'cube.fits');
+    test('Says why the server refused a save for each HTTP response', async ({
+        page,
+    }) => {
+        await useDatabaseMode(page, 'readWrite');
+        const database = new WorkspaceDatabase();
+        await database.install(page);
+        await newSession(page);
+        await load(page, 'cube.fits');
 
-            await saveAs(page, 'refused');
-            await expect(page.getByText(text)).toBeVisible();
-            await expect(workspaceDialog(page)).toBeVisible();
-            expect(database.entries.size).toBe(0);
-        });
-    }
+        for (const { status, json, text } of [
+            {
+                status: 413,
+                json: { success: false },
+                text: /^Error saving workspace\. The workspace is too large for the server \(\d+\.\d MB\)\.$/,
+            },
+            {
+                status: 403,
+                json: {
+                    status: 'error',
+                    message:
+                        'You can store at most 2 workspaces. Delete one, or save over an existing one.',
+                },
+                text: /^Error saving workspace\. The server refused it: You can store at most 2 workspaces\. Delete one, or save over an existing one\.$/,
+            },
+            {
+                status: 400,
+                json: { success: false },
+                text: /^Error saving workspace\. The server refused it \(HTTP 400\)\.$/,
+            },
+        ]) {
+            await test.step('HTTP ' + status, async () => {
+                await page.route(
+                    '**/database/workspace',
+                    (route) =>
+                        route.request().method() === 'PUT'
+                            ? route.fulfill({ status, json })
+                            : route.fallback(),
+                    { times: 1 },
+                );
+                // Start each submission from a newly opened dialog.
+                await saveAs(page, 'refused-' + status);
+                await expect(page.getByText(text)).toBeVisible();
+                await expect(workspaceDialog(page)).toBeVisible();
+                expect(database.entries.size).toBe(0);
+                await page.keyboard.press('Escape');
+                await expect(workspaceDialog(page)).toBeHidden();
+            });
+        }
+    });
 
     test('Refuses on the backend a workspace that does not match the workspace schema', async ({
         request,
