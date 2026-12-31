@@ -290,7 +290,7 @@ test('The source is found in a circle beside it, and measured there on all days'
     }).toPass({ timeout: 15_000 });
 });
 
-test('The pixels of the region give the largest value of each day, and the flux density', async ({
+test('The pixels of the region give the largest value of each day, and the sum gives the flux density', async ({
     page,
 }) => {
     await openCurve(page);
@@ -301,7 +301,7 @@ test('The pixels of the region give the largest value of each day, and the flux 
         expect(curve[i].value, date).toBeCloseTo(max, 6);
     });
 
-    await chooseMethod(page, 'Flux density');
+    await chooseMethod(page, 'Aperture');
     await expect
         .poll(async () => (await points(page))[REFERENCE].unit)
         .toBe('Jy');
@@ -736,9 +736,9 @@ test('The lines below the plot tell the point under the pointer, of any curve', 
     await measured(page);
     await inPhotometry(page, async () => {
         await page.getByTestId('photometry-add').click();
-        await method(page).selectOption({ label: 'Sum' });
+        await method(page).selectOption({ label: 'Maximum' });
         await measured(page, 1);
-        await method(page).selectOption({ label: 'Flux density' });
+        await method(page).selectOption({ label: 'Aperture' });
         await expect
             .poll(async () => (await points(page, 1))[REFERENCE].unit)
             .toBe('Jy');
@@ -747,9 +747,8 @@ test('The lines below the plot tell the point under the pointer, of any curve', 
     const sample = page.getByTestId('light-curve-sample');
     const variability = page.getByTestId('light-curve-variability');
     await page.mouse.move(0, 0);
-    await expect(sample).toContainText('Quasar, Flux density');
-    // The flux density has no errors, so it has no η.
-    await expect(variability).not.toContainText('η');
+    await expect(sample).toContainText('Quasar, Aperture');
+    await expect(variability).toContainText('η');
 
     // At each time, the pointer is nearer to one curve above, and nearer to the other below.
     const box = (await widget(page)
@@ -764,7 +763,7 @@ test('The lines below the plot tell the point under the pointer, of any curve', 
             found.add(name);
         }
     expect(Array.from(found).toSorted()).toEqual([
-        'Quasar, Flux density',
+        'Quasar, Aperture',
         'Quasar, Point source',
     ]);
 });
@@ -914,7 +913,7 @@ test('The settings list the mean, the scatter and η of each band of the chosen 
     // The second curve has no errors, so it has no η.
     await photometry(
         // The number of the maximum in the protocol
-        "photometry.addSource({ method: 'statistics', statistic: 9 })",
+        "photometry.addSource({ chosenMethod: 'statistics', statistic: 9 })",
     );
     await measured(page, 1);
     await expect(cells.nth(4)).not.toHaveText('η');
@@ -940,7 +939,7 @@ test('A light curve shows some of the sources, and Photometry measures them in o
     await expect(sources.last()).toHaveClass(/current/);
     await expect(sources.last()).toContainText('QuasarMaximum3.482');
     await sources.first().click();
-    await expect(method(page)).toHaveValue('point-source');
+    await expect(method(page)).toHaveValue('automatic');
 
     const tags = page.getByTestId('light-curve-tag');
     const chosen = page.getByTestId('light-curve-sources');
