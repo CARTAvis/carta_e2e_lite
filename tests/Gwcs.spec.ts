@@ -65,6 +65,18 @@ test('A Roman file opens with its data, unit, time and coordinates', async ({
     await expect(browser.getByText('ASDF', { exact: true })).toBeVisible();
     // The first array of the file is chosen.
     await expect(browser.locator('.header-list')).toContainText('HDU = data');
+    // The names of FITS come first, also those of the coordinates, and then the metadata of the file.
+    await browser.getByRole('tab', { name: 'Header' }).click();
+    await expect(browser.locator('.header-list')).toContainText('CTYPE1');
+    const names = await browser
+        .locator('.header-list .header-name')
+        .allTextContents();
+    const line = names.indexOf('COMMENT');
+    expect(line).toBeGreaterThan(names.indexOf('CTYPE1'));
+    expect(names.slice(0, line).filter((name) => /[a-z.]/.test(name))).toEqual(
+        [],
+    );
+    expect(names.slice(line + 1)).toContain('exposure.start_time');
     await browser.getByRole('button', { name: 'Load', exact: true }).click();
     await expect(browser).toBeHidden();
     await settled(page);
