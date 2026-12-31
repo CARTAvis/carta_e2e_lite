@@ -239,6 +239,58 @@ test.describe('The plane on the screen while another one is chosen', () => {
         }
     });
 
+    test('First, Last and a playback keep a choice that was not asked for yet', async ({
+        page,
+    }) => {
+        await openImage(page);
+        await openAnimator(page);
+        // The backend is asked for the first choice at once, and for a second one up to 0.5 s later. Press the button before that.
+        const chooseThenPress = (
+            mode: 'CHANNEL' | 'STOKES',
+            chosen: Plane,
+            button: string,
+        ) =>
+            page.evaluate(
+                ({ mode, chosen, button }) => {
+                    const { app } = window as any;
+                    app.animatorStore.setAnimationMode(
+                        { CHANNEL: 0, STOKES: 1 }[mode],
+                    );
+                    const [frame] = app.frames;
+                    frame.setChannels(2, 3, true);
+                    frame.setChannels(chosen.channel, chosen.stokes, true);
+                    document
+                        .querySelector<HTMLElement>(
+                            `[data-testid="${button}"]`,
+                        )!
+                        .click();
+                },
+                { mode, chosen, button },
+            );
+
+        await chooseThenPress('CHANNEL', plane(0), 'animator-last-button');
+        await expectShown(page, plane(4));
+        await chooseThenPress('CHANNEL', plane(4, U), 'animator-first-button');
+        await expectShown(page, plane(0, U));
+        await chooseThenPress('STOKES', plane(3, 1), 'animator-first-button');
+        await expectShown(page, plane(3));
+
+        await chooseThenPress('STOKES', plane(1), 'animator-play-stop-button');
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () => (window as any).app.frames[0].shownStokes !== 0,
+                ),
+            )
+            .toBe(true);
+        expect(
+            await page.evaluate(
+                () => (window as any).app.frames[0].shownChannel,
+            ),
+        ).toBe(1);
+        await stop(page);
+    });
+
     test('A mask that comes before the next channel counts for it, and for the channels that were shown', async ({
         page,
     }) => {
