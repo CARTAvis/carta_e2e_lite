@@ -17,6 +17,7 @@ const widgetTypes = [
     'catalog-overlay',
     'layer-list',
     'light-curve',
+    'photometry',
     'animator',
 ];
 

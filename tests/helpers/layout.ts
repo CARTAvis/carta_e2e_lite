@@ -315,6 +315,7 @@ export const widgetTypes = [
     'spatial-profiler',
     'spectral-profiler',
     'light-curve',
+    'photometry',
     'stats',
     'histogram',
     'animator',

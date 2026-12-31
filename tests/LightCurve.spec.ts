@@ -24,7 +24,7 @@ const REFERENCE = 6;
 const fileOf = (date: string) => `J0423-0120_${date}.fits`;
 
 const widget = (page: Page) => page.locator('.light-curve-widget');
-const method = (page: Page) => page.getByTestId('light-curve-method');
+const method = (page: Page) => page.getByTestId('photometry-method');
 
 /** What the description behind "Details" says of the selected curve, such as its "Position" */
 const detail = (page: Page, name: string) =>
@@ -108,21 +108,44 @@ async function openCurve(
     return carta;
 }
 
-/** Chooses where the source is measured, in the settings of the widget. */
-async function choosePosition(
-    page: Page,
-    label: 'Automatic' | 'Region center',
-) {
-    const position = page.getByTestId('light-curve-position');
-    await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
-    await position.selectOption({ label });
-    // The settings can cover the widget. The tooltip of their button goes away first, because it can cover the button to close them.
-    await position.hover();
+const openPhotometry = async (page: Page) => {
+    await page.getByTestId('light-curve-photometry').click();
+    await expect(page.locator('.photometry-widget')).toBeVisible();
+};
+
+/** Changes something in the photometry widget, and closes it, because it can cover the curve. The sources stay. */
+async function inPhotometry(page: Page, change: () => Promise<unknown>) {
+    await openPhotometry(page);
+    await change();
+    // A tooltip can cover the button to close the widget.
+    await page.mouse.move(0, 0);
     await expect(page.getByRole('tooltip')).toBeHidden();
-    await page
-        .getByTestId(/floating-settings-\d+-header-close-button$/)
-        .click();
+    await page.getByTestId(/^photometry-\d+-header-close-button$/).click();
+    await expect(page.locator('.photometry-widget')).toBeHidden();
 }
+
+const openPhotometrySettings = (page: Page) =>
+    page.getByTestId(/^photometry-\d+-header-settings-button$/).click();
+
+const chooseMethod = (page: Page, label: string) =>
+    inPhotometry(page, () => method(page).selectOption({ label }));
+
+const chooseRegion = (page: Page) =>
+    inPhotometry(page, () =>
+        page.getByTestId('photometry-region').selectOption({ label: 'Quasar' }),
+    );
+
+/** Chooses where the source is measured. */
+const choosePosition = (page: Page, label: 'Automatic' | 'Region center') =>
+    inPhotometry(page, async () => {
+        await openPhotometrySettings(page);
+        await page.getByTestId('photometry-position').selectOption({ label });
+        await page.mouse.move(0, 0);
+        await expect(page.getByRole('tooltip')).toBeHidden();
+        await page
+            .getByTestId(/floating-settings-\d+-header-close-button$/)
+            .click();
+    });
 
 /** Moves the pointer over the plot until the line below it tells the day. */
 async function pointAt(page: Page, date: string) {
@@ -271,14 +294,14 @@ test('The pixels of the region give the largest value of each day, and the flux 
     page,
 }) => {
     await openCurve(page);
-    await method(page).selectOption({ label: 'Maximum' });
+    await chooseMethod(page, 'Maximum');
     let curve = await measured(page);
     EPOCHS.forEach(({ date, max }, i) => {
         expect(curve[i].unit, date).toBe('Jy/beam');
         expect(curve[i].value, date).toBeCloseTo(max, 6);
     });
 
-    await method(page).selectOption({ label: 'Flux density' });
+    await chooseMethod(page, 'Flux density');
     await expect
         .poll(async () => (await points(page))[REFERENCE].unit)
         .toBe('Jy');
@@ -314,14 +337,14 @@ test('A click on a point shows its image, and the curve stays that of the region
     expect(await detail(page, 'Measured')).toBe('Point source in Quasar');
 });
 
-test('The table has all days, also a hidden one, and says how they were measured', async ({
+test('The table has all days, also one that is not used, and says how they were measured', async ({
     page,
 }) => {
     await openCurve(page);
     const curve = await measured(page);
     await page.getByTestId('light-curve-hide').click();
     await expect(page.getByTestId('light-curve-sample')).toContainText(
-        'hidden',
+        'not used',
     );
     await widget(page).locator('.light-curve-plot').hover();
     const download = page.waitForEvent('download');
@@ -340,13 +363,13 @@ test('The table has all days, also a hidden one, and says how they were measured
         'Position: Automatic: one position for all times, from 10 times',
     );
     expect(
-        rows.map(({ image, time_utc, value, error, unit, hidden }) => [
+        rows.map(({ image, time_utc, value, error, unit, used }) => [
             image,
             time_utc.slice(0, 10),
             Number(value),
             Number(error),
             unit,
-            hidden,
+            used,
         ]),
     ).toEqual(
         curve.map(({ date, value, error }, i) => [
@@ -355,19 +378,23 @@ test('The table has all days, also a hidden one, and says how they were measured
             value,
             error,
             'Jy',
-            i === REFERENCE ? '1' : '0',
+            i === REFERENCE ? '0' : '1',
         ]),
     );
 });
 
-test('The settings list the days, where one is hidden, shown on the image and found by its value', async ({
+test('Photometry lists the days, where one is left out, shown on the image and found by its value', async ({
     page,
 }) => {
     await openCurve(page);
     const curve = await measured(page);
-    await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
-    await page.getByTestId('light-curve-times-tab').click();
-    const rows = page.getByTestId('light-curve-times-row');
+    await openPhotometry(page);
+    // One source is in the image on the screen.
+    const source = page.getByTestId('photometry-sources-row');
+    await expect(source).toHaveCount(1);
+    await expect(source).toContainText('QuasarPoint source3.4');
+    await page.getByTestId('photometry-view-images').click();
+    const rows = page.getByTestId('photometry-images-row');
     await expect(rows).toHaveCount(EPOCHS.length);
     await expect(rows.nth(REFERENCE)).toHaveClass(/current/);
     await expect(rows.nth(REFERENCE)).toContainText(
@@ -383,18 +410,23 @@ test('The settings list the days, where one is hidden, shown on the image and fo
     // The box itself is transparent, and the drawn one is over it.
     await rows
         .last()
-        .getByRole('checkbox', { name: `Show ${faintest}` })
+        .getByRole('checkbox', { name: `Use ${faintest}` })
         .uncheck({ force: true });
     // Hiding a day does not go to its image.
     await expect(rows.nth(2)).toHaveClass(/current/);
     await rows.last().getByText(faintest).first().click();
     await expect(rows.last()).toHaveClass(/current/);
-    await expect(page.getByTestId('light-curve-sample')).toContainText(
-        'hidden',
+    const status = page.getByTestId('photometry-status');
+    await expect(status).toHaveText(
+        'Quasar · 10 of 10 images have a value, 1 is not used',
     );
-    await page.getByRole('button', { name: 'Show 1 hidden' }).click();
+    await expect(page.getByTestId('light-curve-sample')).toContainText(
+        'not used',
+    );
+    await rows.last().getByRole('checkbox').check({ force: true });
+    await expect(status).toHaveText('Quasar · 10 of 10 images have a value');
     await expect(page.getByTestId('light-curve-sample')).not.toContainText(
-        'hidden',
+        'not used',
     );
 });
 
@@ -403,8 +435,9 @@ test('The ring for the noise can be changed, and gives other errors for the same
 }) => {
     await openCurve(page);
     const before = await measured(page);
-    await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
-    await page.getByTestId('light-curve-noise-outer').fill('10');
+    await openPhotometry(page);
+    await openPhotometrySettings(page);
+    await page.getByTestId('photometry-noise-outer').fill('10');
     await expect
         .poll(() => detail(page, 'Errors'))
         .toContain('noise at 2 to 10 beams');
@@ -417,9 +450,9 @@ test('The ring for the noise can be changed, and gives other errors for the same
         expect(error).toBeGreaterThan(0);
     });
     // The ring cannot begin among the pixels of the fit.
-    await page.getByTestId('light-curve-noise-inner').fill('1');
-    await page.getByTestId('light-curve-noise-inner').blur();
-    await expect(page.getByTestId('light-curve-noise-inner')).toHaveValue('2');
+    await page.getByTestId('photometry-noise-inner').fill('1');
+    await page.getByTestId('photometry-noise-inner').blur();
+    await expect(page.getByTestId('photometry-noise-inner')).toHaveValue('2');
 });
 
 test('A nearby source is fitted too, and the pixels of a nearby region are left out', async ({
@@ -450,11 +483,12 @@ test('A nearby source is fitted too, and the pixels of a nearby region are left 
         regionSet.setFocusedRegion(point);
     });
     await expect.poll(() => detail(page, 'Measured')).toContain('Bright one');
-    await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
-    const nearby = page.getByTestId('light-curve-nearby');
+    await openPhotometry(page);
+    await openPhotometrySettings(page);
+    const nearby = page.getByTestId('photometry-nearby');
     await expect(nearby).toHaveText('None');
     await nearby.click();
-    const menu = page.locator('.light-curve-nearby-menu');
+    const menu = page.locator('.photometry-nearby-menu');
     // The curve goes back to the region that was active before.
     await menu.getByText('Bright one').click();
     await expect(nearby).toHaveText('Bright one');
@@ -463,12 +497,12 @@ test('A nearby source is fitted too, and the pixels of a nearby region are left 
     // With the position from the images, the nearby source is found too.
     expect((await range())[1]).toBeGreaterThan(0.1);
     await page
-        .getByTestId('light-curve-position')
+        .getByTestId('photometry-position')
         .selectOption({ label: 'Automatic' });
     // The coordinates of the days differ by some hundredths of a beam, so a little is left.
     await expect.poll(async () => (await range())[1]).toBeLessThan(0.15);
     await page
-        .getByTestId('light-curve-position')
+        .getByTestId('photometry-position')
         .selectOption({ label: 'Region center' });
 
     await menu.getByText('Corner').click();
@@ -487,11 +521,17 @@ test('The table of the times scrolls to the sides with its header, and shows lon
 }) => {
     await openCurve(page);
     await measured(page);
-    await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
-    const panel = page.locator('.light-curve-settings');
-    const plotTab = page.getByRole('tab', { name: 'Plot' });
-    await page.getByTestId('light-curve-times-tab').click();
-    const row = page.getByTestId('light-curve-times-row').first();
+    await openPhotometry(page);
+    await page.getByTestId('photometry-view-images').click();
+    const panel = page.locator('.photometry-widget');
+    // The names of the images are at the right end, so the widget is made narrow.
+    await page.evaluate(() => {
+        const { floatingWidgets } = (window as any).app.widgetsStore;
+        floatingWidgets
+            .find(({ type }: any) => type === 'photometry')
+            .setDefaultSize(420, 300);
+    });
+    const row = page.getByTestId('photometry-images-row').first();
     const value = row.getByText('0.9607 ± 0.0015');
     // The value and its error end before the next column.
     const textEnd = await value.evaluate((cell) => {
@@ -504,11 +544,12 @@ test('The table of the times scrolls to the sides with its header, and shows lon
 
     const left = async (name: string) =>
         (await panel
-            .locator('.light-curve-times-header')
+            .locator('.photometry-table-header')
             .getByText(name, { exact: true })
             .boundingBox())!.x;
     const file = row.getByText(fileOf(EPOCHS[0].date));
-    const tab = await plotTab.boundingBox();
+    const toolbar = method(page);
+    const place = await toolbar.boundingBox();
     const before = await left('Image');
     await value.hover();
     await page.mouse.wheel(1000, 0);
@@ -518,7 +559,7 @@ test('The table of the times scrolls to the sides with its header, and shows lon
     const area = (await panel.boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(area.x + area.width);
     expect(Math.abs((await left('Image')) - box.x)).toBeLessThan(1.5);
-    expect(await plotTab.boundingBox()).toEqual(tab);
+    expect(await toolbar.boundingBox()).toEqual(place);
 });
 
 test('The calibration error of all images, or of one, makes the error bars longer', async ({
@@ -526,17 +567,21 @@ test('The calibration error of all images, or of one, makes the error bars longe
 }) => {
     await openCurve(page);
     await measured(page);
-    await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
-    const all = page.getByTestId('light-curve-calibration');
+    await openPhotometry(page);
+    await openPhotometrySettings(page);
+    const all = page.getByTestId('photometry-calibration');
     await all.fill('5');
     await all.press('Enter');
     await expect
         .poll(() => detail(page, 'Errors'))
         .toContain('and 5% for the calibration');
 
-    await page.getByTestId('light-curve-times-tab').click();
-    const rows = page.getByTestId('light-curve-times-row');
-    const own = rows.first().getByTestId('light-curve-image-calibration');
+    await page
+        .getByTestId(/floating-settings-\d+-header-close-button$/)
+        .click();
+    await page.getByTestId('photometry-view-images').click();
+    const rows = page.getByTestId('photometry-images-row');
+    const own = rows.first().getByTestId('photometry-image-calibration');
     // The error of the first day is 0.0015 Jy from the noise, and 5% of 0.961 Jy.
     await expect(rows.first()).toContainText('0.961 ± 0.048');
     await expect(own).toHaveAttribute('placeholder', '5');
@@ -609,11 +654,6 @@ test('The times are written in a time zone, another scale, or relative to a day 
         .selectOption('day');
     await expect(sample).toContainText('+6.132 d');
     expect(await timeLabel()).toBe('Time since 2022-01-01 00:00:00 UTC (d)');
-
-    await page.getByTestId('light-curve-times-tab').click();
-    await expect(
-        page.getByTestId('light-curve-times-row').nth(REFERENCE),
-    ).toContainText('+6.132 d');
 });
 
 test('The axis can be logarithmic, with typed limits, and faint days are arrows on it', async ({
@@ -694,13 +734,15 @@ test('The lines below the plot tell the point under the pointer, of any curve', 
 }) => {
     await openCurve(page);
     await measured(page);
-    await page.getByTestId('light-curve-add').click();
-    await method(page).selectOption({ label: 'Sum' });
-    await measured(page, 1);
-    await method(page).selectOption({ label: 'Flux density' });
-    await expect
-        .poll(async () => (await points(page, 1))[REFERENCE].unit)
-        .toBe('Jy');
+    await inPhotometry(page, async () => {
+        await page.getByTestId('photometry-add').click();
+        await method(page).selectOption({ label: 'Sum' });
+        await measured(page, 1);
+        await method(page).selectOption({ label: 'Flux density' });
+        await expect
+            .poll(async () => (await points(page, 1))[REFERENCE].unit)
+            .toBe('Jy');
+    });
     await measured(page, 1);
     const sample = page.getByTestId('light-curve-sample');
     const variability = page.getByTestId('light-curve-variability');
@@ -803,7 +845,7 @@ test('A keyword of the header divides the curve into bands, which their labels h
     await pointAt(page, '2022-01-07');
 });
 
-test('The times are listed below the mean, the scatter and η of each band of the chosen curve', async ({
+test('The settings list the mean, the scatter and η of each band of the chosen curve', async ({
     page,
 }) => {
     await openCurve(page);
@@ -813,7 +855,6 @@ test('The times are listed below the mean, the scatter and η of each band of th
         .toBe('The center of Quasar');
     await measured(page);
     await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
-    await page.getByTestId('light-curve-times-tab').click();
     const cells = page.getByTestId('light-curve-bands').locator('th, td');
     // The numbers of this test are from the values and errors above, with numpy and scipy.
     await expect(cells).toHaveText([
@@ -821,14 +862,12 @@ test('The times are listed below the mean, the scatter and η of each band of th
         ...['10', '2.25', '48%', '6.7 × 10⁶'],
     ]);
 
-    await page.getByTestId('light-curve-plot-tab').click();
     await page
         .getByTestId('light-curve-band-mode')
         .selectOption({ label: 'Header keyword' });
     const keyword = page.getByTestId('light-curve-band-keyword');
     await keyword.fill('INSTRUME');
     await keyword.press('Enter');
-    await page.getByTestId('light-curve-times-tab').click();
     const header = ['Band', 'Times', 'Mean (Jy)', 'Scatter (V)', 'η'];
     const without = ['No INSTRUME', '1', '1.15', '–', '–'];
     await expect(cells).toHaveText([
@@ -836,50 +875,91 @@ test('The times are listed below the mean, the scatter and η of each band of th
         ...['ALMA', '9', '2.38', '45%', '7.4 × 10⁶'],
         ...without,
     ]);
-    const rows = page.getByTestId('light-curve-times-row');
-    await expect(rows.nth(1)).toContainText('No INSTRUME');
-    await page.getByRole('button', { name: 'Band' }).click();
-    await expect(rows.last()).toContainText('2015-07-22');
 
     // The error of the calibration is 5% of the brightness of the band, not of each value.
-    await page.getByRole('tab', { name: 'Measurement' }).click();
-    const calibration = page.getByTestId('light-curve-calibration');
-    await calibration.fill('5');
-    await calibration.press('Enter');
-    await page.getByTestId('light-curve-times-tab').click();
+    const photometry = (change: string) =>
+        page.evaluate((change) => {
+            const [{ photometry }] = (
+                window as any
+            ).app.widgetsStore.lightCurveWidgets.values();
+            new Function('photometry', change)(photometry);
+        }, change);
+    await photometry('photometry.setCalibrationPercent(5)');
     await expect(cells).toHaveText([
         ...header,
         ...['ALMA', '9', '2.38', '45%', '83'],
         ...without,
     ]);
-    await rows
-        .first()
-        .getByRole('checkbox', { name: 'Show 2015-05-24' })
-        .uncheck({ force: true });
+    await photometry(
+        'photometry.toggleUsed(photometry.selectedSource.samples[0])',
+    );
     await expect(cells).toHaveText([
         ...header,
         ...['ALMA', '8', '2.55', '39%', '62'],
         ...without,
     ]);
 
-    // The second curve has no errors, so it has no η. Its settings can be chosen here.
-    await page.evaluate(() => {
-        const [store] = (
-            window as any
-        ).app.widgetsStore.lightCurveWidgets.values();
-        store.addCurve();
-    });
-    await method(page).selectOption({ label: 'Maximum' });
+    // The second curve has no errors, so it has no η.
+    await photometry(
+        // The number of the maximum in the protocol
+        "photometry.addSource({ method: 'statistics', statistic: 9 })",
+    );
     await measured(page, 1);
     await expect(cells.nth(4)).not.toHaveText('η');
-    const panel = page.locator('.light-curve-settings');
-    await panel
-        .getByTestId('light-curve-chosen')
-        .selectOption({ label: 'Quasar, Point source' });
+    await page
+        .getByTestId('light-curve-tag')
+        .filter({ hasText: 'Point source' })
+        .click();
     await expect(cells.nth(4)).toHaveText('η');
 });
 
-test('A workspace restores two curves, the hidden day and the time axis, and measures again', async ({
+test('A light curve shows some of the sources, and Photometry measures them in one image too', async ({
+    page,
+}) => {
+    await openCurve(page);
+    await measured(page);
+    await openPhotometry(page);
+    const sources = page.getByTestId('photometry-sources-row');
+    const remove = page.getByTestId('photometry-remove');
+    await expect(remove).toBeDisabled();
+    await page.getByTestId('photometry-add').click();
+    await method(page).selectOption({ label: 'Maximum' });
+    await expect(sources).toHaveCount(2);
+    await expect(sources.last()).toHaveClass(/current/);
+    await expect(sources.last()).toContainText('QuasarMaximum3.482');
+    await sources.first().click();
+    await expect(method(page)).toHaveValue('point-source');
+
+    const tags = page.getByTestId('light-curve-tag');
+    const chosen = page.getByTestId('light-curve-sources');
+    await expect(tags).toHaveCount(2);
+    await expect(chosen).toHaveText('All 2');
+    // The widget is below the other one until the user clicks it.
+    await page
+        .getByTestId(/^light-curve-\d+-header-title$/)
+        .click({ position: { x: 20, y: 12 } });
+    await tags.last().getByRole('button').click();
+    // The curve goes away, and the source stays.
+    await expect(tags).toHaveCount(0);
+    await expect(chosen).toHaveText('Quasar, Point source');
+    await expect(sources).toHaveCount(2);
+
+    // An image without a series is measured, but it has no curve.
+    await page.evaluate(() => {
+        const { app } = window as any;
+        app.setTimeSeriesMembers([...app.frames], false);
+    });
+    await expect(widget(page)).toContainText('No light curve');
+    await expect(sources.last()).toContainText('QuasarMaximum3.482');
+
+    await openPhotometry(page);
+    await sources.last().click();
+    await remove.click();
+    await expect(sources).toHaveCount(1);
+    await expect(sources).toContainText('Point source');
+});
+
+test('A workspace restores two curves, the day that is not used and the time axis, and measures again', async ({
     page,
 }) => {
     const name = `e2e-light-curve-${test.info().workerIndex}-${Date.now()}`;
@@ -889,13 +969,13 @@ test('A workspace restores two curves, the hidden day and the time axis, and mea
         .poll(() => detail(page, 'Position'))
         .toBe('The center of Quasar');
     const pointSource = await measured(page);
-    await page
-        .getByTestId('light-curve-region')
-        .selectOption({ label: 'Quasar' });
+    await chooseRegion(page);
     await page.getByTestId('light-curve-hide').click();
-    await page.getByTestId('light-curve-add').click();
-    await expect(page.getByTestId('light-curve-tag')).toHaveCount(2);
-    await method(page).selectOption({ label: 'Maximum' });
+    await inPhotometry(page, async () => {
+        await page.getByTestId('photometry-add').click();
+        await expect(page.getByTestId('light-curve-tag')).toHaveCount(2);
+        await method(page).selectOption({ label: 'Maximum' });
+    });
     const maximum = await measured(page, 1);
     const state = () =>
         page.evaluate(() => {
@@ -931,6 +1011,9 @@ test('A workspace restores two curves, the hidden day and the time axis, and mea
         store.setBandKeyword('INSTRUME');
         store.toggleBand(store.bands[0]);
     });
+    // The view of the other widget is in the layout of the workspace.
+    await openPhotometry(page);
+    await page.getByTestId('photometry-view-images').click();
     const saved = await state();
     expect(saved).toEqual([
         ['Quasar, Point source', 'Quasar, Maximum'],
@@ -963,6 +1046,10 @@ test('A workspace restores two curves, the hidden day and the time axis, and mea
         await carta.goto();
         await run(`app.loadWorkspace('${name}')`);
         await expect.poll(state, { timeout: 20_000 }).toEqual(saved);
+        await expect(page.getByTestId('photometry-status')).toHaveText(
+            'Quasar · 10 of 10 images have a value, 1 is not used',
+            { timeout: 20_000 },
+        );
         expect(await measured(page)).toEqual(pointSource);
         expect(await measured(page, 1)).toEqual(maximum);
     } finally {
@@ -1022,12 +1109,12 @@ test('A line is fitted to the days, drawn with what is left of them, and follows
     await page.getByTestId('light-curve-fit-again').click();
     await expect(values.nth(1)).toHaveValue('0.00090');
 
-    await page.getByTestId('light-curve-times-tab').click();
-    await page
-        .getByTestId('light-curve-times-row')
-        .first()
-        .getByRole('checkbox')
-        .uncheck({ force: true });
+    await page.evaluate(() => {
+        const [{ photometry }] = (
+            window as any
+        ).app.widgetsStore.lightCurveWidgets.values();
+        photometry.toggleUsed(photometry.selectedSource.samples[0]);
+    });
     await expect(result).toHaveText(
         'Line · slope 0.00091 ± 0.00019 Jy/d · χ² ratio 2.0 × 10⁶',
     );
@@ -1090,9 +1177,7 @@ test('A workspace brings back the model with its fixed value, and fits again', a
         .poll(() => detail(page, 'Position'))
         .toBe('The center of Quasar');
     await measured(page);
-    await page
-        .getByTestId('light-curve-region')
-        .selectOption({ label: 'Quasar' });
+    await chooseRegion(page);
     await fitModel(page, 'Polynomial');
     await page.getByTestId('light-curve-fit-degree').selectOption('3');
     const values = page.getByTestId('light-curve-fit-value');
@@ -1152,9 +1237,7 @@ test('A power law starts at a time of the user, is compared with others, and com
         .poll(() => detail(page, 'Position'))
         .toBe('The center of Quasar');
     await measured(page);
-    await page
-        .getByTestId('light-curve-region')
-        .selectOption({ label: 'Quasar' });
+    await chooseRegion(page);
     await fitModel(page, 'Power law');
     const settings = page.locator('.light-curve-settings');
     const values = page.getByTestId('light-curve-fit-value');
@@ -1254,9 +1337,7 @@ test('A power law of all bands together has a spectral index, also with one day 
         .poll(() => detail(page, 'Position'))
         .toBe('The center of Quasar');
     await measured(page);
-    await page
-        .getByTestId('light-curve-region')
-        .selectOption({ label: 'Quasar' });
+    await chooseRegion(page);
     await fitModel(page, 'Power law');
     const start = page.getByTestId('light-curve-fit-start');
     await start.fill('2015-05-01');
@@ -1314,9 +1395,7 @@ async function openPeriods(page: Page) {
         .poll(() => detail(page, 'Position'))
         .toBe('The center of Quasar');
     await measured(page);
-    await page
-        .getByTestId('light-curve-region')
-        .selectOption({ label: 'Quasar' });
+    await chooseRegion(page);
     await page.getByTestId(/^light-curve-\d+-header-settings-button$/).click();
     await page.getByTestId('light-curve-period-tab').click();
     return carta;
