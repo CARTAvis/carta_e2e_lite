@@ -9,6 +9,7 @@ import {
     renderedPixelRgb,
     waitForPaint,
 } from '../utilities';
+import { call, colorBlobs, openImage } from './helpers/scripting';
 
 // cube.fits, 16 x 16 pixels and 5 channels. Channel c is 1, 2, 4, 8 or 16 times
 // 1 + y/16, except the column x = 2, which is -2, -1, 0, 1 or 2 times that.
@@ -20,33 +21,6 @@ const cube = (x: number, y: number, channel = 0) =>
 
 /** The CARTA.RegionType of the regions that the tests add. */
 const RegionType = { line: 1, polyline: 2, rectangle: 3 };
-
-/** Runs a method of the scripting API in the page. Gives the message of the error when it throws. */
-const call = (page: Page, method: string, ...args: unknown[]) =>
-    page.evaluate(
-        async ({ method, args }) => {
-            try {
-                return await (window as any).app.scripting[method](...args);
-            } catch (error) {
-                return (error as Error).message;
-            }
-        },
-        { method, args },
-    );
-
-/** Opens CARTA without a widget that could ask for the data, and gives the file ID of the image. */
-async function openImage(
-    page: Page,
-    file: string,
-    preferences: Record<string, unknown> = {},
-) {
-    const carta = new PlaywrightDevPage(page);
-    await carta.goto(LayoutName.Default, preferences);
-    await carta.loadImage(file);
-    return page.evaluate(
-        () => (window as any).app.activeFrame.frameInfo.fileId as number,
-    );
-}
 
 /** Adds a region, and gives its ID. */
 const addRegion = (
@@ -712,6 +686,196 @@ test.describe('Scripting Jobs', () => {
         tiles.release();
         expect(await call(page, 'waitForDrawn', { timeoutMs: 10_000 })).toEqual(
             { isComplete: true, pending: [] },
+        );
+    });
+
+    test('Reads the value of a pixel of an image that is matched to another image', async ({
+        page,
+    }) => {
+        const reference = await openImage(page, 'cube.fits');
+        // Its pixels are 20 + 4 x, and it is rotated and scaled against the reference.
+        const matched = await page.evaluate(async (directory) => {
+            const app = (window as any).app;
+            const frame = await app.appendFile(directory, 'match-rotated.fits');
+            await app.setSpatialMatchingEnabled(frame, true);
+            return frame.frameInfo.fileId as number;
+        }, fixtureBrowserPath);
+        const regions = () =>
+            page.evaluate(() =>
+                (window as any).app.frames.map((frame: any) => ({
+                    isMatched: !!frame.spatialReference,
+                    regions: frame.regionSet.regions.length,
+                })),
+            );
+        const before = await regions();
+        expect(before.map((frame: any) => frame.isMatched)).toEqual([
+            false,
+            true,
+        ]);
+
+        for (const [x, y] of [
+            [0, 0],
+            [3, 10],
+            [12, 5],
+        ]) {
+            expect(
+                await call(page, 'getPixelValue', matched, x, y),
+            ).toMatchObject({ fileId: matched, x, y, value: 20 + 4 * x });
+            expect(
+                await call(page, 'getPixelValue', reference, x, y),
+            ).toMatchObject({ fileId: reference, value: cube(x, y) });
+        }
+        expect(await regions()).toEqual(before);
+    });
+
+    test('Looks at an alert without marking it as read, and puts the dialog setting back', async ({
+        page,
+    }) => {
+        await openImage(page, 'cube.fits');
+        expect(await call(page, 'getAlertsShown')).toBe(true);
+        await call(page, 'setAlertsShown', false);
+        expect(await call(page, 'getAlertsShown')).toBe(false);
+        await call(page, 'alerts');
+        await page.evaluate(
+            (directory) =>
+                (window as any).app
+                    .appendFile(directory, 'missing.fits')
+                    .catch(() => undefined),
+            fixtureBrowserPath,
+        );
+        const texts = async (options?: object) =>
+            (await call(page, 'alerts', options)).notices
+                .filter((notice: any) => notice.kind === 'alert')
+                .map((notice: any) => notice.text);
+        const missing = [expect.stringContaining('missing.fits')];
+        await expect.poll(() => texts({ peek: true })).toEqual(missing);
+        // A second client still gets the alert, once.
+        expect(await texts({ peek: true })).toEqual(missing);
+        expect(await texts()).toEqual(missing);
+        expect(await texts()).toEqual([]);
+        await call(page, 'setAlertsShown', true);
+        expect(await call(page, 'getAlertsShown')).toBe(true);
+    });
+
+    test('Gets the images of a histogram and a spectral profile', async ({
+        page,
+    }) => {
+        await openImage(page, 'cube.fits');
+        expect(await call(page, 'getPlotImage', 'histogram-0')).toContain(
+            '[unknown_plot]',
+        );
+        await page.evaluate(() => {
+            const { activeFrame, widgetsStore } = (window as any).app;
+            // The profiler shows the profile at the cursor.
+            activeFrame.updateCursorRegion({ x: 8, y: 8 });
+            widgetsStore.createFloatingWidgetOfType('histogram');
+            widgetsStore.createFloatingWidgetOfType('spectral-profiler');
+        });
+        const plots = async () =>
+            (await call(page, 'listPlots')).filter((plot: any) =>
+                /^(histogram|spectral-profiler)-/.test(plot.plotId),
+            );
+        await expect
+            .poll(async () => (await plots()).map((plot: any) => plot.isDrawn))
+            .toEqual([true, true]);
+
+        /** The size of an image, and how many colors it has. */
+        const read = (dataUrl: string) =>
+            page.evaluate(async (dataUrl) => {
+                const image = new Image();
+                image.src = dataUrl;
+                await image.decode();
+                const canvas = document.createElement('canvas');
+                canvas.width = image.width;
+                canvas.height = image.height;
+                const context = canvas.getContext('2d')!;
+                context.drawImage(image, 0, 0);
+                const { data } = context.getImageData(
+                    0,
+                    0,
+                    image.width,
+                    image.height,
+                );
+                return {
+                    width: image.width,
+                    height: image.height,
+                    colors: new Set(new Uint32Array(data.buffer)).size,
+                };
+            }, dataUrl);
+        for (const { plotId } of await plots()) {
+            const { dataUrl, width, height } = await call(
+                page,
+                'getPlotImage',
+                plotId,
+            );
+            expect(dataUrl).toMatch(/^data:image\/png;base64,/);
+            const image = await read(dataUrl);
+            expect(image).toMatchObject({ width, height });
+            expect(image.width).toBeGreaterThan(200);
+            // The background, the line, the axes and the text.
+            expect(image.colors).toBeGreaterThan(5);
+        }
+
+        // The image is what the plot shows, so another channel gives another histogram.
+        const histogram = (await plots()).find((plot: any) =>
+            plot.plotId.startsWith('histogram'),
+        ).plotId;
+        const before = (await call(page, 'getPlotImage', histogram)).dataUrl;
+        await setChannel(page, 3);
+        await expect
+            .poll(async () => {
+                const image = await call(page, 'getPlotImage', histogram);
+                return image.dataUrl !== before;
+            })
+            .toBe(true);
+    });
+
+    test('Applies the settings of the image and the axes in one call each', async ({
+        page,
+    }) => {
+        await openImage(page, 'cube.fits');
+        await page.evaluate(() => {
+            const { activeFrame: frame, overlaySettings } = (window as any).app;
+            frame.renderConfig.applyConfig({
+                ...frame.renderConfig.toConfig(),
+                colorMap: 'gray',
+                scaleMin: [0],
+                scaleMax: [1],
+                selectedPercentile: [-1],
+            });
+            const config = overlaySettings.toConfig();
+            overlaySettings.applyConfig({
+                ...config,
+                grid: { ...config.grid, isVisible: false },
+            });
+            frame.contourConfig.applyConfig({
+                levels: [1.5],
+                smoothingMode: 0,
+                colormapEnabled: false,
+                color: { r: 255, g: 0, b: 255, a: 1 },
+                thickness: 4,
+            });
+            frame.applyContours();
+        });
+        await call(page, 'waitForDrawn', { timeoutMs: 10_000 });
+        // Every pixel from y = 0 is at least 1, so the clip makes it white.
+        expect((await renderedPixelRgb(page, 10, 3)).slice(0, 3)).toEqual([
+            255, 255, 255,
+        ]);
+        // The value is 1.5 at y = 8.
+        expect(
+            await page.evaluate(() => {
+                const frame = (window as any).app.activeFrame;
+                return {
+                    grid: (window as any).app.overlaySettings.grid.isVisible,
+                    levels: [...frame.contourStores.keys()],
+                };
+            }),
+        ).toEqual({ grid: false, levels: [1.5] });
+        const { dataUrl } = await call(page, 'screenshot', { maxWidth: 0 });
+        expect((await colorBlobs(page, dataUrl, [255, 0, 255])).length).toBe(
+            // The column x = 2 is negative, so the contour has a part on each side of it.
+            2,
         );
     });
 
