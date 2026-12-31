@@ -395,6 +395,61 @@ test.describe('File Browser', () => {
         );
     });
 
+    test('The copied header has one line for each card, and the box has the same height for each tab', async ({
+        page,
+        context,
+    }) => {
+        page.setDefaultTimeout(10_000);
+        await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        const dialog = browser(page);
+        await openDirectory(page, fixtureBrowserPath);
+        await filterBy(page, 'Fuzzy search', 'cube.fits');
+        await selectFile(page, 'cube.fits');
+        const list = dialog.locator('.header-list');
+        const copied = async (from: Locator, to: Locator) => {
+            // A drag that starts on selected text would move the text.
+            await page.evaluate(() => getSelection()?.removeAllRanges());
+            const [start, end] = [
+                await from.boundingBox(),
+                await to.boundingBox(),
+            ];
+            await page.mouse.move(start!.x + 1, start!.y + start!.height / 2);
+            await page.mouse.down();
+            await page.mouse.move(
+                end!.x + end!.width - 1,
+                end!.y + end!.height / 2,
+                { steps: 5 },
+            );
+            await page.mouse.up();
+            await page.keyboard.press('ControlOrMeta+c');
+            return page.evaluate(() => navigator.clipboard.readText());
+        };
+
+        await expect(list).toContainText('Shape = [16, 16, 5]');
+        const few = (await list.boundingBox())!.height;
+        await dialog.getByRole('tab', { name: 'Header' }).click();
+        await expect(dialog.getByTestId('header-entry-0')).toContainText(
+            'SIMPLE',
+        );
+        expect.soft((await list.boundingBox())!.height).toBe(few);
+
+        const row = (i: number) => dialog.getByTestId(`header-entry-${i}`);
+        const text = await copied(
+            row(0).locator('.header-name'),
+            row(3).locator('.header-value'),
+        );
+        expect(text.split('\n').map((line) => line.split(' = ')[0])).toEqual(
+            primaryHeaderCards('cube.fits')
+                .slice(0, 4)
+                .map((card) => card.slice(0, 8).trim()),
+        );
+        // A part of one row stays as it is.
+        const name = row(1).locator('.header-name');
+        expect(await copied(name, name)).toBe('BITPIX');
+    });
+
     test('HDU selector loads and appends the chosen extension', async ({
         page,
     }) => {
