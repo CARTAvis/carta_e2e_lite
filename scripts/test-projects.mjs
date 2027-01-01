@@ -15,6 +15,7 @@ const testGroups = [
             '**/Catalog.spec.ts',
             '**/CatalogSave.spec.ts',
             '**/CatalogFormats.spec.ts',
+            '**/CatalogPlots.spec.ts',
             '**/ClipRules.spec.ts',
             '**/Mask.spec.ts',
             '**/NumberFormat.spec.ts',
