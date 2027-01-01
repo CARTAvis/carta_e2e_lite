@@ -212,15 +212,6 @@ cube('conv-no-rest.fits', {
     CDELT3: -1e6,
     SPECSYS: 'LSRK',
 });
-cube('conv-zero-restfreq.fits', {
-    CTYPE3: 'FREQ',
-    CUNIT3: 'Hz',
-    CRPIX3: 1,
-    CRVAL3: 1e9,
-    CDELT3: -1e6,
-    RESTFREQ: 0,
-    SPECSYS: 'LSRK',
-});
 // Reference-frame conversion: LSRK cube with an observation date and ALMA's
 // geocentric position, so LSRD, BARYCENT and TOPOCENT are all offered.
 // The source direction (RA 90, Dec 23.4) points away from Earth's orbital
