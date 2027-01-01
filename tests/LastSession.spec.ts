@@ -245,8 +245,12 @@ test.describe('The last session', () => {
                 timeout: 15000,
             })
             .toBe(true);
-        // Nothing tells the page that it ends, as after a crash.
-        await restored.close({ runBeforeUnload: false });
+        // A page that is closed can still save that it was left, but not one that crashes.
+        const crashed = restored.waitForEvent('crash');
+        const devTools = await context.newCDPSession(restored);
+        devTools.send('Page.crash').catch(() => undefined);
+        await crashed;
+        await restored.close();
 
         const next = await openWindow(context, address);
         await expect(dialog(next)).toContainText('cube.fits');

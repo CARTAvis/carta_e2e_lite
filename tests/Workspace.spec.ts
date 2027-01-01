@@ -984,6 +984,8 @@ test.describe('Workspace', () => {
                 polarizationType: index + 1,
             })),
         };
+        // They are those of the image that was saved.
+        delete workspace.files[0].contents;
         workspace.files[0].stokes = 2;
         await openWorkspace(page);
         await expect
