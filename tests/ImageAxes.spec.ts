@@ -110,7 +110,7 @@ async function play(page: Page, axis: number, steps: number) {
         w.__frames = w.app.tileService.frameStream.subscribe(() => {
             // Until the plane is complete, the screen still has the last place.
             if (!frame.isChosenPlaneShown) return;
-            const place = frame.axisPlaces.shown.get(axis);
+            const place = frame.backendPixels.axisPositions.get(axis);
             if (w.__places.at(-1)?.[0] !== place)
                 w.__places.push([place, frame.renderConfig.histogramMin]);
         });
@@ -828,7 +828,7 @@ test('A workspace on the server restores the axes, their places, the channel map
                 images: app.frames
                     .map((f: any) => [
                         f.filename,
-                        f.axisPlaces.placeKey,
+                        [...f.backendPixels.axisPositions].join(),
                         f.regionSet.regions.length,
                     ])
                     .sort(),
