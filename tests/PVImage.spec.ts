@@ -1522,7 +1522,13 @@ test.describe('PV Preview', () => {
                                 frame.frameInfo.fileInfoExtended.width *
                                     frame.frameInfo.fileInfoExtended.height,
                             finite: Array.from(data).some(Number.isFinite),
-                            region: store.effectivePreviewRegionId,
+                            regionType: (
+                                window as any
+                            ).app.frames[0].regionSet.regions.find(
+                                (region: any) =>
+                                    region.regionId ===
+                                    store.effectivePreviewRegionId,
+                            )?.regionType,
                             centerFinite: Number.isFinite(
                                 data[
                                     Math.floor(
@@ -1539,7 +1545,7 @@ test.describe('PV Preview', () => {
                 height: 128,
                 complete: true,
                 finite: true,
-                region: 2,
+                regionType: 3,
                 centerFinite: true,
             });
         await testInfo.attach('pv-cropped-preview.png', {

@@ -303,9 +303,25 @@ const isSameCursor = (a: unknown, b: unknown, path: string) =>
     typeof b === 'number' &&
     Math.abs(a - b) < CURSOR_TOLERANCE;
 
-/** Returns the paths at which two workspaces differ, with the two values, leaving out `UNSTABLE_KEYS` at the top. */
+const REGION_ID_PATH =
+    /(\.regionsSet\.regions\.\d+\.id|[rR]egionIds?(\.\d+)?)$/;
+const regionIdsOf = (workspace: any): number[] =>
+    (workspace?.files ?? []).flatMap((file: any) =>
+        (file.regionsSet?.regions ?? []).map(({ id }: any) => id),
+    );
+
+/**
+ * Returns the paths at which two workspaces differ, with the two values, leaving out `UNSTABLE_KEYS` at the top.
+ * A page never uses the ID of a region again. So a region can have another ID, if everything names it with the new one.
+ */
 export function workspaceDifferences(saved: any, again: any) {
     const differences: string[] = [];
+    const idsAgain = regionIdsOf(again);
+    const newIds = new Map(
+        regionIdsOf(saved).map((id, i) => [id, idsAgain[i]] as const),
+    );
+    const isSameRegion = (a: any, b: any, path: string) =>
+        REGION_ID_PATH.test(path) && newIds.has(a) && newIds.get(a) === b;
     const visit = (a: any, b: any, path: string) => {
         if (differences.length >= 20) {
             return;
@@ -327,6 +343,7 @@ export function workspaceDifferences(saved: any, again: any) {
         } else if (
             JSON.stringify(a) !== JSON.stringify(b) &&
             !isSameCursor(a, b, path) &&
+            !isSameRegion(a, b, path) &&
             !DERIVED_PATHS.some((pattern) => pattern.test(path))
         ) {
             differences.push(
@@ -1305,6 +1322,8 @@ export const UNKEPT_STATE: RegExp[] = [
     /\.fileId$/,
     /\.selectedFileId$/,
     /\.parts\.planeKey$/,
+    // The page counts all pixels that it gets to know.
+    /\.pixelChanges\.ofFile\.(.*\.)?(fileVersion|tag)$/,
     // The last automatic fit of the zoom, which the app uses only until the viewer has a size. The
     // zoom itself is compared.
     /\.lastFit(\.|$)/,

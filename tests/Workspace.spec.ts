@@ -1704,7 +1704,7 @@ test.describe('Workspace', () => {
         page,
     }, info) => {
         await importCatalog(page);
-        const originalId = (await catalogState(page))[0].id;
+        const firstId = (await catalogState(page))[0].id;
         await plotOverlay(page);
         await catalog(page).getByTestId('catalog-orientation-button').click();
         await closeCatalogSettings(page);
@@ -1722,14 +1722,16 @@ test.describe('Workspace', () => {
             page.getByText('Catalog 2D scatter', { exact: true }),
         ).toBeVisible();
         await importCatalog(page);
-        expect((await catalogState(page))[0].id).toBe(originalId);
+        // The ID of a closed catalog is not used again.
+        const newId = (await catalogState(page))[0].id;
+        expect(newId).toBeGreaterThan(firstId);
         expect(
             await page.evaluate((id) => {
                 const widgets = (window as any).app.widgetsStore.catalogWidgets;
                 return [...widgets.values()].map((widget: any) =>
                     widget.settingsTabFor(id),
                 );
-            }, originalId),
+            }, newId),
         ).toEqual([3]);
 
         await expect(

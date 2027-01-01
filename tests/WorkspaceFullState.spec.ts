@@ -349,7 +349,13 @@ test.describe('Workspace full state', () => {
         );
         expect(await workspaceWarnings(page)).toEqual([]);
         expect(
-            stateDifferences(fresh, await sessionState(page), UNKEPT_STATE),
+            stateDifferences(fresh, await sessionState(page), [
+                ...UNKEPT_STATE,
+                // The page does not use the IDs of the closed regions again. `openWorkspace` has checked that
+                // everything names the regions with their new IDs.
+                /\.regions\.\d+(\.regionId)?$/,
+                /\.clipRegionId$/,
+            ]),
         ).toEqual([]);
     });
 
