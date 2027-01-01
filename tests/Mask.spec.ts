@@ -83,7 +83,7 @@ const histogramCount = (page: Page) =>
 const masks = (page: Page, index = 0) =>
     page.evaluate(
         (index) =>
-            (window as any).app.frames[index].masks.map(
+            (window as any).app.frames[index].chosen.pixels.masks.map(
                 ({ min, max, isInsideHidden }: any) => ({
                     min: min ?? null,
                     max: max ?? null,
