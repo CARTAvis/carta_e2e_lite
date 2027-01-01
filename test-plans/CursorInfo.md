@@ -1,6 +1,6 @@
 # CursorInfo test plan
 
-**Source:** [`tests/CursorInfo.spec.ts`](../tests/CursorInfo.spec.ts) · **Cases:** 1
+**Source:** [`tests/CursorInfo.spec.ts`](../tests/CursorInfo.spec.ts) · **Cases:** 4
 
 Cursor values and coordinates across viewer, widget and profilers.
 
@@ -24,3 +24,10 @@ Cursor values and coordinates across viewer, widget and profilers.
 ```sh
 npm test -- --project=test-group1 tests/CursorInfo.spec.ts
 ```
+
+## Regression checks
+
+| Case           | Action                                                           | Expected result                                                                                    |
+| -------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Spectral text  | Hover at (8, 8) on `conv-no-rest.fits` and `conv-visible.fits`.  | The first has frequency without velocity. The second shows 500 nm as 5e-7 m.                       |
+| Frequency on X | Hover at X = 8 and 12 on the four-plane `conv-frequency-x.fits`. | The bar shows 1008 and 1012 MHz ([#3263](https://github.com/CARTAvis/carta-frontend/issues/3263)). |

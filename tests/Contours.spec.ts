@@ -1248,3 +1248,96 @@ test.describe('Contours', () => {
         });
     });
 });
+
+test('The histogram export of the dialog names the image and the channel', async ({
+    page,
+}, testInfo) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    await page.evaluate(() => (window as any).app.frames[0].setChannel(2));
+    await expect
+        .poll(() => page.evaluate(() => (window as any).app.frames[0].channel))
+        .toBe(2);
+    await carta.loadImage('matching-cube.fits', true);
+    await openDialog(page);
+    const source = dialog(page).getByTestId('contour-data-source-dropdown');
+    await expect(source.locator('option:checked')).toHaveText(
+        '1: matching-cube.fits',
+    );
+    await dialog(page).locator('.source-menu .lock-button').click();
+    await source.selectOption({ label: '0: cube.fits' });
+    const plot = dialog(page).locator('.line-plot-component').first();
+    await plot.hover();
+    const downloading = page.waitForEvent('download');
+    await plot.locator('[data-icon="th"]').click();
+    const download = await downloading;
+    expect(download.suggestedFilename()).toMatch(
+        /^cube\.fits-channel-2-histogram-.*\.tsv$/,
+    );
+    const file = testInfo.outputPath('histogram.tsv');
+    await download.saveAs(file);
+    const rows = (await readFile(file, 'utf8')).trim().split('\n');
+    // Channel 2 has 16 zeroes in column 2 and 15 samples per row
+    // of 4*(1+y/16), except for one NaN in row 1. Two rows per bin.
+    const counts = [16, 0, 0, 0, 0, 0, 0, 0, 29, 30, 30, 30, 30, 30, 30, 30];
+    expect(
+        rows
+            .filter((row) => !row.startsWith('#'))
+            .map((row) => row.split('\t').map(Number)),
+    ).toEqual(counts.map((count, i) => [((i + 0.5) * 7.75) / 16, count]));
+    expect(rows[0]).toBe('# cube.fits channel 2 histogram');
+});
+
+test('SVG closes the Gaussian contour seam and leaves the edge contour open', async ({
+    page,
+}, testInfo) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    test.skip(
+        !(await page.evaluate(
+            () => typeof (window as any).app.exportSvgImage === 'function',
+        )),
+        'Requires SVG image export',
+    );
+    for (const [file, level, closed] of [
+        ['gaussian-rectangular.fits', 1, true],
+        ['contour-dashes.fits', 11.5, false],
+    ] as const) {
+        await carta.loadImage(file);
+        await page.evaluate(async (level) => {
+            const app = (window as any).app;
+            const frame = app.activeFrame;
+            app.setContourDataSource(frame);
+            const config = frame.contourConfig;
+            config.setContourConfiguration([level], 0, 1);
+            config.setColormapEnabled(false);
+            config.setColor('#00ff00');
+            await frame.applyContours();
+        }, level);
+        await waitForContours(page, 1);
+        const downloading = page.waitForEvent('download');
+        await page.evaluate(() => (window as any).app.exportSvgImage(1));
+        const output = testInfo.outputPath(file + '.svg');
+        await (await downloading).saveAs(output);
+        const svg = await readFile(output, 'utf8');
+        const paths = Array.from(
+            svg.matchAll(/<path[^>]*\sd="([^"]*)"[^>]*>/g),
+        ).filter(([path]) => /rgba?\(0, 255, 0/.test(path));
+        expect(paths).toHaveLength(1);
+        const d = paths[0][1];
+        const points = Array.from(
+            d.matchAll(/[ML]([-\d.]+),([-\d.]+)/g),
+            (m) => [Number(m[1]), Number(m[2])],
+        );
+        expect(points.length).toBeGreaterThan(10);
+        const [x, y] = points[0];
+        const [u, v] = points.at(-1)!;
+        if (closed) expect(Math.hypot(x - u, y - v)).toBeLessThan(1);
+        else {
+            expect(Math.abs(x - u)).toBeGreaterThan(100);
+            expect(points.every((p) => p[1] === y)).toBe(true);
+        }
+        expect(/[zZ]\s*$/.test(d)).toBe(closed);
+    }
+});

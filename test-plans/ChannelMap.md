@@ -1,6 +1,6 @@
 # Channel Map test plan
 
-**Source:** [`tests/ChannelMap.spec.ts`](../tests/ChannelMap.spec.ts) · **Cases:** 6
+**Source:** [`tests/ChannelMap.spec.ts`](../tests/ChannelMap.spec.ts) · **Cases:** 7
 
 Channel-map empty state, navigation and bounds, rendered panels and labels, spectral-profile synchronization, and image selection.
 
@@ -33,3 +33,11 @@ npm test -- --project=test-group5 tests/ChannelMap.spec.ts
 ## Unit-test boundary
 
 Frontend `src/stores/ChannelMapStore/ChannelMapStore.test.ts` owns start-channel bounds and channel-array arithmetic. The invalid-input E2E case checks the visible labels remain unchanged and navigation recovers, without repeating the internal `startChannel` assertion. Keep every navigation button, slider, rendered grid and viewer/profile check.
+
+## Velocity-axis labels
+
+Show channel, frequency and velocity together on two panels of `conv-intensity-ms.fits`, then advance a page. Check channels 0–3 against v = 1000 + 100i km/s and f = 102(1 − v/299792.458) GHz at four decimal places.
+
+## Reopening a shorter cube
+
+Start with the empty control. Load `cube.fits`, turn on channel labels and advance to the last page (channel 4). Close the cube and verify the empty state and absence of labels. Open the four-channel `faint.fits`. Require start 0, labels 0–3, current channel in range, complete cached tiles and four gray panel centers with increasing brightness at a fixed 0–12 µK clip.

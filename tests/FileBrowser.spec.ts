@@ -698,3 +698,82 @@ test.describe('File Browser', () => {
         }
     });
 });
+
+test('A double click opens a file while the HDU of another file is chosen', async ({
+    page,
+    baseURL,
+}) => {
+    page.setDefaultTimeout(10_000);
+    // FILE_INFO_RESPONSE is 20 in the ICD. A remote backend sends it after the
+    // double click.
+    let hold = false;
+    const held: Array<() => void> = [];
+    const opened: Buffer[] = [];
+    const cartaPort = new URL(baseURL!).port;
+    await page.routeWebSocket(new RegExp(`localhost:${cartaPort}/`), (ws) => {
+        const server = ws.connectToServer();
+        ws.onMessage((message) => {
+            const bytes = Buffer.from(message);
+            if (bytes.length >= 8 && bytes.readUInt16LE(0) === 4)
+                opened.push(bytes.subarray(8));
+            server.send(message);
+        });
+        server.onMessage((message) => {
+            const bytes = Buffer.from(message);
+            if (hold && bytes.length >= 8 && bytes.readUInt16LE(0) === 20)
+                held.push(() => ws.send(message));
+            else ws.send(message);
+        });
+    });
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    const dialog = browser(page);
+    await openDirectory(page, fixtureBrowserPath);
+    await filterBy(page, 'Fuzzy search', 'multi-hdu.fits');
+    await selectFile(page, 'multi-hdu.fits');
+    await dialog.locator('.file-info select').selectOption('1');
+    await expect(dialog.locator('.header-list')).toContainText(
+        'Shape = [16, 16]',
+    );
+    hold = true;
+    await filterBy(page, 'Fuzzy search', 'cube.fits');
+    await dialog
+        .locator('.filename-cell .cell-text')
+        .getByText('cube.fits', { exact: true })
+        .dblclick();
+    // OpenFile fields 2 and 3 are short length-delimited filename and HDU strings.
+    function requestedHdu(index: number, name: string) {
+        const field = Buffer.concat([
+            Buffer.from([0x12, name.length]),
+            Buffer.from(name),
+        ]);
+        const start = opened[index].indexOf(field);
+        expect(start).toBeGreaterThanOrEqual(0);
+        const rest = opened[index].subarray(start + field.length);
+        return rest[0] === 0x1a ? rest.subarray(2, 2 + rest[1]).toString() : '';
+    }
+    await expect.poll(() => opened.length).toBe(1);
+    expect(['', '0']).toContain(requestedHdu(0, 'cube.fits'));
+    await expect(dialog).toBeHidden();
+    await expect
+        .poll(() => getFrames(page))
+        .toMatchObject([{ filename: 'cube.fits', channels: 5 }]);
+
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+    hold = false;
+    held.forEach((send) => send());
+    await viewerIsRendered(page);
+    expect(await pixel(page, 8, 8)).toBeCloseTo(cubeValue(8), 5);
+    await carta.selectMenuItem('File', 'Append Image');
+    await openDirectory(page, fixtureBrowserPath);
+    await filterBy(page, 'Fuzzy search', 'multi-hdu.fits');
+    await selectFile(page, 'multi-hdu.fits');
+    await dialog.locator('.file-info select').selectOption('1');
+    await expect(dialog.locator('.header-list')).toContainText(
+        'Shape = [16, 16]',
+    );
+    await dialog.getByRole('button', { name: 'Append', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    expect(requestedHdu(1, 'multi-hdu.fits')).toBe('1');
+    await expect.poll(() => pixel(page, 8, 8)).toBeCloseTo(rampValue(8, 8), 5);
+});

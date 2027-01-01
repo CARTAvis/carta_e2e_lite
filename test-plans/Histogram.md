@@ -1,6 +1,6 @@
 # Histogram test plan
 
-**Source:** [`tests/Histogram.spec.ts`](../tests/Histogram.spec.ts) · **Cases:** 5 (1 expected failure)
+**Source:** [`tests/Histogram.spec.ts`](../tests/Histogram.spec.ts) · **Cases:** 8
 
 Channel-dependent histogram and pixel-bound validation.
 
@@ -37,9 +37,10 @@ Channel-dependent histogram and pixel-bound validation.
 
 ## Regression checks
 
-| Case                      | Action                                                                                                                                                        | Expected result and known behavior                                                                                                                                                                                                                              |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Manual bins after restore | On `cube.fits`, change 16 automatic bins to 15 manual bins. Save and open in a fresh session. Delay histogram data until widget creation, then open settings. | The saved count is 15 and the slider should show 15. [#3257](https://github.com/CARTAvis/carta-frontend/issues/3257) is an expected failure. `HistogramWidgetStore.ts:416` initializes the maximum to NaN before data arrives and Blueprint rejects the slider. |
+| Case                            | Action                                                                                                                                                        | Expected result and known behavior                                                                                                                                       |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Manual bins after restore       | On `cube.fits`, change 16 automatic bins to 15 manual bins. Save and open in a fresh session. Delay histogram data until widget creation, then open settings. | The saved count is 15 and the slider shows 15 ([#3257](https://github.com/CARTAvis/carta-frontend/issues/3257)).                                                         |
+| Two widgets with different bins | Keep 16 automatic bins, set 12 manual bins on a second widget and visit channels 0, 3 and 1 of `cube.fits`.                                                   | Each bin matches the independent distribution for its own widget and channel. Both totals stay at 255 ([#3257](https://github.com/CARTAvis/carta-frontend/issues/3257)). |
 
 ## Run
 
@@ -50,3 +51,7 @@ npm test -- --project=test-group1 tests/Histogram.spec.ts
 ## Coverage additions
 
 Compute all 255 finite pixels independently and compare every histogram bin for channels 0 and 4, including the distinct x=2 spectrum. Attach the final-channel plot PNG.
+
+## Manual bounds after zoom (two cases)
+
+Run on channel 0 of `cube.fits` and on `faint.fits` at one millionth the amplitude. Zoom the X axis to 1–1.25 K or µK. Turn off Auto pixel bounds. Require the first and last bin centers of the entire 16-bin histogram. Enter −1 and 1.5 in the corresponding units. Verify the accepted bounds, first center, bin width and all 16 counts including the upper edge.

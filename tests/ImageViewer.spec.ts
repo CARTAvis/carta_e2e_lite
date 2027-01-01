@@ -179,6 +179,10 @@ test.describe('Image Viewer Controls', () => {
             .poll(() => rasterRGBA(raster).then((pixel) => pixel[3]))
             .toBe(255);
         const expectedPixel = await rasterRGBA(raster);
+        // The same picture as after the exports, which must not change the view.
+        await viewerCanvas.hover();
+        await expect(page.locator('.bp6-tooltip')).toHaveCount(0);
+        await expect(raster).toHaveScreenshot('image-viewer-export-raster.png');
         const sizes: Array<[number, number]> = [];
         for (const [index, label] of [
             'Normal (100%)',
@@ -1775,6 +1779,92 @@ test.describe('Image Viewer', () => {
             viewerCanvas,
             'M17_SWex_viewer_settings_fixed_multi_panel_coord_ecliptic.png',
         );
+    });
+
+    // outside-sky.fits is half the sky, so its grid lines are strongly curved.
+    async function openTolerance(page: Page) {
+        await page.evaluate(() =>
+            (window as any).app.overlaySettings.grid.setVisible(true),
+        );
+        await page.getByTestId('image-view-header-settings-button').click();
+        await page.getByRole('tab', { name: 'Global' }).click();
+        return page.getByRole('spinbutton', { name: 'Tolerance' });
+    }
+
+    const overlayPicture = (page: Page) =>
+        page
+            .locator('#overlay-canvas')
+            .evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+
+    test('Image viewer settings: a new tolerance redraws the grid at once', async ({
+        page,
+        carta,
+    }) => {
+        await carta.loadImage('outside-sky.fits');
+        const tolerance = await openTolerance(page);
+        await expect(tolerance).toHaveValue('2');
+        let fine = '';
+        await expect
+            .poll(async () => {
+                const before = fine;
+                fine = await overlayPicture(page);
+                return fine === before;
+            })
+            .toBe(true);
+
+        // A tolerance of 50% draws the curves with a few straight lines.
+        await tolerance.fill('50');
+        await tolerance.press('Enter');
+
+        await expect.poll(() => overlayPicture(page)).not.toBe(fine);
+
+        await tolerance.fill('2');
+        await tolerance.press('Enter');
+
+        await expect.poll(() => overlayPicture(page)).toBe(fine);
+    });
+
+    test('Image viewer settings: the smallest tolerance does not freeze a wide-field image', async ({
+        page,
+        carta,
+    }) => {
+        await carta.loadImage('outside-sky.fits');
+        const tolerance = await openTolerance(page);
+        await tolerance.fill('0.1');
+        await tolerance.press('Enter');
+        await expect(tolerance).toHaveValue('0.1');
+
+        // The grid width redraws the overlay, also if the tolerance alone does not.
+        // The timer returns before the redraw, which would block the page.
+        await page.evaluate(() => {
+            setTimeout(() =>
+                (window as any).app.overlaySettings.grid.setWidth(3),
+            );
+        });
+        const answer = await Promise.race([
+            page
+                .evaluate(
+                    () =>
+                        new Promise((resolve) =>
+                            setTimeout(
+                                () =>
+                                    requestAnimationFrame(() =>
+                                        resolve('drawn'),
+                                    ),
+                                500,
+                            ),
+                        ),
+                )
+                .catch(() => 'closed'),
+            new Promise((resolve) =>
+                setTimeout(() => resolve('frozen'), 10_000),
+            ),
+        ]);
+
+        expect(answer).toBe('drawn');
+        await tolerance.fill('2');
+        await tolerance.press('Enter');
+        await expect(tolerance).toHaveValue('2');
     });
 
     test('Image viewer settings: title and ticks', async ({
@@ -3843,4 +3933,256 @@ test('The colorbar shows no unit for an image without one', async ({
     await expect(viewerCanvas.locator('.colorbar-info')).toHaveText(
         /^Colorscale: -?\d\.\d+e[+-]\d+$/,
     );
+});
+
+test('Zoom to 1x is the same after a high resolution export', async ({
+    page,
+    carta,
+    viewerCanvas,
+}) => {
+    await carta.loadImage('cube.fits');
+    await useSinglePanel(page);
+    await viewerCanvas.hover();
+    // The click comes right after the export. Later updates of the viewer
+    // would hide a ratio that the export leaves behind.
+    const zoomTo1x = async () => {
+        await page.getByTestId('zoom-to-1x-fit-button').click();
+        return page.evaluate(() => {
+            const { requiredFrameView: view, zoomLevel } = (window as any).app
+                .activeFrame;
+            return { zoomLevel, width: view.xMax - view.xMin };
+        });
+    };
+    const before = await zoomTo1x();
+    expect(before.zoomLevel).toBe(1);
+    const canvas = page.locator('.region-stage canvas').first();
+    const box = (await canvas.boundingBox())!;
+    // Use one screen position throughout. At 1x this is four image
+    // pixels right and two up from the center of the 16 by 16 cube.
+    const position = {
+        x: Math.floor(box.width / 2) + 4,
+        y: Math.floor(box.height / 2) - 2,
+    };
+    const mark = async () => {
+        await page.getByTestId('point-region-shortcut-button').click();
+        await canvas.click({ position });
+        const point = () =>
+            page.evaluate(() => {
+                const set = (window as any).app.activeFrame.regionSet;
+                const region = set.regions[1];
+                if (!region || region.isTemporary) return;
+                return {
+                    x: region.center.x,
+                    y: region.center.y,
+                    selected: set.selectedRegionIds.has(region.regionId),
+                };
+            });
+        await expect.poll(point).toMatchObject({ selected: true });
+        const result = await point();
+
+        await page.keyboard.press('Delete');
+        await expect.poll(point).toBeUndefined();
+        await viewerCanvas.hover();
+        return result;
+    };
+    const initial = await mark();
+    // The center can fall between screen pixels.
+    expect(Math.abs(initial!.x - 11.5)).toBeLessThanOrEqual(0.51);
+    expect(Math.abs(initial!.y - 9.5)).toBeLessThanOrEqual(0.51);
+    for (const label of ['Normal (100%)', 'High (200%)', 'Highest (400%)']) {
+        await page.getByTestId('export-image-view-button').click();
+        const download = page.waitForEvent('download');
+        await page.getByRole('menuitem', { name: label }).click();
+        await download;
+        await expect
+            .poll(() =>
+                page.evaluate(() => (window as any).app.isExportingImage),
+            )
+            .toBe(false);
+        const after = await zoomTo1x();
+        expect(after.zoomLevel).toBe(1);
+        expect(after.width).toBeCloseTo(before.width, 6);
+        expect(await mark()).toEqual(initial);
+        await test.info().attach(`view-${label}.png`, {
+            body: await viewerCanvas.screenshot(),
+            contentType: 'image/png',
+        });
+    }
+});
+
+async function failImageEncoding(
+    page: Page,
+    carta: PlaywrightDevPage,
+    viewerCanvas: Locator,
+) {
+    await carta.loadImage('cube.fits');
+    await viewerCanvas.hover();
+    const downloads: string[] = [];
+    page.on('download', (d) => downloads.push(d.suggestedFilename()));
+    const exportAt = async (label: string) => {
+        await viewerCanvas.hover();
+        await page.getByTestId('export-image-view-button').click();
+        await page.getByRole('menuitem', { name: label }).click();
+    };
+    await page.evaluate(() => {
+        const w = window as any;
+        // Canvas encoding can finish asynchronously after the export flag resets.
+
+        const original = HTMLCanvasElement.prototype.toBlob;
+        HTMLCanvasElement.prototype.toBlob = function (
+            callback,
+            type,
+            quality,
+        ) {
+            if (w.app.isExportingImage && type === 'image/png') {
+                HTMLCanvasElement.prototype.toBlob = original;
+                w.failedExport = { width: this.width, ratio: w.app.imageRatio };
+                setTimeout(() => {
+                    callback(null);
+                    w.encodingFailed = true;
+                }, 0);
+            } else original.call(this, callback, type, quality);
+        };
+    });
+    await exportAt('High (200%)');
+    await expect
+        .poll(() => page.evaluate(() => (window as any).failedExport?.ratio))
+        .toBe(2);
+    await expect
+        .poll(() =>
+            page.evaluate(() => {
+                const a = (window as any).app;
+                return [a.imageRatio, a.isExportingImage];
+            }),
+        )
+        .toEqual([1, false]);
+    await expect
+        .poll(() => page.evaluate(() => (window as any).encodingFailed))
+        .toBe(true);
+    expect(downloads).toEqual([]);
+    return { downloads, exportAt };
+}
+test('PNG encoding failure offers a smaller resolution or retry', async ({
+    page,
+    carta,
+    viewerCanvas,
+}) => {
+    await failImageEncoding(page, carta, viewerCanvas);
+    const feedback = page
+        .locator('.bp6-toast,.bp6-alert')
+        .filter({ hasText: /resolution|smaller|retry|try again/i });
+    // Remove once the null-blob callback reports a recoverable export error.
+    test.fail(true, 'A null PNG blob produces no actionable feedback');
+    await expect(feedback.first()).toBeVisible({ timeout: 2000 });
+});
+test('PNG encoding failure restores scale and allows a smaller retry', async ({
+    page,
+    carta,
+    viewerCanvas,
+}) => {
+    const { downloads, exportAt } = await failImageEncoding(
+        page,
+        carta,
+        viewerCanvas,
+    );
+    const next = page.waitForEvent('download');
+    await exportAt('Normal (100%)');
+    const png = await readFile((await (await next).path())!);
+    expect(png.subarray(1, 4).toString()).toBe('PNG');
+    expect(downloads).toHaveLength(1);
+    const width = await page.evaluate(() => (window as any).failedExport.width);
+    expect(Math.abs(png.readUInt32BE(16) * 2 - width)).toBeLessThanOrEqual(2);
+    await expect
+        .poll(() =>
+            rasterRGBA(page.locator('#raster-canvas').first()).then(
+                (p) => p[3],
+            ),
+        )
+        .toBe(255);
+});
+
+test('Colorbar widths match the rendered ticks and border after reopening', async ({
+    page,
+    carta,
+}, info) => {
+    await carta.loadImage('cube.fits');
+    const open = async () => {
+        await page.getByTestId('image-view-header-settings-button').click();
+        await page.getByRole('tab', { name: 'Colorbar', exact: true }).click();
+    };
+    const canvas = page.locator('.colorbar-stage canvas').first();
+    await expect(canvas).toBeVisible();
+    // Observe actual Konva canvas strokes and rectangle dimensions after each redraw.
+    await canvas.evaluate((c: HTMLCanvasElement) => {
+        const ctx = c.getContext('2d')!;
+        const stroke = ctx.stroke.bind(ctx),
+            rect = ctx.rect.bind(ctx),
+            clear = ctx.clearRect.bind(ctx);
+        const state = ((window as any).barPaint = {
+            width: 0,
+            strokes: [] as number[],
+        });
+        ctx.clearRect = (...args) => {
+            state.strokes = [];
+            clear(...args);
+        };
+        ctx.rect = (x, y, w, h) => {
+            if (h > w) state.width = w;
+            rect(x, y, w, h);
+        };
+        ctx.stroke = (path?: Path2D) => {
+            state.strokes.push(ctx.lineWidth * devicePixelRatio);
+            if (path) stroke(path);
+            else stroke();
+        };
+    });
+    const fields = ['Ticks width', 'Border width', 'Width'].map((name) =>
+        page.getByRole('spinbutton', { name, exact: true }),
+    );
+    const check = async (values: number[]) => {
+        for (const [i, v] of values.entries())
+            await expect(fields[i]).toHaveValue(String(v));
+        await expect
+            .poll(() =>
+                page.evaluate(() => {
+                    const c = (window as any).app.overlaySettings.colorbar;
+                    return [c.tickWidth, c.borderWidth, c.width];
+                }),
+            )
+            .toEqual(values);
+        await expect
+            .poll(() =>
+                page.evaluate(() => {
+                    const p = (window as any).barPaint;
+                    return [p.strokes[1], p.strokes[0], p.width];
+                }),
+            )
+            .toEqual(values);
+    };
+    await open();
+    for (const [i, v] of [5, 2, 36].entries()) {
+        await fields[i].fill(String(v));
+        await fields[i].press('Tab');
+    }
+    await check([5, 2, 36]);
+    for (const [i, v] of [40, 45, 500].entries()) {
+        await fields[i].fill(String(v));
+        await fields[i].press(i === 1 ? 'Tab' : 'Enter');
+        await fields[i].blur();
+    }
+
+    await check([5, 2, 36]);
+    await carta.closeWidget('image-view-floating-settings');
+    await open();
+    await check([5, 2, 36]);
+    for (const [i, v] of [4, 3, 32].entries()) {
+        await fields[i].fill(String(v));
+        await fields[i].press('Tab');
+    }
+    await check([4, 3, 32]);
+    await carta.closeWidget('image-view-floating-settings');
+    await info.attach('colorbar-widths.png', {
+        body: await canvas.screenshot(),
+        contentType: 'image/png',
+    });
 });

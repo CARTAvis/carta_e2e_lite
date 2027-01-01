@@ -1,6 +1,6 @@
 # OnlineDataQuery test plan
 
-**Source:** [`tests/OnlineDataQuery.spec.ts`](../tests/OnlineDataQuery.spec.ts) · **Cases:** 8
+**Source:** [`tests/OnlineDataQuery.spec.ts`](../tests/OnlineDataQuery.spec.ts) · **Cases:** 9
 
 SIMBAD and VizieR catalog queries and HiPS image queries, including failure/retry and rendered results, the search radius a query sends, and filtering, sorting and selecting an online catalog.
 
@@ -45,3 +45,7 @@ npm test -- --project=test-group2 tests/OnlineDataQuery.spec.ts
 ## Exact overlay checks
 
 Independently project both returned sky coordinates using the fixture's SIN WCS and compare the catalog GPU position buffers (0.0005 pixel tolerance for SIMBAD; 0.05 pixel for the VizieR FK5-to-ICRS reference-frame bias). Require the expected teal RGB (0, 163, 150), not merely an arbitrary non-transparent pixel. Attach the rendered viewer PNG.
+
+## Cancel and retry SIMBAD
+
+Hold the first mirror request, cancel in the query dialog and submit again. Plot Alpha and Beta, then release the one-row response for the canceled request. The browser may discard that response on cancellation. Verify the same single catalog ID, both row names, the two projected SIN positions and rendered markers. Keep the HTTP 503 retry controls for SIMBAD and VizieR.

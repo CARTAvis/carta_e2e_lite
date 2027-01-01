@@ -471,3 +471,88 @@ test.describe('Color Blending', () => {
         }
     });
 });
+
+test('A late red tile cannot replace the new mask or change green and blue', async ({
+    page,
+    baseURL,
+}) => {
+    page.setDefaultTimeout(10000);
+    // The base cannot be replaced. Assign green to the x<8 mask and red
+    // to the replaceable y<8 mask, leaving blue on the central stripe.
+    const pending: Array<() => void> = [];
+    let hold = true;
+    await page.routeWebSocket(
+        new RegExp('localhost:' + new URL(baseURL!).port + '/'),
+        (ws) => {
+            const server = ws.connectToServer();
+            server.onMessage((message) => {
+                const data = Buffer.from(message);
+                // RASTER_TILE_DATA has a fixed32 file_id in field 1 after the ICD header.
+                if (
+                    hold &&
+                    data.length >= 13 &&
+                    data.readUInt16LE(0) === 32 &&
+                    data[8] === 13 &&
+                    data.readInt32LE(9) === 1
+                )
+                    pending.push(() => ws.send(message));
+                else ws.send(message);
+            });
+        },
+    );
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto(LayoutName.Default);
+    await loadBlend(page, files, 'Load with RGB blending');
+    await expect
+        .poll(() => blendState(page))
+        .toMatchObject({ base: files[0], layers: [files[1], files[2]] });
+    await expect.poll(() => pending.length).toBeGreaterThan(0);
+    await page.evaluate(() => {
+        const app = (window as any).app;
+        app.frames[0].renderConfig.setColorMap('Green');
+        app.frames[1].renderConfig.setColorMap('Red');
+        app.lateTiles = 0;
+        app.tileService.tileStream.subscribe((tile: any) => {
+            if (tile.fileId === 1) app.lateTiles += tile.tileCount;
+        });
+    });
+    await carta.loadImage('blend-extra.fits', true);
+    await carta.selectMenuItem('Widgets', ['Info Panels', 'Image List Widget']);
+    const list = page.locator('.layer-list-widget').last();
+    await (
+        await imageListButton(list, 'blend-extra.fits', 'matching-xy')
+    ).click();
+    await expect
+        .poll(() => getFrames(page).then((f) => f[3].matching))
+        .not.toBeNull();
+    await list.getByText('Color Blending', { exact: false }).first().click();
+    await openRenderConfig(page);
+    await config(page)
+        .locator('.layer-config select')
+        .first()
+        .selectOption({ label: 'blend-extra.fits' });
+    await page.evaluate(() =>
+        (window as any).app.frames[3].renderConfig.setColorMap('Red'),
+    );
+    async function check() {
+        await expect
+            .poll(() => blendState(page))
+            .toMatchObject({
+                layers: ['blend-extra.fits', files[2]],
+                colormaps: ['Green', 'Red', 'Blue'],
+            });
+        await expectRgb(page, 'extraOnly', [255, 0, 0]);
+        await expectRgb(page, 'redOnly', [0, 255, 0]);
+        await expectRgb(page, 'redGreen', [0, 255, 0]);
+        await expectRgb(page, 'redBlue', [0, 255, 255]);
+        await expectRgb(page, 'greenBlue', [0, 0, 255]);
+    }
+    await check();
+    hold = false;
+    pending.forEach((send) => send());
+    await expect
+        .poll(() => page.evaluate(() => (window as any).app.lateTiles))
+        .toBe(pending.length);
+    await settleViewer(page);
+    await check();
+});

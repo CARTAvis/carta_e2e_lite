@@ -1779,3 +1779,62 @@ preferencesTest.describe('Preferences', () => {
         },
     );
 });
+
+preferencesTest(
+    'Session channel matching leaves the saved frequency default intact',
+    async ({ page, saved }) => {
+        await tab(page, 'Global');
+        await select(
+            page,
+            'Spectral matching',
+            'spectralMatchingType',
+            'Frequency',
+            'FREQ',
+        );
+        await page.getByTestId('preference-dialog-header-close-button').click();
+        const carta = new PlaywrightDevPage(page);
+        await carta.loadImage('matching-cube.fits', true);
+        await carta.selectMenuItem('Widgets', [
+            'Info Panels',
+            'Image List Widget',
+        ]);
+        await page
+            .getByTestId('layer-list-0-content')
+            .getByTestId('image-list-1-matching-z')
+            .click();
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () =>
+                        (window as any).app.frames[1].spectralReference
+                            ?.filename,
+                ),
+            )
+            .toBe('cube.fits');
+        await page.getByTestId('layer-list-0-header-settings-button').click();
+        const matching = page
+            .locator('.bp6-form-group')
+            .filter({ hasText: 'Spectral matching type' })
+            .locator('select');
+        const channels = () =>
+            page.evaluate(() =>
+                (window as any).app.frames.map((f: any) => f.channel),
+            );
+        // matching-cube starts two channels above cube in velocity.
+        await matching.selectOption('FREQ');
+        await page.evaluate(() => (window as any).app.frames[0].setChannel(3));
+        await expect.poll(channels).toEqual([3, 1]);
+        await matching.selectOption('CHANNEL');
+        await expect(matching).toHaveValue('CHANNEL');
+
+        await page.evaluate(() => (window as any).app.frames[0].setChannel(4));
+        await expect.poll(channels).toEqual([4, 4]);
+        expect(saved.spectralMatchingType).toBe('FREQ');
+        await page.reload();
+        await expect
+            .poll(() =>
+                page.evaluate(() => (window as any).app?.spectralMatchingType),
+            )
+            .toBe('FREQ');
+    },
+);

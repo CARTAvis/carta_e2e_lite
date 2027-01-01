@@ -1715,11 +1715,15 @@ async function createAnnotations(page: Page) {
 }
 
 test.describe('Annotation forms', () => {
-    const openForm = async (page: Page, add: string) => {
+    const openForm = async (
+        page: Page,
+        add: string,
+        file = 'conv-icrs.fits',
+    ) => {
         const carta = new PlaywrightDevPage(page);
         await carta.goto();
         await carta.setTestPreferences();
-        await carta.loadImage('conv-icrs.fits');
+        await carta.loadImage(file);
         await page.evaluate(add);
         await page.getByTestId('region-list-0-header-title').click();
         await page
@@ -1739,6 +1743,84 @@ test.describe('Annotation forms', () => {
                     .locator('input'),
         };
     };
+
+    test('A right ascension edit moves the point vertically on a quarter-turn image', async ({
+        page,
+    }) => {
+        const { dialog, field } = await openForm(
+            page,
+            'app.activeFrame.regionSet.addRegionAsync(0,[{x:7,y:7}]).then(()=>true)',
+            'conv-quarter-turn.fits',
+        );
+        const world = dialog
+            .getByRole('radiogroup')
+            .getByText('World', { exact: true });
+        await world.click();
+        const ra = field('Center').first();
+        await ra.fill('10:00:00.5');
+        await ra.press('Enter');
+        // At Dec 0 the SIN projection of +0.5 seconds of RA is +7.5 arcsec
+        // along image Y (PC1_2 = -1, negative longitude increment).
+        const rad = Math.PI / 180;
+        const y = 7 + Math.sin((7.5 / 3600) * rad) / (0.001 * rad);
+        await expect
+            .poll(() =>
+                page.evaluate(() => ({
+                    ...(window as any).app.activeFrame.regionSet.regions[1]
+                        .center,
+                })),
+            )
+            .toMatchObject({
+                x: expect.closeTo(7, 3),
+                y: expect.closeTo(y, 3),
+            });
+
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+        // Locate the rendered point independently of its stored center.
+        const anchor = () =>
+            page.evaluate(() => {
+                const view = (window as any).app.activeFrame.requiredFrameView;
+
+                for (const canvas of document.querySelectorAll<HTMLCanvasElement>(
+                    '.region-stage canvas',
+                )) {
+                    const { width, height } = canvas;
+                    const xs: number[] = [],
+                        ys: number[] = [];
+                    const data = canvas
+                        .getContext('2d')!
+                        .getImageData(0, 0, width, height).data;
+                    for (let i = 0; i < data.length; i += 4) {
+                        if (
+                            data[i + 3] < 128 ||
+                            (data[i] === data[i + 1] && data[i] === data[i + 2])
+                        )
+                            continue;
+                        xs.push((i / 4) % width);
+                        ys.push(Math.floor(i / 4 / width));
+                    }
+                    if (xs.length) {
+                        const center = (pixels: number[]) =>
+                            (Math.min(...pixels) + Math.max(...pixels) + 1) / 2;
+                        return [
+                            view.xMin +
+                                (center(xs) / width) * (view.xMax - view.xMin),
+                            view.yMax -
+                                (center(ys) / height) * (view.yMax - view.yMin),
+                        ];
+                    }
+                }
+            });
+
+        // A tolerance of 0.05 image pixel covers canvas rounding.
+        await expect
+            .poll(anchor)
+            .toEqual([expect.closeTo(7, 1), expect.closeTo(y, 1)]);
+        await page.getByTestId('region-list-table-row-2').dblclick();
+        await world.click();
+        await expect(ra).toHaveValue(/10:00:00\.50*/);
+    });
 
     test('A world coordinate moves one corner of a text annotation', async ({
         page,
@@ -1819,4 +1901,50 @@ test.describe('Annotation forms', () => {
             await expect(input).toHaveValue('0.001');
         }
     });
+});
+
+test('A rectangle can be drawn from the top of an annotation', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    const canvas = page.locator('.region-stage canvas').first();
+    const regions = () =>
+        page.evaluate(() =>
+            (window as any).app.activeFrame.regionSet.regions
+                .slice(1)
+                .filter((r: any) => !r.isTemporary)
+                .map((r: any) => ({
+                    type: r.regionType,
+                    x: r.center.x,
+                    y: r.center.y,
+                })),
+        );
+    const start = { x: 330, y: 250 };
+    await page.getByTestId('annotation-shortcut-dropdown').click();
+    await page.getByTestId('annotation-shortcut-dropdown-point').click();
+    await canvas.click({ position: start });
+    await expect.poll(async () => (await regions()).length).toBe(1);
+    const [point] = await regions();
+
+    await page.getByTestId('rectangle-region-shortcut-button').click();
+    await canvas.dragTo(canvas, {
+        sourcePosition: start,
+        targetPosition: { x: 430, y: 350 },
+    });
+    await expect.poll(async () => (await regions()).length).toBe(2);
+    const [first, second] = await regions();
+    expect(first).toEqual(point);
+    expect(second.type).toBe(3);
+    await page.keyboard.press('Escape');
+    await canvas.dragTo(canvas, {
+        sourcePosition: start,
+        targetPosition: { x: 290, y: 210 },
+    });
+    await expect.poll(async () => (await regions())[0].x).toBeLessThan(point.x);
+    const after = await regions();
+    expect(after).toHaveLength(2);
+    expect(after[0].y).toBeGreaterThan(point.y);
+    expect(after[1]).toEqual(second);
 });

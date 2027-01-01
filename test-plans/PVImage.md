@@ -1,6 +1,6 @@
 # PVImage test plan
 
-**Source:** [`tests/PVImage.spec.ts`](../tests/PVImage.spec.ts) · **Cases:** 28
+**Source:** [`tests/PVImage.spec.ts`](../tests/PVImage.spec.ts) · **Cases:** 38 (2 expected failures)
 
 PV generator validation, output, preview and cancellation.
 
@@ -43,6 +43,7 @@ PV generator validation, output, preview and cancellation.
 | Generate a preview within a rectangle region                    | Select a line cut and rectangle preview region.                                                                                                                                                                                                                     | Preview remains eligible and renders.                                                                                                                                                                                                                                                          |
 | Generate a full PV image while preview remains open             | Generate a full image with preview active.                                                                                                                                                                                                                          | A full PV frame appears and preview remains open.                                                                                                                                                                                                                                              |
 | PV preview renders all slices without repeating adjacent pixels | Open un-downsampled PV previews of `HD163296_13CO_2-1_subimage.fits` (110 channels) and `M17_SWex.fits` (25 channels, default `115x25` and transposed `25x115`), apply linear grayscale, and compare every finite rendered canvas pixel with `previewPVRasterData`. | The expected dimensions are present, every pixel center is on the canvas, all three color channels of each finite sample match the expected grayscale value within 3 levels with full opacity, and no row or column whose underlying data differs from its neighbor renders identically to it. |
+| Image and preview are drawn when the color maps load after them | Hold the color map picture back, open the cube and start a preview, then let the picture load.                                                                                                                                                                      | Both rasters are blank before it loads and drawn after it, without a zoom ([carta-frontend #2294](https://github.com/CARTAvis/carta-frontend/issues/2294)).                                                                                                                                    |
 
 ## Run
 
@@ -57,3 +58,18 @@ Reuse gaussian-emission-line.fits: compare widths 1/5 against the independent pe
 ## PR #2853: preview axis zoom
 
 For both axes orders, start a preview and verify the spectral axis is selected. Use the selected-axis zoom-in button, switch the axis selector, and zoom out on the other axis. Move the source line and wait for an actual raster change. Both zoom values and the chosen axis must survive the streamed preview update. Compare the stretched preview PNG with the volatile cursor readout masked, then clip the raster range and assert opaque white RGB at its center.
+
+## Regression checks
+
+| Case                                    | Action                                                                                                                           | Expected result                                                                                                                                                                                                          |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Polyline with an unusable first segment | Choose a polyline on `cube.fits` whose first segment is outside the image, or 0.3 pixels long, and generate.                     | The PV image has 5 channels, and a sample away from the start is 1.5 K in channel 0. For the off-image segment the five values double from 1.5 to 24 K ([#3258](https://github.com/CARTAvis/carta-frontend/issues/3258)) |
+| Image without channels                  | Choose a line on `single.fits`.                                                                                                  | Generate and Start preview are disabled ([#3258](https://github.com/CARTAvis/carta-frontend/issues/3258))                                                                                                                |
+| Average width                           | Type 7, 0, 2.5 and 25. Start a preview.                                                                                          | The input and outgoing PV request agree on the width, which is a whole number from 1 to 20 ([#3259](https://github.com/CARTAvis/carta-frontend/issues/3259))                                                             |
+| Cancel the first preview (2 cases)      | Hold a real success, cancel before progress or at 50%, then release it. Close any stray preview and retry at y = 4 instead of 8. | Stop ID 0 and a single correct 9 × 5 retry raster are required. A late reply must leave no preview. Both cases currently expose one stray preview ([#3258](https://github.com/CARTAvis/carta-frontend/issues/3258)).     |
+
+## Switching images and preview values
+
+- Set identical channel bounds, change to a second cube with a valid range, then to a 2D image. Generate must be disabled, enabled and disabled respectively.
+- On `conv-descending-velocity.fits` choose four channels in reverse index order. Enlarge only the reported dimensions to 4000 × 2000 to resolve the size at 0.01 GB precision. Expect 0.13 GB, 0.03 GB after 2×2 spatial rebinning and 0.02 GB after a further twofold spectral rebin.
+- Hover on either side of a blank PV sample and over the blank itself. Require approximately 16 K, NaN and 116 K. Allow 0.5 K for lossy preview compression.

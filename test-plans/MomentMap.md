@@ -1,6 +1,6 @@
 # MomentMap test plan
 
-**Source:** [`tests/MomentMap.spec.ts`](../tests/MomentMap.spec.ts) · **Cases:** 48 (5 expected failures)
+**Source:** [`tests/MomentMap.spec.ts`](../tests/MomentMap.spec.ts) · **Cases:** 57 (6 expected failures)
 
 Moment generator data, controls, lifecycle and failure recovery.
 
@@ -79,6 +79,10 @@ Moment generator data, controls, lifecycle and failure recovery.
 | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Native and converted masks (2 cases)     | Generate a mean on `conv-mask.fits` with 1.5–3.5 Jy/beam or 30–80 K. The 100, 200 and 300 GHz planes contain 1, 2 and 3 Jy/beam in a one-arcsecond circular beam.      | Both masks should average the last two samples to 2.5 Jy/beam. The native case is a control. [#3219](https://github.com/CARTAvis/carta-frontend/issues/3219) is an expected failure. `SpectralProfileWidgetStore.ts:443` uses the middle conversion for all channels and gives 1.5.                          |
 | Pending moment and region edit (2 cases) | Hold the outgoing maximum request on a 4 × 4 rectangle centered at (8, 4) in `cube.fits`. Release after the backend acknowledges the same center or a move to (8, 11). | Both 5 × 5 maps should have center value 20. The unchanged region is a control. [#3173](https://github.com/CARTAvis/carta-frontend/issues/3173) is an expected failure. `RegionHandler.cc:785` reads the current region by ID and gives 27. This simulates delayed processing by controlling delivery order. |
+| Keep switch and deleted region           | Turn on Keep previous moment image(s), then close and open the settings. Choose a region and delete it.                                                                | The switch stays on. The region goes back to Active and Generate is enabled ([#3260](https://github.com/CARTAvis/carta-frontend/issues/3260))                                                                                                                                                                |
+| Image and a new region (2 cases)         | With Region on Image, draw a rectangle or a point, then generate moment 0.                                                                                             | Region stays Image and the map has the size of the image, 16 × 16 ([#3299](https://github.com/CARTAvis/carta-frontend/issues/3299))                                                                                                                                                                          |
+| Chosen region and matching (2 cases)     | Choose a 4 × 4 region of `matching-cube.fits`, match the image to `cube.fits` or unmatch it, then generate moment 0.                                                   | The region stays chosen with its new ID and the map covers only the region ([#3321](https://github.com/CARTAvis/carta-frontend/issues/3321))                                                                                                                                                                 |
+| New active region without an ID          | With Region on Active, draw a rectangle and hold the reply of the backend, then release it and generate.                                                               | Generate is disabled until the reply arrives. The map covers only the region ([#3321](https://github.com/CARTAvis/carta-frontend/issues/3321))                                                                                                                                                               |
 
 ## Run
 
@@ -89,3 +93,11 @@ npm test -- --project=test-group4 tests/MomentMap.spec.ts
 ## Coverage additions
 
 Check finite map pixels against an independent oracle and white/black RGB under clipped linear gray scaling and inversion. A separate malformed-response recovery case checks cleared requests/no valid added map, reopens the source and retries. The warning defect stays isolated. Validate the reset-rest-frequency map before marking the reset-button expected failure.
+
+## Rest frequency and velocity range (2 cases)
+
+Enter 1.42 GHz on `conv-missing-rest.fits` with either explicit channels 0–4 or native velocity 0–4000 m/s. Verify the displayed range before and after the edit. Both requests should cover all five channels. Multiply the generated mean by the requested channel count to check the sum of 15 K independently of velocity integration units. Explicit channels pass. The native case currently requests only channel 4 and gives 5 K ([#3147](https://github.com/CARTAvis/carta-frontend/issues/3147)).
+
+## Keep after reopening and workspace restore
+
+Save the configuration with Keep enabled before generating any products. Reopen Moments and generate maximum and minimum in separate requests. Check that both IDs remain and that pixel (8, 8) gives 24 K and 1.5 K. Restore the saved workspace in a fresh session and repeat the switch, retention and pixel checks.

@@ -25,7 +25,7 @@ if (!externalBackendUrl && (!backendDirectory || !frontendDirectory)) {
 const ompThreads = process.env.CARTA_OMP_THREADS ?? '2';
 const backendExecutable = path.join(backendDirectory ?? '', 'carta_backend');
 const backendLogDirectory = path.join(projectRoot, 'backend-logs');
-const backendArgumentsFor = (port: number) => [
+const backendArgumentsFor = (port: number, scripting = false) => [
     fixtureDirectory,
     '--top_level_folder',
     process.env.CARTA_TOP_LEVEL_FOLDER ?? path.resolve(projectRoot, '../..'),
@@ -35,6 +35,7 @@ const backendArgumentsFor = (port: number) => [
     '--port',
     String(port),
     '--debug_no_auth',
+    ...(scripting ? ['--host', '127.0.0.1', '--enable_scripting'] : []),
     '--omp_threads',
     ompThreads,
 ];

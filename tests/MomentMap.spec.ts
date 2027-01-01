@@ -1,7 +1,7 @@
 import { copyFileSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { test, expect } from '../fixtures';
+import { test, expect, type Page } from '../fixtures';
 import {
     activate,
     checkMap,
@@ -28,6 +28,12 @@ import {
     tags,
 } from '../utilities';
 
+import {
+    WorkspaceDatabase,
+    PreferenceStore,
+    save,
+    openWorkspace,
+} from './helpers/workspace';
 const MOMENT_TIMEOUT_MS = 90_000;
 test.setTimeout(MOMENT_TIMEOUT_MS);
 test.beforeEach(async ({ page }) => page.setDefaultTimeout(10_000));
@@ -724,7 +730,7 @@ test.describe('Injected Failures', () => {
     test('Clears rejected request and retries', async ({ page, baseURL }) => {
         const injected = await fault(page, 'reject', baseURL!);
         await open(page);
-        await control(page, 'generate-button').click();
+        await clickGenerate(page);
         await expect.poll(injected.requests).toBe(1);
         await expect
             .poll(async () => (await getFrames(page))[0].requesting)
@@ -1023,3 +1029,301 @@ for (const move of [false, true]) {
         },
     );
 }
+
+test('The Keep switch and the region choice stay valid', async ({ page }) => {
+    await open(page);
+    const keep = panel(page).getByLabel('Keep previous moment image(s)');
+    await setSwitch(page, 'Keep previous moment image(s)', true);
+    // Open the settings again, as a user who comes back to them.
+    await new PlaywrightDevPage(page).closeWidget(
+        'spectral-profiler-0-floating-settings',
+    );
+    await expect(panel(page)).toHaveCount(0);
+    await page.getByTestId('moment-generator-button').click();
+    await expect(keep).toBeChecked();
+
+    const regionId = await page.evaluate(async () => {
+        const region = await (
+            window as any
+        ).app.activeFrame.regionSet.addRegionAsync(3, [
+            { x: 8, y: 8 },
+            { x: 6, y: 6 },
+        ]);
+        return region.regionId as number;
+    });
+    await control(page, 'region-dropdown').selectOption(String(regionId));
+    await expect(control(page, 'generate-button')).toBeEnabled();
+    await page.evaluate((regionId) => {
+        const { regionSet } = (window as any).app.activeFrame;
+        regionSet.deleteRegion(
+            regionSet.regions.find((r: any) => r.regionId === regionId),
+        );
+    }, regionId);
+    await expect(control(page, 'region-dropdown')).toHaveValue('-3');
+    await expect(control(page, 'generate-button')).toBeEnabled();
+});
+
+for (const native of [false, true]) {
+    test(
+        native
+            ? 'Entering a rest frequency preserves the velocity range of the moment'
+            : 'A five-channel velocity moment uses the explicit channel range',
+        async ({ page }) => {
+            const file = 'conv-missing-rest.fits';
+            await open(page, file);
+            const axis = panel(page).getByTestId(
+                'spectral-profiler-coordinate-dropdown',
+            );
+            if (native)
+                await axis.selectOption({
+                    label: 'Apparent radial velocity (m/s) (Native WCS)',
+                });
+            const endpoints = async () =>
+                Promise.all(
+                    ['from', 'to'].map(async (side) =>
+                        Number(
+                            await control(
+                                page,
+                                `spectral-range-${side}-input`,
+                            ).inputValue(),
+                        ),
+                    ),
+                );
+            const displayed = native ? [0, 4000] : [0, 4];
+            expect(await endpoints()).toEqual(displayed);
+            await panel(page).locator('.freq-input select').selectOption('GHz');
+            await number(
+                panel(page).getByRole('spinbutton', {
+                    name: 'Rest frequency',
+                    exact: true,
+                }),
+                1.42,
+            );
+            expect(await endpoints()).toEqual(displayed);
+            await page.evaluate(() => {
+                const app = (window as any).app;
+                const service = app.backendService;
+                const request = service.requestMoment.bind(service);
+                service.requestMoment = (message: any) => {
+                    app.sentRange = { ...message.spectralRange };
+                    return request(message);
+                };
+            });
+            // The mean avoids the backend's velocity integration scale on files
+            // without RESTFRQ. Multiply by the number of requested channels.
+            const [map] = await generate(page, ['-1'], file);
+            const sent = await page.evaluate(
+                () => (window as any).app.sentRange,
+            );
+            await activate(page, map.filename);
+            const sum =
+                (await pixel(page, 8, 8, true)) * (sent.max - sent.min + 1);
+            if (native) {
+                // SpectralProfileWidgetStore.requestMoment maps both native
+                // endpoints to the last channel after a rest edit (#3147).
+                // Remove when native and explicit channel requests agree.
+                expect(sent.max).toBe(4);
+                expect([0, 4]).toContain(sent.min);
+                expect(sum).toBeCloseTo(sent.min === 4 ? 5 : 15, 3);
+                test.fail(
+                    true,
+                    'The full velocity range collapses to channel 4',
+                );
+            }
+            expect({ sent, sum }).toEqual({
+                sent: { min: 0, max: 4 },
+                sum: expect.closeTo(15, 3),
+            });
+        },
+    );
+}
+
+test('Keep retains both moment maps after reopening and workspace restore', async ({
+    page,
+}) => {
+    const db = new WorkspaceDatabase();
+    await db.install(page);
+    await new PreferenceStore().install(page);
+    await open(page);
+    const label = 'Keep previous moment image(s)';
+    await setSwitch(page, label, true);
+    await new PlaywrightDevPage(page).closeWidget(
+        'spectral-profiler-0-floating-settings',
+    );
+    await save(page, db);
+    for (const restore of [false, true]) {
+        if (restore) expect(await openWorkspace(page)).toBe(0);
+        await page.getByTestId('moment-generator-button').click();
+        await expect(panel(page).getByLabel(label)).toBeChecked();
+        await moveSettings(page);
+        const [max] = await generate(page, ['8'], 'cube.fits', true);
+        const [min] = await generate(page, ['10'], 'cube.fits', true);
+        expect((await getFrames(page)).map((f) => f.id)).toEqual(
+            expect.arrayContaining([max.id, min.id]),
+        );
+        for (const [map, value] of [
+            [max, 24],
+            [min, 1.5],
+        ] as const) {
+            await activate(page, map.filename);
+            expect(await pixel(page, 8, 8, true)).toBeCloseTo(value, 4);
+        }
+    }
+});
+
+for (const shape of ['rectangle', 'point'] as const) {
+    test(`The region stays Image when a ${shape} is drawn`, async ({
+        page,
+    }) => {
+        await open(page);
+        await page.getByTestId(`${shape}-region-shortcut-button`).click();
+        const canvas = page
+            .locator('.region-stage > .konvajs-content > canvas')
+            .first();
+        const box = (await canvas.boundingBox())!;
+        const start = { x: box.width * 0.4, y: box.height * 0.4 };
+        if (shape === 'point') {
+            await canvas.click({ position: start });
+        } else {
+            await canvas.dragTo(canvas, {
+                sourcePosition: start,
+                targetPosition: { x: box.width * 0.6, y: box.height * 0.6 },
+            });
+        }
+        // A new region has a negative ID until the backend replies.
+        await expect
+            .poll(() =>
+                page.evaluate(() =>
+                    (window as any).app.activeFrame.regionSet.regions.map(
+                        (r: any) => r.regionId > 0,
+                    ),
+                ),
+            )
+            .toEqual([false, true]);
+
+        await expect(control(page, 'region-dropdown')).toHaveValue('-1');
+        const [map] = await generate(page, ['0']);
+        expect([map.width, map.height]).toEqual([16, 16]);
+    });
+}
+
+/**
+ * Waits for the spectral profile of the selected region. The backend refuses a
+ * moment of a region while no data of a region of the image was requested.
+ */
+async function waitForRegionProfile(page: Page, frameIndex: number) {
+    await expect
+        .poll(() =>
+            page.evaluate((index) => {
+                const { app } = window as any;
+                const frame = app.frames[index];
+                const id = frame.regionSet.focusedRegion.regionId;
+                const profiles = app.spectralProfiles.get(
+                    frame.frameInfo.fileId,
+                );
+                return id > 0 && Boolean(profiles?.get(id));
+            }, frameIndex),
+        )
+        .toBe(true);
+}
+
+for (const action of ['matched', 'unmatched'] as const) {
+    test(`The chosen region stays when the image is ${action}`, async ({
+        page,
+    }) => {
+        await open(page);
+        await load(page, 'matching-cube.fits', true);
+        const matching = page.getByTestId('image-list-1-matching-xy');
+        const isMatched = () =>
+            page.evaluate(() =>
+                Boolean((window as any).app.frames[1].spatialReference),
+            );
+        if (action === 'unmatched') {
+            await matching.click();
+            await expect.poll(isMatched).toBe(true);
+        }
+
+        const regionId = await page.evaluate(async () => {
+            const { app } = window as any;
+            app.setActiveImageByIndex(1);
+            const { regionSet } = app.frames[1];
+            // Add another region, so that a wrong choice gives another size
+            await regionSet.addRegionAsync(3, [
+                { x: 8, y: 8 },
+                { x: 10, y: 10 },
+            ]);
+            const region = await regionSet.addRegionAsync(
+                3,
+                [
+                    { x: 8, y: 8 },
+                    { x: 4, y: 4 },
+                ],
+                0,
+                'Chosen',
+            );
+            regionSet.selectSingleRegion(region);
+            return region.regionId as number;
+        });
+        await control(page, 'image-dropdown').selectOption({
+            label: '1: matching-cube.fits',
+        });
+        const region = control(page, 'region-dropdown');
+        await region.selectOption(String(regionId));
+        await waitForRegionProfile(page, 1);
+
+        await matching.click();
+        await expect.poll(isMatched).toBe(action === 'matched');
+        // The copy of the region has a new ID
+        await expect(region).not.toHaveValue(String(regionId));
+        await expect(region.locator('option:checked')).toHaveText('Chosen');
+
+        const [map] = await generate(page, ['0'], 'matching-cube.fits');
+        expect(map.width).toBeLessThanOrEqual(6);
+        expect(map.height).toBeLessThanOrEqual(6);
+    });
+}
+
+test('Generate waits for the ID of a new active region', async ({
+    page,
+    baseURL,
+}) => {
+    let release: (() => void) | undefined;
+    let isHeld = false;
+    await page.routeWebSocket(
+        new RegExp(`localhost:${new URL(baseURL!).port}/`),
+        (ws) => {
+            const server = ws.connectToServer();
+            server.onMessage((message) => {
+                const bytes = Buffer.from(message as Buffer);
+                // SET_REGION_ACK
+                if (isHeld && bytes.readUInt16LE(0) === 22) {
+                    release = () => ws.send(message);
+                } else ws.send(message);
+            });
+        },
+    );
+    await open(page);
+    await control(page, 'region-dropdown').selectOption({ label: 'Active' });
+    await expect(control(page, 'generate-button')).toBeEnabled();
+
+    isHeld = true;
+    await page.getByTestId('rectangle-region-shortcut-button').click();
+    const canvas = page
+        .locator('.region-stage > .konvajs-content > canvas')
+        .first();
+    const box = (await canvas.boundingBox())!;
+    await canvas.dragTo(canvas, {
+        sourcePosition: { x: box.width * 0.4, y: box.height * 0.4 },
+        targetPosition: { x: box.width * 0.6, y: box.height * 0.6 },
+    });
+    await expect.poll(() => Boolean(release)).toBe(true);
+    await expect(control(page, 'generate-button')).toBeDisabled();
+
+    isHeld = false;
+    release!();
+    await waitForRegionProfile(page, 0);
+    await expect(control(page, 'generate-button')).toBeEnabled();
+    const [map] = await generate(page, ['0']);
+    expect(map.width).toBeLessThan(16);
+    expect(map.height).toBeLessThan(16);
+});

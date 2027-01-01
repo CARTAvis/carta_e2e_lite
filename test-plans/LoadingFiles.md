@@ -1,6 +1,6 @@
 # LoadingFiles test plan
 
-**Source:** [`tests/LoadingFiles.spec.ts`](../tests/LoadingFiles.spec.ts) · **Cases:** 16
+**Source:** [`tests/LoadingFiles.spec.ts`](../tests/LoadingFiles.spec.ts) · **Cases:** 17
 
 Fixture size, open/append, invalid-file recovery, and FITS/HDF5/CASA file metadata and rendering, including FITS images with minimal headers.
 
@@ -48,7 +48,7 @@ npm test -- --project=test-group2 tests/LoadingFiles.spec.ts
 
 ## Coverage additions
 
-Save channels 1–3 to a UUID FITS in test_data. Empty filename disables Save. Use a path relative to the top-level folder, wait for export completion, inspect NAXIS3=3, reload and verify 3/12 K first/last pixels. Attach viewer PNG and remove only this export in finally.
+Save channels 1–3 in a unique empty directory under test_data. An empty filename disables Save. Pressing Enter must leave the directory empty and send no SAVE_FILE request. A valid name sends exactly one. Use a path relative to the top-level folder, wait for export completion, inspect NAXIS3=3, reload and verify 3/12 K first/last pixels. Attach viewer PNG and remove the export and its empty directory in finally.
 
 ## File browser numeric sorting regression (PR #2915)
 
@@ -60,3 +60,7 @@ Two cases exercise the image and catalog browsers using real backend file-list r
 - Restore ascending Size, filter to no matches, require No results and disabled Load, then clear the filter and require the sorted rows to return.
 - Select the smallest row after all sorts and filters. The image case must load the intended 16×16×5 cube; the catalog case must load the intended five-row table and render four in-frame sources on `cube.fits`.
 - Check opaque raster RGB and exact catalog marker RGB `(0,163,150)`, wait for the 16-value X profile and the temporary image-size popup to disappear, compare viewer/profile PNG baselines, and retain the sorted browser PNG as an artifact.
+
+## Sign-in return URL and refresh
+
+Pass a temporary copy of cube.fits with spaces, a literal plus, %23 and a hash through a local HTTP 302 login fixture with a nested return URL. Verify the exact viewer title, file identity and 1.5 K at (8, 8) before and after refresh. The fixture tests URL handling. Check the real sign-in provider separately.

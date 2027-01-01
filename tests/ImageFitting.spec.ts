@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '../fixtures';
-import { PlaywrightDevPage } from '../utilities';
+import { PlaywrightDevPage, pixel } from '../utilities';
 
 test('Auto-fits Gaussian_triple.fits', async ({ page }) => {
     test.setTimeout(90_000);
@@ -721,13 +721,105 @@ test('Angular widths follow the fitted axes on rectangular pixels', async ({
         ).toContain('(arcsec)');
         return resultNumbers(text, label)[0];
     });
-    // carta-frontend#3268, ImageFittingStore.ts:507 scales the major axis
-    // by x even when it lies along y. Remove when the fit respects its angle.
-    if (widths.some((width) => Math.abs(width - 10) >= 0.05)) {
-        expectNear(widths[0], 20, 0.05);
-        expectNear(widths[1], 5, 0.05);
-    }
-    test.fail();
     // 10 px * 1 arcsec/px and 20 px * 0.5 arcsec/px.
     for (const width of widths) expectNear(width, 10, 0.05);
+
+    // The log lists the widths in px on their own, as they do not pair up with the axes on the sky.
+    await page.getByRole('tab', { name: 'Full Log' }).click();
+    const log = await page
+        .getByTestId('image-fitting-full-log-tab')
+        .innerText();
+    const [along, across] = ['along', 'across'].map((direction) =>
+        Number(
+            log.match(
+                new RegExp(`FWHM ${direction} PA\\s*= (\\S+) ± \\S+ \\(px\\)`),
+            )?.[1],
+        ),
+    );
+    expectNear(Math.min(along, across), 10, 0.05);
+    expectNear(Math.max(along, across), 20, 0.05);
+});
+
+test('Automatic initial values ignore the locks of the manual ones', async ({
+    page,
+}) => {
+    test.setTimeout(90000);
+    const carta = new PlaywrightDevPage(page);
+    const setup = async () => {
+        await openFitting(page, carta, 'gaussian-rectangular.fits');
+        await formGroup(page, 'Region')
+            .locator('select')
+            .selectOption({ label: 'Image' });
+        for (const name of ['Model', 'Residual'])
+            await fittingDialog(page)
+                .getByRole('checkbox', { name })
+                .check({ force: true });
+    };
+    const sample = async () => {
+        await fitAndWait(page);
+        await expect
+            .poll(() => page.evaluate(() => (window as any).app.frames.length))
+            .toBe(3);
+        const names = await page.evaluate(() => {
+            const f = (window as any).app.activeFrame;
+            return [
+                f.fittingModelImage.filename,
+                f.fittingResidualImage.filename,
+            ];
+        });
+        await carta.closeDialog('fitting-dialog');
+        const values: number[] = [];
+        for (const name of names) {
+            await carta.selectMenuItem('View', ['Images', name]);
+            await expect
+                .poll(() =>
+                    page.evaluate(
+                        () => (window as any).app.activeFrame.filename,
+                    ),
+                )
+                .toBe(name);
+            for (const [x, y] of [
+                [60, 50],
+                [65, 50],
+                [60, 60],
+            ])
+                values.push(await pixel(page, x, y, true));
+        }
+        return values;
+    };
+    await setup();
+    const fresh = await sample();
+    // Peak and two half-maximum samples of the analytic Gaussian.
+    for (const [i, v] of [2, 1, 1, 0, 0, 0].entries())
+        expect(fresh[i]).toBeCloseTo(v, 3);
+    await setup();
+    const fit = page.getByTestId('image-fitting-fit-button');
+    await expect(fit).toBeEnabled();
+    const auto = page.locator('.fitting-dialog .auto-switch');
+    await auto.click();
+    await page.evaluate(() => {
+        const [component] = (window as any).app.imageFittingStore.components;
+        component.setCenterX(32);
+        component.setCenterY(32);
+        component.setAmplitude(10);
+        component.setFwhmX(10);
+        component.setFwhmY(20);
+        component.setPa(0);
+    });
+    await expect(fit).toBeEnabled();
+    for (const name of [
+        'center-x',
+        'center-y',
+        'amplitude',
+        'fwhm-x',
+        'fwhm-y',
+        'pa',
+    ])
+        await page.getByTestId(`image-fitting-${name}-lock-button`).click();
+    await expect(fit).toBeDisabled();
+    await auto.click();
+    await expect(fit).toBeEnabled();
+    const recovered = await sample();
+    for (const [i, v] of fresh.entries())
+        expect(recovered[i]).toBeCloseTo(v, 5);
 });
