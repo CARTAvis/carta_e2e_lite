@@ -843,11 +843,16 @@ test.describe('Problems that users have reported', () => {
         // The server sees it when it reads the file again.
         await run(page, (app) => app.frames[0].setChannel(2));
         await expect.poll(smallest).toBeCloseTo(1002, 0);
-        await expect(
-            page.getByText(
-                /changing\.fits: Another program has changed this file/,
-            ),
-        ).toBeVisible();
+        // The log tells it once.
+        const warnings = () =>
+            run(
+                page,
+                (app) =>
+                    app.logStore.logEntries.filter((entry: any) =>
+                        entry.tags.includes('file_changed'),
+                    ).length,
+            );
+        await expect.poll(warnings).toBe(1);
         // Nothing is asked for again by itself. The page still has the old pixels of this channel.
         await run(page, (app) => app.frames[0].setChannel(0));
         await expect
