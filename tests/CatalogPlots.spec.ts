@@ -179,12 +179,25 @@ test.describe('The rows of catalog plots', () => {
         const rows = await selected();
         expect(Math.min(...rows)).toBeGreaterThanOrEqual(50);
 
+        // A script gets them with their values. The ID of a source is its row in the file.
+        const read = await page.evaluate(async () => {
+            const { catalogStore, scripting } = (window as any).app;
+            return scripting.getCatalogRows(
+                catalogStore.activeCatalogFiles[0],
+                {
+                    isSelectedOnly: true,
+                    columns: ['id'],
+                },
+            );
+        });
+        expect(read.rows).toEqual(rows.toSorted((a, b) => a - b));
+        expect(read.columns[0].values.map(Number)).toEqual(read.rows);
+
         await plot(page)
             .getByTestId('catalog-plot-selected-only-switch')
             .locator('..')
             .click();
         await expect(rowsText(page)).toHaveText(`${rows.length} selected rows`);
-        // The ID of a source is its row in the file.
         await expect(
             catalog(page).getByTestId('filterable-table-0-0'),
         ).toHaveText(String(rows[0]));
