@@ -32,6 +32,7 @@ const testGroups = [
             '**/OnlineDataQuery.spec.ts',
             '**/OverlayTicks.spec.ts',
             '**/Popout.spec.ts',
+            '**/PopoutScreens.spec.ts',
             '**/Workspace.spec.ts',
             '**/WorkspaceBackend.spec.ts',
             '**/WorkspaceCatalogFlow.spec.ts',

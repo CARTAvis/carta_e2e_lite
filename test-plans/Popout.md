@@ -1,6 +1,6 @@
 # Popout test plan
 
-**Source:** [`tests/Popout.spec.ts`](../tests/Popout.spec.ts) · **Cases:** 23
+**Source:** [`tests/Popout.spec.ts`](../tests/Popout.spec.ts) · **Cases:** 24
 
 Widgets and dialogs shown in their own browser window. Only the image viewer has a button for it. Other widgets, the settings of widgets, and dialogs pop out by scripting commands. The popped-out image viewer itself is covered in [ViewerWorkspace](./ViewerWorkspace.md) and [ImageViewer](./ImageViewer.md).
 

@@ -1,6 +1,6 @@
 # CARTA E2E test plans
 
-This directory maps every currently collected Playwright test to its action and expected result. The collector reports **719 cases in 49 spec files**. The Playwright configuration splits Chromium specs into five projects, `test-group1` through `test-group5`. These are plans derived from the current source, not execution results.
+This directory maps every currently collected Playwright test to its action and expected result. The collector reports **721 cases in 50 spec files**. The Playwright configuration splits Chromium specs into five projects, `test-group1` through `test-group5`. These are plans derived from the current source, not execution results.
 
 ## Shared execution plan
 
@@ -56,6 +56,7 @@ Use concise Title Case names for `test.describe()` groups. Write individual test
 | [OutsideSky](./OutsideSky.md)                             |     5 | Annotations, region coordinates, offset coordinates, profiler labels and catalog queries at pixels with no world coordinate.                                                                                                                                                                                                                      |
 | [OverlayTicks](./OverlayTicks.md)                         |     1 | Coordinate ticks inside the border on a GPU canvas, on screen and in exported PNGs.                                                                                                                                                                                                                                                               |
 | [Popout](./Popout.md)                                     |    24 | Every widget, settings panel and dialog in its own window: returning, dropdowns, color picker, tables, copy and shortcuts.                                                                                                                                                                                                                        |
+| [PopoutScreens](./PopoutScreens.md)                       |     2 | Pop-out windows and settings panels with two screens.                                                                                                                                                                                                                                                                                             |
 | [Preferences](./Preferences.md)                           |    22 | All preference tabs, resets, reloads, inherited defaults, RGB/PNG checks, validation, and save failure recovery.                                                                                                                                                                                                                                  |
 | [Profilers](./Profilers.md)                               |    34 | Spatial and spectral profiles, independent Stokes readouts, smoothing, matching and viewer connection.                                                                                                                                                                                                                                            |
 | [PVImage](./PVImage.md)                                   |    28 | PV generator validation, output, preview and cancellation.                                                                                                                                                                                                                                                                                        |
@@ -84,7 +85,7 @@ Use concise Title Case names for `test.describe()` groups. Write individual test
 
 ## Coverage notes
 
-- The 719-case count is collection output, not a passing-test count. Chromium is the only enabled browser in `playwright.config.mjs`.
+- The 721-case count is collection output, not a passing-test count. Chromium is the only enabled browser in `playwright.config.mjs`.
 - Coverage targets selected functional workflows and recovery paths described in the linked plans. It does not establish exhaustive coverage of every CARTA widget or dialog control, and it does not measure performance.
 - Visual checks are targeted: selected viewer and profiler outputs use reviewed PNG snapshots or direct pixel/RGB assertions. Other cases rely on UI state or data assertions, so a snapshot does not imply that every visible property is compared.
 - The Moment Map expected failures cover resetting rest frequency, replacing a pending cursor profile, malformed acknowledgments, converted masks and edits to a pending region. The native mask and unchanged rectangle are passing controls.
