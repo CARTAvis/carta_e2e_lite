@@ -1155,8 +1155,8 @@ export function sessionState(page: Page) {
             view: {
                 center: store(frame.center),
                 zoomLevel: frame.zoomLevel,
-                channel: frame.requiredChannel,
-                stokes: frame.requiredStokes,
+                channel: frame.chosen.channel,
+                stokes: frame.chosen.stokes,
             },
             renderConfig: store(frame.renderConfig),
             contourConfig: store(frame.contourConfig),

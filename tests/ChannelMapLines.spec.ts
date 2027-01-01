@@ -377,7 +377,7 @@ const mapState = (page: Page) =>
             labels: [map.shouldShowChannelString, map.shouldShowFrequencyString, map.shouldShowVelocityString],
             units: [map.shouldShowFrequencyStringUnit, map.shouldShowVelocityStringUnit],
             text: [map.font, map.fontSize, map.hasCustomColor, map.color],
-            channel: activeFrame?.requiredChannel
+            channel: activeFrame?.chosen.channel
         }))(app)`,
     );
 

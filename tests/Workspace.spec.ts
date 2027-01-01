@@ -457,12 +457,12 @@ test.describe('Workspace', () => {
         });
         const state = () =>
             page.evaluate(() => {
-                const { filename, requiredChannel, regionSet, renderConfig } = (
+                const { filename, chosen, regionSet, renderConfig } = (
                     window as any
                 ).app.activeFrame;
                 return [
                     filename,
-                    requiredChannel,
+                    chosen.channel,
                     regionSet.regions.length,
                     renderConfig.scaleMaxVal === 7,
                 ];
@@ -5798,7 +5798,7 @@ blend.addSelectedFrame(app.frames[1]);
                         type: app.spectralMatchingType,
                         spectral: app.frames[1].spectralReference?.filename,
                         spatial: app.frames[1].spatialReference?.filename,
-                        channel: app.frames[1].requiredChannel,
+                        channel: app.frames[1].chosen.channel,
                     };
                 });
             await page.evaluate(() => {
@@ -7248,8 +7248,8 @@ blend.addSelectedFrame(app.frames[1]);
             const cubePlane = await page.evaluate(() => {
                 const cube = (window as any).app.frames[0];
                 return {
-                    channel: cube.requiredChannel,
-                    stokes: cube.requiredStokes,
+                    channel: cube.chosen.channel,
+                    stokes: cube.chosen.stokes,
                 };
             });
             const maps = await generate(page, ['-1', '0', '8']);
@@ -7701,8 +7701,8 @@ blend.addSelectedFrame(app.frames[1]);
             const cubePlane = await page.evaluate(() => {
                 const cube = (window as any).app.frames[0];
                 return {
-                    channel: cube.requiredChannel,
-                    stokes: cube.requiredStokes,
+                    channel: cube.chosen.channel,
+                    stokes: cube.chosen.stokes,
                 };
             });
             await snippet(

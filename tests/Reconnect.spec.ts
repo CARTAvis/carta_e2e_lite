@@ -731,7 +731,7 @@ test.describe('Restore of the session after a reconnect', () => {
         expect(await isPlaying(page)).toBe(false);
         // All parts are of the channel at which the playback stopped, and stay there.
         const channel = await page.evaluate(
-            () => (window as any).app.frames[0].requiredChannel as number,
+            () => (window as any).app.frames[0].chosen.channel as number,
         );
         await expect.poll(() => readShown(page)).toEqual(allAt(channel, 2));
         await page.waitForTimeout(1000);

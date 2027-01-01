@@ -817,7 +817,7 @@ test('A workspace on the server restores the axes, their places, the channel map
     });
     // The image goes to a channel of the map a moment later.
     await expect
-        .poll(() => app(page, 'app.activeFrame.requiredChannel'))
+        .poll(() => app(page, 'app.activeFrame.chosen.channel'))
         .toBe(1);
     await settled(page);
     const state = () =>

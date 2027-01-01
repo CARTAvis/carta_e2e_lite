@@ -168,9 +168,7 @@ async function setChannel(page: Page, channel: number) {
     );
     await expect
         .poll(() =>
-            page.evaluate(
-                () => (window as any).app.activeFrame.requiredChannel,
-            ),
+            page.evaluate(() => (window as any).app.activeFrame.chosen.channel),
         )
         .toBe(channel);
 }
@@ -389,7 +387,7 @@ test.describe('Compressed FITS', () => {
                     .nth(1);
             for (const z of [0, 2]) {
                 await setChannel(page, z);
-                // requiredChannel changes before the channel's tiles arrive,
+                // chosen changes before the channel's tiles arrive,
                 // so wait for the pixel value of the new channel.
                 await expect
                     .poll(() => pixel(page, 13, 4))

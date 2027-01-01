@@ -1336,7 +1336,7 @@ export async function shownHistogram(
         const shown = app.regionHistograms
             .get(frame?.frameInfo.fileId)
             ?.get(regionId)
-            ?.get(`${stokes ?? frame.requiredStokes}|${bins},${bounds}`);
+            ?.get(`${stokes ?? frame.chosen.stokes}|${bins},${bounds}`);
         const histogram = shown?.histogram;
         return histogram
             ? {

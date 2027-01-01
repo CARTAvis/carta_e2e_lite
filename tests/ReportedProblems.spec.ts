@@ -672,7 +672,7 @@ test.describe('Problems that users have reported', () => {
             activeFrame.regionSet.setFocusedRegion(region);
         });
         await run(page, ({ activeFrame }) =>
-            activeFrame.setChannels(1, activeFrame.requiredStokes, true),
+            activeFrame.setChannels(1, activeFrame.chosen.stokes, true),
         );
         await expect.poll(cursor).toEqual({ channel: 1, isCurrent: true });
     });

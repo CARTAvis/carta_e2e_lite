@@ -28,7 +28,7 @@ async function expectChannels(page: Page, channels: number[]) {
                 const frame = (window as any).app.activeFrame;
                 return (
                     channels.includes(frame.shown?.channel) &&
-                    frame.requiredChannel === frame.shown.channel
+                    frame.chosen.channel === frame.shown.channel
                 );
             }, channels),
         )
@@ -497,7 +497,7 @@ test.describe('Panels of the channel map', () => {
                             channels: [
                                 ...app.channelMapStore.channelArray,
                             ] as number[],
-                            scale: app.activeFrame.requiredStokes + 1,
+                            scale: app.activeFrame.chosen.stokes + 1,
                         };
                     });
                     const shown = await panels(page);
@@ -615,9 +615,7 @@ test.describe('Panels of the channel map', () => {
         // The image goes to the channel of the next panel, and the map stays where it is.
         await page.getByText('Animator', { exact: true }).first().click();
         const channel = () =>
-            page.evaluate(
-                () => (window as any).app.activeFrame.requiredChannel,
-            );
+            page.evaluate(() => (window as any).app.activeFrame.chosen.channel);
         await page.getByTestId('animator-next-button').click();
         await expect.poll(channel).toBe(3);
         await page.getByTestId('animator-previous-button').click();
@@ -765,7 +763,7 @@ test.describe('Panels of the channel map', () => {
 
         await page.evaluate(() => {
             const frame = (window as any).app.activeFrame;
-            frame.setChannels(2, frame.requiredStokes, true);
+            frame.setChannels(2, frame.chosen.stokes, true);
         });
         await expectPanels(page, 'after another channel of the image');
 
@@ -773,7 +771,7 @@ test.describe('Panels of the channel map', () => {
         gate.arm(icdEvent.rasterTileData);
         await page.evaluate(() => {
             const frame = (window as any).app.activeFrame;
-            frame.setChannels(frame.requiredChannel, 3, true);
+            frame.setChannels(frame.chosen.channel, 3, true);
         });
         await expect.poll(() => gate.pending).toBeGreaterThan(0);
         await useScale();
@@ -867,7 +865,7 @@ test('Returning to the first page cancels a pending channel change', async ({
     });
     expect(
         await page.evaluate(
-            () => (window as any).app.activeFrame.requiredChannel,
+            () => (window as any).app.activeFrame.chosen.channel,
         ),
     ).toBe(0);
     await expectChannels(page, [0, 1, 2, 3]);

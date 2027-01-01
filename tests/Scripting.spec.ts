@@ -99,7 +99,7 @@ const seen = (page: Page) =>
             images: app.frames.map((f: any) => ({
                 name: f.filename,
                 channel: f.shownChannel,
-                requiredChannel: f.requiredChannel,
+                chosen: f.chosen,
                 stokes: f.shownStokes,
                 regions: f.regionSet.regions.map((r: any) => [
                     r.regionId,
@@ -419,7 +419,7 @@ test.describe('Scripting', () => {
         expect(
             await page.evaluate(() => {
                 const [frame] = (window as any).app.frames;
-                return [frame.requiredChannel, frame.requiredStokes];
+                return [frame.chosen.channel, frame.chosen.stokes];
             }),
         ).toEqual([0, 0]);
     });

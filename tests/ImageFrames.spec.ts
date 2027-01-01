@@ -94,7 +94,7 @@ test.describe('Playback in frames', () => {
 
         await stop(page);
         const channel = await page.evaluate(
-            () => (window as any).app.frames[0].requiredChannel as number,
+            () => (window as any).app.frames[0].chosen.channel as number,
         );
         await expect.poll(() => readShown(page)).toEqual(allAt(channel, 2));
         await expectPicture(page, channel);
@@ -106,7 +106,7 @@ test.describe('Playback in frames', () => {
         expectTogether(again, 'after a new start');
         await stop(page);
         const last = await page.evaluate(
-            () => (window as any).app.frames[0].requiredChannel as number,
+            () => (window as any).app.frames[0].chosen.channel as number,
         );
         await expect.poll(() => readShown(page)).toEqual(allAt(last, 2));
         await expectPicture(page, last);
@@ -137,7 +137,7 @@ test.describe('Playback in frames', () => {
         await waitForSteps(page, 3);
         await stop(page);
         const channel = await page.evaluate(
-            () => (window as any).app.frames[0].requiredChannel as number,
+            () => (window as any).app.frames[0].chosen.channel as number,
         );
         await expect.poll(() => readShown(page)).toEqual(allAt(channel, 2));
         await expectPicture(page, channel);

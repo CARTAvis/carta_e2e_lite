@@ -64,12 +64,12 @@ test('Auto and ZScale choose the scaling and the clip range of each channel', as
     // The next channel has only the noise.
     await page.evaluate(() => {
         const { activeFrame } = (window as any).app;
-        activeFrame.setChannels(1, activeFrame.requiredStokes, true);
+        activeFrame.setChannels(1, activeFrame.chosen.stokes, true);
     });
     await expectClip(page, 'auto', LINEAR, -1, 1);
     await page.evaluate(() => {
         const { activeFrame } = (window as any).app;
-        activeFrame.setChannels(0, activeFrame.requiredStokes, true);
+        activeFrame.setChannels(0, activeFrame.chosen.stokes, true);
     });
     await expectClip(page, 'auto', ASINH, -1, 100);
 
@@ -98,7 +98,7 @@ test('A second click on Auto or ZScale brings back the clip range from before', 
     const setChannel = (channel: number) =>
         page.evaluate((channel) => {
             const { activeFrame } = (window as any).app;
-            activeFrame.setChannels(channel, activeFrame.requiredStokes, true);
+            activeFrame.setChannels(channel, activeFrame.chosen.stokes, true);
         }, channel);
     await page.getByTestId('clip-button-auto').click();
     await expectClip(page, 'auto', ASINH, -1, 100);

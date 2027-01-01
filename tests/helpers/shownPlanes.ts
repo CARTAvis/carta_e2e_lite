@@ -83,7 +83,7 @@ export const applyVectors = (page: Page) =>
 export const setChannel = (page: Page, channel: number) =>
     page.evaluate((channel) => {
         const [frame] = (window as any).app.frames;
-        frame.setChannels(channel, frame.requiredStokes, true);
+        frame.setChannels(channel, frame.chosen.stokes, true);
     }, channel);
 
 export const allAt = (channel: number, images = 1): Shown => ({

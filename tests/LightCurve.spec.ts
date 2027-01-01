@@ -1053,7 +1053,9 @@ test('A workspace restores two curves, the day that is not used and the time axi
         await run(
             `app.widgetsStore.lightCurveWidgets.values().next().value.setTimeFormat('mjd')`,
         );
-        expect(await run(`app.saveWorkspace('${name}', {canOverwrite: true})`)).toBe(true);
+        expect(
+            await run(`app.saveWorkspace('${name}', {canOverwrite: true})`),
+        ).toBe(true);
         await carta.goto();
         await run(`app.loadWorkspace('${name}')`);
         await expect.poll(state, { timeout: 20_000 }).toEqual(saved);

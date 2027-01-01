@@ -83,7 +83,7 @@ async function showPlane(page: Page, plane: Plane) {
                 );
                 return {
                     channel: frame.shown?.channel,
-                    stokes: frame.requiredStokes,
+                    stokes: frame.chosen.stokes,
                 };
             }, FILE),
         )
@@ -97,7 +97,7 @@ const planeShown = (page: Page) =>
         const frame = (window as any).app.frames.find(
             (f: any) => f.filename === file,
         );
-        return { channel: frame.shown?.channel, stokes: frame.requiredStokes };
+        return { channel: frame.shown?.channel, stokes: frame.chosen.stokes };
     }, FILE);
 
 /** The value of an image at a pixel, read from the cursor of the image. */

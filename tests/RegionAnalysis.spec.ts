@@ -149,7 +149,7 @@ const setPlane = (page: Page, channel: number, stokes?: number) =>
     page.evaluate(
         ({ channel, stokes }) => {
             const frame = (window as any).app.activeFrame;
-            frame.setChannels(channel, stokes ?? frame.requiredStokes, true);
+            frame.setChannels(channel, stokes ?? frame.chosen.stokes, true);
         },
         { channel, stokes },
     );
@@ -397,7 +397,7 @@ test.describe('Results of regions', () => {
         gate.release();
 
         const channel = await page.evaluate(
-            () => (window as any).app.activeFrame.requiredChannel as number,
+            () => (window as any).app.activeFrame.chosen.channel as number,
         );
         await expectStatistics(page, () =>
             statisticsOf(valuesIn(BOX, channel)),

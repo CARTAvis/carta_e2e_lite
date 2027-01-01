@@ -93,7 +93,7 @@ function readContours(app: any) {
     );
     const config = frame.renderConfig;
     return {
-        channel: frame.requiredChannel,
+        channel: frame.chosen.channel,
         stokes: frame.requiredPolarizationIndex,
         rasterUsesCube: config.isUsingCubeHistogram,
         rasterChannelMean: frame.shown?.histogram?.mean ?? null,
@@ -492,7 +492,7 @@ test.describe('Workspace Rendering Flow', () => {
                         const frame = app.frames[0];
                         return {
                             file: frame?.filename,
-                            channel: frame?.requiredChannel,
+                            channel: frame?.chosen.channel,
                             stokes: frame?.requiredPolarizationIndex,
                             levels: frame
                                 ? [...frame.contourConfig.levels]
@@ -927,7 +927,7 @@ function readVectors(app: any) {
     const config = frame?.vectorOverlayConfig;
     return {
         file: frame?.filename,
-        channel: frame?.requiredChannel,
+        channel: frame?.chosen.channel,
         hasStokes: frame?.hasStokes,
         enabled: config?.isEnabled,
         visible: config?.isVisible,

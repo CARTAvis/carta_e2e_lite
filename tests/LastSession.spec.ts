@@ -53,7 +53,7 @@ async function expectSession(page: Page, name: string, channel: number) {
                 const { activeFrame, isLoadingWorkspace } = (window as any).app;
                 return [
                     isLoadingWorkspace,
-                    activeFrame?.requiredChannel,
+                    activeFrame?.chosen.channel,
                     activeFrame?.regionSet.regions.length,
                 ];
             }),

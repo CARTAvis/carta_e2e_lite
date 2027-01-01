@@ -336,7 +336,7 @@ test.describe('The plane on the screen while another one is chosen', () => {
             await stop(page);
             link.releaseAnswers();
             const channel = await page.evaluate(
-                () => (window as any).app.frames[0].requiredChannel as number,
+                () => (window as any).app.frames[0].chosen.channel as number,
             );
             await expectShown(page, plane(channel));
             await choose(page, plane(0));
