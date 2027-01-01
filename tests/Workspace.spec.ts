@@ -52,39 +52,26 @@ import { decodeMomentCalculation } from './helpers/icd';
 
 const graph = (page: Page, type: string) =>
     page.getByTestId(`catalog-${type}-plot`);
-// Chart.js draws catalog points into a WebGL overlay, so read the plotted values from the stores
-// the plot component reads: the shown plot settings, sliced to the visible rows.
+// Chart.js draws catalog points into a WebGL overlay, so read the values from the component that gives them to the chart. They are not
+// those of the table, which can have fewer rows.
 async function plotValues(page: Page) {
-    return page.evaluate(() => {
-        const app = (window as any).app;
-        const bindings = app.catalogStore.widgetBindings;
-        const shown = bindings
-            .componentIds()
-            .map((id: string) => bindings.displayedForComponent(id))
-            .find((state: any) => state?.widgetId !== undefined);
-        const widget = app.widgetsStore.catalogPlotWidgets.get(shown.widgetId);
-        const profile = app.catalogStore.catalogProfileStores.get(
-            shown.catalogFileId,
-        );
-        // Layer 05 moved the rows into a Row Source; read either shape.
-        const rows = profile.rows?.visibleRowCount ?? profile.numVisibleRows;
-        if (!widget.yColumnName)
-            return {
-                x: Array.from(
-                    profile.get1DPlotData(widget.xColumnName).wcsData ?? [],
-                ).slice(0, rows),
-                y: [],
-            };
-        const coords = profile.get2DPlotData(
-            widget.xColumnName,
-            widget.yColumnName,
-            profile.rows?.data ?? profile.catalogData,
-        );
-        return {
-            x: Array.from(coords.wcsX ?? []).slice(0, rows),
-            y: Array.from(coords.wcsY ?? []).slice(0, rows),
-        };
-    });
+    return page
+        .locator('.catalog-plot')
+        .first()
+        .evaluate((element: any) => {
+            let fiber =
+                element[
+                    Object.keys(element).find((key) =>
+                        key.startsWith('__reactFiber$'),
+                    )!
+                ];
+            while (!fiber.stateNode?.scatterData) fiber = fiber.return;
+            const shown = fiber.stateNode;
+            if (!shown.widgetStore.yColumnName)
+                return { x: Array.from(shown.histogramValues ?? []), y: [] };
+            const { xData, yData } = shown.scatterData;
+            return { x: Array.from(xData), y: Array.from(yData) };
+        });
 }
 async function plot(
     page: Page,
@@ -1644,18 +1631,9 @@ test.describe('Workspace', () => {
             plotWidget('catalog-plot-widget-y-dropdown'),
             'Flux',
         );
+        const skyValues = { x: [4, 6, 8, 10, 12], y: [10, 20, 30, 40, 50] };
+        await expect.poll(() => plotValues(page)).toEqual(skyValues);
         await showOnPlot(pixel, 'catalog-pixel.vot');
-        const skyValues = await page.evaluate((fileId) => {
-            const profile = (
-                window as any
-            ).app.catalogStore.catalogProfileStores.get(fileId);
-            const coords = profile.get2DPlotData(
-                'Size',
-                'Flux',
-                profile.rows.data,
-            );
-            return { x: Array.from(coords.wcsX), y: Array.from(coords.wcsY) };
-        }, sky);
 
         const workspace = await save(page, database);
         const saved: any = Object.values(workspace.catalogWidgets).find(
@@ -2096,6 +2074,17 @@ test.describe('Workspace', () => {
             125,
             catalogDirectory.replace(/catalogs$/, 'workspaces'),
         );
+        // A plot has its own rows, so scroll the table, before the plot covers it.
+        const loadedRows = async () =>
+            (await catalogState(page))[0].table.loadedRows;
+        expect(await loadedRows()).toBe(50);
+        await catalog(page).getByTestId('filterable-table-1-0').hover();
+        await expect
+            .poll(async () => {
+                await page.mouse.wheel(0, 500);
+                return loadedRows();
+            })
+            .toBe(125);
         await plot(page, 'histogram');
         await page.getByTestId('catalog-plot-widget-plot-button').click();
         await expect
@@ -2115,7 +2104,7 @@ test.describe('Workspace', () => {
         await expect
             .poll(() => plotValues(page).then((values) => values.x))
             .toEqual(Array.from({ length: 125 }, (_, index) => index + 1));
-        expect((await catalogState(page))[0].table.loadedRows).toBe(125);
+        await expect.poll(loadedRows).toBe(125);
         expect(
             (await catalogState(page))[0].table.displayedColumns,
         ).not.toContain('Flux');

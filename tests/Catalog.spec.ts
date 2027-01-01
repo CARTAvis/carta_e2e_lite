@@ -1066,10 +1066,9 @@ test.describe('Catalog Widget', () => {
         await catalog.getByTestId('catalog-reset-button').click();
         await expectCatalogInfo(catalog, 'total 60 entries');
 
-        // A histogram of COUNT has only the known numbers. It takes the rows that
-        // are loaded, so load all of them again with the overlay.
-        await catalog.getByTestId('catalog-plot-button').click();
-        await expect.poll(loadedCounts).toEqual(count);
+        // A histogram of COUNT has only the known numbers, also those of the rows
+        // that the table has not loaded again.
+        await expect.poll(async () => (await loadedCounts()).length).toBe(50);
         await choose(
             page,
             catalog.getByTestId('catalog-rendering-type-dropdown'),
