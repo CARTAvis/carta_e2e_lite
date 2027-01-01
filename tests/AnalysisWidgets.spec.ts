@@ -1614,3 +1614,55 @@ test('A replaced spectral line query ignores an older reply', async ({
     await expect(query).toContainText('New molecule', { timeout: 1000 });
     await expect(query).not.toContainText('Old molecule');
 });
+
+// carta-frontend #3329: the step between the colorbar numbers was too small to change them, so the
+// loop that lists them filled the memory and the image viewer stopped with an error.
+test('An extremely narrow clip range still shows the image', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    const content = await openRenderConfig(page);
+    // 1.0000000000000004 is two steps of a double above 1.
+    for (const [input, value] of [
+        ['clip-min-input', '1'],
+        ['clip-max-input', '1.0000000000000004'],
+    ]) {
+        await content.getByTestId(input).fill(value);
+        await content.getByTestId(input).press('Enter');
+    }
+    await expect
+        .poll(() =>
+            page.evaluate(() => {
+                const { scaleMinVal, scaleMaxVal } = (window as any).app
+                    .activeFrame.renderConfig;
+                return [scaleMinVal, scaleMaxVal];
+            }),
+        )
+        .toEqual([1, 1.0000000000000004]);
+    await expect(page.getByText('Error rendering component')).toHaveCount(0);
+    // The middle of cube.fits is 1.5, above the clip range, so gray shows it white.
+    await expect
+        .poll(() =>
+            page
+                .locator('#raster-canvas')
+                .first()
+                .evaluate((source: HTMLCanvasElement) => {
+                    const copy = document.createElement('canvas');
+                    copy.width = source.width;
+                    copy.height = source.height;
+                    const context = copy.getContext('2d')!;
+                    context.drawImage(source, 0, 0);
+                    return Array.from(
+                        context.getImageData(
+                            Math.floor(copy.width / 2),
+                            Math.floor(copy.height / 2),
+                            1,
+                            1,
+                        ).data,
+                    );
+                }),
+        )
+        .toEqual([255, 255, 255, 255]);
+});
