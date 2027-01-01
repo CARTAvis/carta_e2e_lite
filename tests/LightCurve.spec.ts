@@ -1447,6 +1447,12 @@ test('A period is found, the curve is folded at it, and a sine is fitted', async
     );
     await expect(chosen).toHaveValue('609');
 
+    const download = page.waitForEvent('download');
+    await page.getByTestId('light-curve-period-export').click();
+    const table = readFileSync((await (await download).path())!, 'utf8');
+    // The region that the curve was measured at
+    expect(table).toMatch(/^# .*ellipse\[\[/m);
+
     // The first time is phase 0, and the day of the image has the phase of its cycle.
     await page.getByTestId('light-curve-period-fold').click();
     await expect(sample).toContainText('2022-01-07');

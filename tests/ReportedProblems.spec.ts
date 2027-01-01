@@ -825,7 +825,7 @@ test.describe('Problems that users have reported', () => {
             }
     });
 
-    test('An open file that another program writes again is shown with its new pixels', async ({
+    test('An open file that another program writes again brings a warning, and is new when it is opened again', async ({
         page,
     }) => {
         const cube = [WIDTH, HEIGHT, 4];
@@ -843,8 +843,20 @@ test.describe('Problems that users have reported', () => {
         // The server sees it when it reads the file again.
         await run(page, (app) => app.frames[0].setChannel(2));
         await expect.poll(smallest).toBeCloseTo(1002, 0);
-        // The page still has the old pixels of this channel, and draws the new ones.
+        await expect(
+            page.getByText(
+                /changing\.fits: Another program has changed this file/,
+            ),
+        ).toBeVisible();
+        // Nothing is asked for again by itself. The page still has the old pixels of this channel.
         await run(page, (app) => app.frames[0].setChannel(0));
+        await expect
+            .poll(() => run(page, (app) => app.frames[0].shownChannel))
+            .toBe(0);
+        await expect.poll(smallest).toBeCloseTo(0, 0);
+
+        await run(page, (app) => app.closeFile(app.frames[0]));
+        await append(page, 'changing.fits');
         await expect.poll(smallest).toBeCloseTo(1000, 0);
     });
 });
