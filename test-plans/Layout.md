@@ -1,6 +1,6 @@
 # Layout test plan
 
-**Source:** [`tests/Layout.spec.ts`](../tests/Layout.spec.ts) · **Cases:** 15
+**Source:** [`tests/Layout.spec.ts`](../tests/Layout.spec.ts) · **Cases:** 16
 
 ## Cases
 
@@ -19,6 +19,7 @@
 | A layout that cannot be saved does not become a dynamic layout                      | Load `cube.fits` with Dynamic Layout on, save a layout, and apply Cube Analysis. Make the server refuse saves, then save a new layout and overwrite the saved one, both with the dynamic switch on. Let the server accept saves and overwrite again.                                        | Each refused save shows the alert, sets no dynamic layout, and keeps the widgets on screen. The last save sets the dynamic layout.                                                                                                                                                                                               |
 | Menu bar reflects whether an image is loaded                                        | Inspect File and View before loading `single.fits`, then inspect File, View, Widgets, and Help. Compare Code Snippets visibility with its saved preference.                                                                                                                                 | Image-dependent commands change from disabled to enabled; the named widget and help entries remain available. Code Snippets appears only when its preference is enabled.                                                                                                                                                         |
 | Every widget menu item opens its widget                                             | Load `cube.fits`, then open each of the 14 widgets in the Widgets menu, Info Panels and Profiles submenus, and close it.                                                                                                                                                                    | Each item adds one floating widget of its type (created by type from the registration table), its header shows, and closing it removes it.                                                                                                                                                                                       |
+| A layout with a floating widget at the left edge can be saved and applied           | Load `cube.fits`, open a floating Histogram and pull its left edge to the left edge of the window. Save the layout, apply Cube View, apply the saved layout, then delete it.                                                                                                                | The layout is saved without an error. Applying it gives the Histogram the same position and size, with its left edge at 0 ([#3330](https://github.com/CARTAvis/carta-frontend/issues/3330)).                                                                                                                                     |
 
 Raster PNGs allow a 1.5–2% pixel difference for canvas annotation text. The RGB ranges still check the rendered image color.
 

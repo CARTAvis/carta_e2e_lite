@@ -1282,3 +1282,48 @@ test('Log severity and tag filters survive clearing the visible rows', async ({
     await expect(rows).toContainText('New info P2');
     await expect(rows).not.toContainText('Loaded P2');
 });
+
+// carta-frontend #3330: a position of 0 was saved as an empty text, which the layout schema refuses.
+test('A layout with a floating widget at the left edge can be saved and applied', async ({
+    page,
+}) => {
+    const carta = await boot(page);
+    await carta.loadImage('cube.fits');
+    await carta.selectMenuItem('Widgets', 'Histogram Widget');
+    const histogram = page.locator('.floating-widget').filter({
+        has: page.getByTestId('histogram-0-header-title'),
+    });
+    const before = (await histogram.boundingBox())!;
+    // Pull the left edge of the widget to the left edge of the window.
+    await page.mouse.move(before.x + 2, before.y + before.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(2, before.y + before.height / 2, { steps: 10 });
+    await page.mouse.up();
+    await expect.poll(async () => (await histogram.boundingBox())!.x).toBe(0);
+    const pulled = (await histogram.boundingBox())!;
+    expect(pulled.width).toBeGreaterThan(before.width);
+
+    const table = await openLayout(page);
+    const name = table.getByPlaceholder('New layout name');
+    await name.fill('Left edge');
+    await table.getByRole('button', { name: 'Save' }).click();
+    const row = table.getByRole('row').filter({ hasText: 'Left edge' });
+    await expect(name).toHaveValue('');
+    await expect(
+        page.getByText('Saving user-defined layout failed!'),
+    ).toHaveCount(0);
+    await expect(row).toBeVisible();
+
+    await table
+        .getByRole('row')
+        .filter({ hasText: 'Cube View' })
+        .getByRole('button', { name: 'Apply' })
+        .click();
+    await expect(histogram).toHaveCount(0);
+    await row.getByRole('button', { name: 'Apply' }).click();
+    await expect.poll(() => histogram.boundingBox()).toEqual(pulled);
+
+    await row.getByRole('button').nth(2).click();
+    await page.getByRole('button', { name: 'OK' }).click();
+    await expect(row).toHaveCount(0);
+});
