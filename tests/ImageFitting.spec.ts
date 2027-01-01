@@ -823,3 +823,53 @@ test('Automatic initial values ignore the locks of the manual ones', async ({
     for (const [i, v] of fresh.entries())
         expect(recovered[i]).toBeCloseTo(v, 5);
 });
+
+// carta-frontend #3327: the appended image measured its pixels on the image coordinates, which gave
+// 206265 arcsec per pixel.
+test('An image appended while image coordinates are shown keeps its angular sizes', async ({
+    page,
+}) => {
+    test.setTimeout(90_000);
+    page.setDefaultTimeout(10_000);
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.setTestPreferences();
+    await carta.loadImage('single.fits');
+    await page.getByTestId('viewer-div').hover();
+    await page.getByTestId('overlay-coordinate-button').click();
+    await page.getByRole('menuitem', { name: 'IMG', exact: true }).click();
+    await expect
+        .poll(() =>
+            page.evaluate(
+                () => (window as any).app.overlaySettings.isImgCoordinates,
+            ),
+        )
+        .toBe(true);
+
+    await carta.loadImage('gaussian-pair.fits', true);
+    await expect
+        .poll(() =>
+            page.evaluate(
+                () => (window as any).app.activeFrame.frameInfo.fileInfo.name,
+            ),
+        )
+        .toBe('gaussian-pair.fits');
+    await carta.selectMenuItem('View', 'Image Fitting');
+    await formGroup(page, 'Region')
+        .locator('select')
+        .selectOption({ label: 'Image' });
+    await setNumber(fittingDialog(page).getByPlaceholder('Offset'), 1);
+    await setComponents(page, 2);
+    const text = await fitAndWait(page);
+
+    // A pixel is 1 arcsec. G1 is 4 x 8 pixels and G2 is 5 x 5 pixels.
+    const widths = [
+        ...text.matchAll(/FWHM M\w+ Axis = ([\d.]+) ± [\d.]+ \(arcsec\)/g),
+    ]
+        .map((match) => Number(match[1]))
+        .sort((a, b) => a - b);
+    expect(widths).toHaveLength(4);
+    [4, 5, 5, 8].forEach((expected, index) =>
+        expectNear(widths[index], expected, 0.05),
+    );
+});
