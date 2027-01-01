@@ -2,6 +2,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '../fixtures';
 import { fixtureFolder, load, PlaywrightDevPage } from '../utilities';
+import { drawnPixels } from './helpers/drawnPixels';
 import { BackendLink, reconnect, restored } from './helpers/connection';
 import {
     openWorkspace,
@@ -15,62 +16,6 @@ import {
 const LIMIT = 1.5;
 const ALL = 255;
 const KEPT = 8 * 15;
-
-/** The number of pixels with a value that the image view has for the shown plane, and the smallest one. */
-const drawnPixels = (page: Page, index = 0, channel?: number) =>
-    page.evaluate(
-        ({ index, channel }) => {
-            const { app } = window as any;
-            const frame = app.frames[index];
-            const { fileId } = frame.frameInfo;
-            const plane = {
-                fileId,
-                channel: channel ?? frame.shownChannel,
-                stokes: frame.shownStokes,
-            };
-            // The whole image is one tile.
-            const [tile] = frame.requiredTiles[0].map((t: any) => t.encode());
-            // The page gives the pixels to the GPU, so read them back.
-            const { tileService } = app;
-            const drawn = tileService.getTile(tile, plane, true);
-            const values: number[] = [];
-            if (drawn && !drawn.data) {
-                const { gl } = tileService;
-                const { texture, offset } =
-                    tileService.getTileTextureParameters(drawn);
-                const pixels = new Float32Array(drawn.width * drawn.height * 4);
-                const framebuffer = gl.createFramebuffer();
-                gl.getExtension('EXT_color_buffer_float');
-                gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
-                gl.framebufferTexture2D(
-                    gl.FRAMEBUFFER,
-                    gl.COLOR_ATTACHMENT0,
-                    gl.TEXTURE_2D,
-                    texture,
-                    0,
-                );
-                gl.readPixels(
-                    offset.x,
-                    offset.y,
-                    drawn.width,
-                    drawn.height,
-                    gl.RGBA,
-                    gl.FLOAT,
-                    pixels,
-                );
-                gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-                gl.deleteFramebuffer(framebuffer);
-                for (let i = 0; i < pixels.length; i += 4)
-                    // The shaders take the most negative number for NaN.
-                    if (pixels[i] > -1e38) values.push(pixels[i]);
-            }
-            return {
-                count: values.length,
-                min: Number(Math.min(...values).toFixed(1)),
-            };
-        },
-        { index, channel },
-    );
 
 const histogramCount = (page: Page) =>
     page.evaluate(() =>
@@ -358,6 +303,27 @@ test('A mask that is applied during playback stops it, and counts for the shown 
     await expect.poll(async () => (await drawnPixels(page)).count).toBe(0);
     await page.getByTestId('image-mask-remove').click();
     await expect.poll(async () => (await drawnPixels(page)).count).toBe(ALL);
+});
+
+test('Exported statistics tell which pixels were masked', async ({ page }) => {
+    await load(page, 'cube.fits');
+    await setMask(page, LIMIT);
+    await new PlaywrightDevPage(page).selectMenuItem(
+        'Widgets',
+        'Statistics Widget',
+    );
+    const table = page.getByTestId('statistics-table');
+    await expect(table).toContainText(`${KEPT} pixel(s)`);
+    await table.hover();
+    const pending = page.waitForEvent('download');
+    await page
+        .locator('.stats-export-data a')
+        .filter({ has: page.locator('[data-icon="th"]') })
+        .click();
+    const file = await (await pending).path();
+    expect(readFileSync(file).toString()).toContain(
+        '# full image\n# masked pixels: below 1.5 K\n',
+    );
 });
 
 for (const isMaskIgnored of [false, true])

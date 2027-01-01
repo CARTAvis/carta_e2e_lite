@@ -1128,9 +1128,7 @@ test.describe('Channel Map Beams', () => {
         await expect
             .poll(() =>
                 page.evaluate(() => {
-                    const beam = (
-                        window as any
-                    ).app.activeFrame.getBeamProperties();
+                    const beam = (window as any).app.activeFrame.beamProperties;
                     return {
                         x: Number(beam?.x.toFixed(4)),
                         y: Number(beam?.y.toFixed(4)),

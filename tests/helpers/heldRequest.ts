@@ -34,7 +34,7 @@ export const recordedPoints = (page: Page, filename: string) =>
         (filename) =>
             (window as any).app.frames
                 .find((f: any) => f.filename === filename)
-                .generation.request.regionShape.controlPoints.map(
+                .generation.request.input.region.shape.controlPoints.map(
                     ({ x, y }: any) => ({ x, y }),
                 ),
         filename,

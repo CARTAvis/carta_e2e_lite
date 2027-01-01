@@ -99,7 +99,7 @@ const seen = (page: Page) =>
             images: app.frames.map((f: any) => ({
                 name: f.filename,
                 channel: f.shownChannel,
-                chosen: f.chosen,
+                chosen: [f.chosen.channel, f.chosen.stokes],
                 stokes: f.shownStokes,
                 regions: f.regionSet.regions.map((r: any) => [
                     r.regionId,

@@ -7,6 +7,7 @@ import {
     fixtureFolder,
     PlaywrightDevPage,
 } from '../utilities';
+import { drawnPixels } from './helpers/drawnPixels';
 
 type Cards = Record<string, string | number>;
 
@@ -822,5 +823,28 @@ test.describe('Problems that users have reported', () => {
                     )
                     .toBe(0);
             }
+    });
+
+    test('An open file that another program writes again is shown with its new pixels', async ({
+        page,
+    }) => {
+        const cube = [WIDTH, HEIGHT, 4];
+        write('changing.fits', FREQUENCY, cube);
+        await start(page, 'changing.fits');
+        const smallest = async () => (await drawnPixels(page)).min;
+        await expect.poll(smallest).toBeCloseTo(0, 0);
+
+        write(
+            'changing.fits',
+            FREQUENCY,
+            cube,
+            (x, _y, z) => 1000 + x / 40 + z,
+        );
+        // The server sees it when it reads the file again.
+        await run(page, (app) => app.frames[0].setChannel(2));
+        await expect.poll(smallest).toBeCloseTo(1002, 0);
+        // The page still has the old pixels of this channel, and draws the new ones.
+        await run(page, (app) => app.frames[0].setChannel(0));
+        await expect.poll(smallest).toBeCloseTo(1000, 0);
     });
 });
