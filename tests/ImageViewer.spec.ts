@@ -2238,6 +2238,11 @@ test.describe('Image Viewer', () => {
             name: 'Labels',
             exact: true,
         });
+        // A switch moves while the section above it opens. A forced click does not wait for that.
+        const toggle = (panel: Locator, label: RegExp) =>
+            settingsField(panel, label)
+                .locator('.bp6-control-indicator')
+                .click();
         // Load test data cubes
         await carta.loadImage('M17_SWex.fits');
 
@@ -2263,25 +2268,19 @@ test.describe('Image Viewer', () => {
           - checkbox
           `);
 
-        await settingsField(numbers, /^Custom color$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+        await toggle(numbers, /^Custom color$/);
         await settingsField(numbers, /^Color$/)
             .getByRole('button')
             .click();
         await page.locator('li:nth-child(2) > .bp6-menu-item').click();
-        await settingsField(numbers, /^Custom format$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+        await toggle(numbers, /^Custom format$/);
         await settingsField(numbers, /^Format \(X\)$/)
             .getByRole('combobox')
             .selectOption('d');
         await settingsField(numbers, /^Format \(Y\)$/)
             .getByRole('combobox')
             .selectOption('d');
-        await settingsField(numbers, /^Custom precision$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+        await toggle(numbers, /^Custom precision$/);
         const numberPrecision = page
             .getByLabel('Numbers')
             .locator('.bp6-form-group')
@@ -2319,12 +2318,8 @@ test.describe('Image Viewer', () => {
           - checkbox
           `);
 
-        await settingsField(labels, /^Show RA\/Dec reference$/)
-            .getByRole('checkbox')
-            .click({ force: true });
-        await settingsField(labels, /^Custom text$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+        await toggle(labels, /^Show RA\/Dec reference$/);
+        await toggle(labels, /^Custom text$/);
         await page
             .getByRole('textbox', { name: 'Enter label text' })
             .first()
@@ -2333,9 +2328,7 @@ test.describe('Image Viewer', () => {
             .getByRole('textbox', { name: 'Enter label text' })
             .nth(1)
             .fill('WeAreDEC');
-        await settingsField(labels, /^Custom color$/)
-            .getByRole('checkbox')
-            .click({ force: true });
+        await toggle(labels, /^Custom color$/);
         await settingsField(labels, /^Color$/)
             .getByRole('button')
             .click();
