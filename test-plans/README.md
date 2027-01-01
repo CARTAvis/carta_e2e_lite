@@ -1,6 +1,6 @@
 # CARTA E2E test plans
 
-This directory maps every currently collected Playwright test to its action and expected result. The collector reports **775 cases in 48 spec files**. The Playwright configuration splits Chromium specs into five projects, `test-group1` through `test-group5`. These are plans derived from the current source, not execution results.
+This directory maps every currently collected Playwright test to its action and expected result. The collector reports **776 cases in 48 spec files**. The Playwright configuration splits Chromium specs into five projects, `test-group1` through `test-group5`. These are plans derived from the current source, not execution results.
 
 ## Shared execution plan
 
@@ -32,7 +32,7 @@ Use concise Title Case names for `test.describe()` groups. Write individual test
 
 | Plan                                                      | Cases | Focus                                                                                                                                                                                                                                                                                                                                             |
 | --------------------------------------------------------- | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [AnalysisWidgets](./AnalysisWidgets.md)                   |    13 | Histogram source selection, Stokes and HDF5 cube histograms, multi-profile smoothing, line-query columns and shift, masked and rest-frame moments.                                                                                                                                                                                                |
+| [AnalysisWidgets](./AnalysisWidgets.md)                   |    14 | Histogram source selection, Stokes and HDF5 cube histograms, multi-profile smoothing, line-query columns and shift, masked and rest-frame moments.                                                                                                                                                                                                |
 | [Animator](./Animator.md)                                 |     7 | Channel and polarization navigation, spectral matching, playback modes and viewer/profile synchronization.                                                                                                                                                                                                                                        |
 | [BackendConnection](./BackendConnection.md)               |     5 | Retry, session restoration, interrupted generation and failed reconnect recovery with viewer/profile RGB and PNG checks.                                                                                                                                                                                                                          |
 | [Catalog](./Catalog.md)                                   |    24 | Local catalog table, overlay, plot, coordinate and styling behavior.                                                                                                                                                                                                                                                                              |
@@ -86,7 +86,7 @@ Use concise Title Case names for `test.describe()` groups. Write individual test
 - The [workspace size case](WorkspaceStorage.md#controller-request-limit) needs a dedicated controller and test account. The [Stokes export cases](Stokes.md) can also run in a standalone macOS Electron window.
 - Statistics checks the full-image fallback and late replies. A reused region ID can still show the deleted rectangle’s mean.
 
-- The 775-case count is collection output, not a passing-test count. Chromium is the only enabled browser in `playwright.config.mjs`.
+- The 776-case count is collection output, not a passing-test count. Chromium is the only enabled browser in `playwright.config.mjs`.
 - Coverage targets selected functional workflows and recovery paths described in the linked plans. It does not establish exhaustive coverage of every CARTA widget or dialog control, and it does not measure performance.
 - Visual checks are targeted: selected viewer and profiler outputs use reviewed PNG snapshots or direct pixel/RGB assertions. Other cases rely on UI state or data assertions, so a snapshot does not imply that every visible property is compared.
 - The Moment Map expected failures cover resetting rest frequency, replacing a pending cursor profile, malformed acknowledgments, converted masks, edits to a pending region and the native velocity range after a rest frequency edit. The native mask and unchanged rectangle are passing controls.
