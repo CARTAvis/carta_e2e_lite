@@ -6842,10 +6842,19 @@ blend.addSelectedFrame(app.frames[1]);
             expect(
                 workspace.files.map((file: any) => file.source.filename),
             ).toEqual(['dice_four.fits', 'disk_0.fits']);
-            expect(
-                imageViews(workspace.layout)[0].widgetSettings.wcsOverlay
-                    .global,
-            ).toMatchObject({ system: 'AUTO', defaultSystem: 'ICRS' });
+            const { global } = imageViews(workspace.layout)[0].widgetSettings
+                .wcsOverlay;
+            expect(global).toMatchObject({
+                system: 'AUTO',
+                defaultSystem: 'ICRS',
+            });
+            expect(global).not.toHaveProperty('defaultEquinox');
+            expect(global).not.toHaveProperty('defaultEpoch');
+            // Older versions saved these two. Their values are ignored.
+            Object.assign(global, {
+                defaultEquinox: 'B1875.0',
+                defaultEpoch: '9999.5',
+            });
 
             await openWorkspace(page);
             await expect
@@ -6858,6 +6867,11 @@ blend.addSelectedFrame(app.frames[1]);
                 )
                 .toEqual(['dice_four.fits', 'disk_0.fits']);
             await expect.poll(systems).toEqual(['ICRS', 'FK5']);
+            expect(
+                await page.evaluate(
+                    () => (window as any).app.frames[1].shownSky.equinox,
+                ),
+            ).toBe('2000.0');
             expect(
                 await page.evaluate(
                     () => (window as any).app.overlaySettings.global.system,
