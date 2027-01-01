@@ -849,6 +849,20 @@ test.describe('Spectral Axis Conversions', () => {
         ).toBeEnabled();
     });
 
+    test('Zero RESTFREQ keeps velocity conversions unavailable', async ({
+        page,
+    }) => {
+        const { coordinate } = await openProfile(
+            page,
+            'conv-zero-restfreq.fits',
+        );
+        const options = await coordinate.locator('option').allInnerTexts();
+        expect(options).toContain('Air wavelength (nm)');
+        expect(options.filter((option) => /velocity/i.test(option))).toEqual(
+            [],
+        );
+    });
+
     test('A rest frequency given as RESTFREQ enables frequency and wavelength conversions', async ({
         page,
     }) => {
