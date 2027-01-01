@@ -5,6 +5,7 @@ import {
     mkdtempSync,
     readFileSync,
     rmSync,
+    writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 import {
@@ -448,6 +449,51 @@ test.describe('File Browser', () => {
         // A part of one row stays as it is.
         const name = row(1).locator('.header-name');
         expect(await copied(name, name)).toBe('BITPIX');
+    });
+
+    test('The images that cannot be opened are listed with the reason, and the others open', async ({
+        page,
+    }) => {
+        page.setDefaultTimeout(10_000);
+        const root = mkdtempSync(
+            path.join(path.dirname(fixtureFolder), 'damaged-'),
+        );
+        try {
+            // The header of the second image is whole, but its pixels are cut off.
+            const whole = readFileSync(
+                path.join(fixtureFolder, 'multi-hdu.fits'),
+            );
+            writeFileSync(
+                path.join(root, 'damaged.fits'),
+                whole.subarray(0, whole.length - 2880 + 100),
+            );
+            const carta = new PlaywrightDevPage(page);
+            await carta.goto();
+            const dialog = browser(page);
+            await openDirectory(
+                page,
+                `${path.posix.dirname(fixtureBrowserPath)}/${path.basename(root)}`,
+            );
+            await selectFile(page, 'damaged.fits');
+
+            const list = dialog.getByTestId('unreadable-images');
+            await expect(list).toContainText(
+                '1 image of the file cannot be opened:',
+            );
+            await expect(list.locator('li')).toHaveText([/^1: .{10}/]);
+            await expect(dialog.locator('.file-info select')).toHaveCount(0);
+            await dialog.getByRole('tab', { name: 'Header' }).click();
+            await expect(list).toBeHidden();
+            await dialog
+                .getByRole('button', { name: 'Load', exact: true })
+                .click();
+            await expect(dialog).toBeHidden();
+            await expect
+                .poll(async () => (await getFrames(page)).length)
+                .toBe(1);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
     });
 
     test('HDU selector loads and appends the chosen extension', async ({

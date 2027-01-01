@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { expect, test, type Locator, type Page } from '../fixtures';
 import {
     fixtureBrowserPath,
@@ -22,6 +23,7 @@ import {
     saveToBackend,
     stored,
     storedNames,
+    workspaceFolder,
 } from './helpers/workspaceBackend';
 import { FlowRecorder, readApp } from './helpers/workspaceFlow';
 
@@ -990,6 +992,36 @@ test.describe('Workspace saved to the backend', () => {
         await expect
             .poll(() => storedNames(cartaBackend.home))
             .not.toContain(name);
+        saved.names.delete(name);
+    });
+
+    test('Replaces a workspace whose name differs only in case after a question that names it, on a disk that takes both for the same', async ({
+        page,
+        cartaBackend,
+    }) => {
+        await load(page, 'cube.fits');
+        const name = newName();
+        await saveWorkspace(page, name);
+        await expect(workspaceDialog(page)).toBeHidden();
+        const folder = workspaceFolder(cartaBackend.home);
+        test.skip(
+            !existsSync(path.join(folder, `${name.toUpperCase()}.json`)),
+            'This disk takes both for different names.',
+        );
+
+        const other = name.toUpperCase();
+        saved.names.add(other);
+        await saveWorkspace(page, other);
+        const alert = page.getByRole('alertdialog');
+        await expect(alert).toContainText(name);
+        await expect(alert).toContainText('Saving replaces it.');
+        await alert.getByRole('button', { name: 'OK', exact: true }).click();
+        await expect(workspaceDialog(page)).toBeHidden();
+        await expect
+            .poll(() => storedNames(cartaBackend.home))
+            .toContain(other);
+        expect(storedNames(cartaBackend.home)).not.toContain(name);
+        // Both are the same file now.
         saved.names.delete(name);
     });
 
