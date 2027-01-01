@@ -175,7 +175,7 @@ test.describe('The last session', () => {
         await expectSession(third, 'cube.fits', 2);
     });
 
-    test('Start new is remembered, and the preference brings the session back again', async ({
+    test('Start new is remembered, and a session that was refused is not offered again', async ({
         page,
         context,
     }) => {
@@ -204,8 +204,55 @@ test.describe('The last session', () => {
         await second.close();
 
         const third = await openWindow(context, address);
-        await expectSession(third, 'cube.fits', 3);
+        await expect
+            .poll(() =>
+                third.evaluate(
+                    () =>
+                        (window as any).app?.lastSessionStore?.isKeeping ??
+                        false,
+                ),
+            )
+            .toBe(true);
         await expect(dialog(third)).toBeHidden();
+        expect(await files(third)).toEqual([]);
+        await third.evaluate(() =>
+            (window as any).app.fileBrowserStore.hideFileBrowser(),
+        );
+        await reopen(third, 'cube.fits');
+        await expectSession(third, 'cube.fits', 3);
+    });
+
+    test('A session that ended soon after its restore comes back only after a question', async ({
+        page,
+        context,
+    }) => {
+        await makeSession(page, 'cube.fits', 3);
+        await page.evaluate(() =>
+            (window as any).app.preferenceStore.setPreference(
+                'lastSession',
+                'always',
+            ),
+        );
+        await page.waitForTimeout(500);
+        const address = page.url();
+        await page.close();
+
+        const restored = await openWindow(context, address);
+        await expectSession(restored, 'cube.fits', 3);
+        await expect(dialog(restored)).toBeHidden();
+        await expect
+            .poll(async () => (await savedSession(restored))?.shouldAsk, {
+                timeout: 15000,
+            })
+            .toBe(true);
+        // Nothing tells the page that it ends, as after a crash.
+        await restored.close({ runBeforeUnload: false });
+
+        const next = await openWindow(context, address);
+        await expect(dialog(next)).toContainText('cube.fits');
+        expect(await files(next)).toEqual([]);
+        await next.getByTestId('last-session-restore-button').click();
+        await expectSession(next, 'cube.fits', 3);
     });
 
     test('A window that was closed by mistake opens again in a new window, and the work in the other one stays', async ({

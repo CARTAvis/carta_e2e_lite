@@ -437,6 +437,59 @@ test.describe('Workspace', () => {
         await expectSameScreen(page, info, screen);
     });
 
+    test('Leaves out what belongs to another image, and keeps all for a file that was written again', async ({
+        page,
+    }, info) => {
+        await load(page, 'cube.fits');
+        await page.evaluate(() => {
+            const { activeFrame } = (window as any).app;
+            activeFrame.setChannels(3, 0, true);
+            activeFrame.regionSet.addRectangularRegion({ x: 5, y: 5 }, 4, 4);
+            activeFrame.renderConfig.setCustomScale(2, 7);
+        });
+        const workspace = await save(page, database);
+        expect(workspace.files[0].contents).toMatchObject({
+            width: 16,
+            height: 16,
+            depth: 5,
+            unit: 'K',
+            skyPositions: expect.any(Array),
+        });
+        const state = () =>
+            page.evaluate(() => {
+                const { filename, requiredChannel, regionSet, renderConfig } = (
+                    window as any
+                ).app.activeFrame;
+                return [
+                    filename,
+                    requiredChannel,
+                    regionSet.regions.length,
+                    renderConfig.scaleMaxVal === 7,
+                ];
+            });
+        const report = page.locator('.workspace-restore-report-dialog');
+
+        // The file was written again with the same size, coordinates and unit.
+        workspace.files[0].contents.fileSize += 2880;
+        await startRestore(page);
+        expect(await finishRestore(page)).toBe(0);
+        await expect(report).toContainText(
+            'The file cube.fits has changed since the workspace was saved.',
+        );
+        await expect.poll(state).toEqual(['cube.fits', 3, 2, true]);
+
+        // An image without the spectral axis has the name now.
+        workspace.files[0].source.filename = 'single.fits';
+        await startRestore(page);
+        expect(await finishRestore(page)).toBe(0);
+        await expect(report).toContainText('it has another size');
+        await expect.poll(state).toEqual(['single.fits', 0, 1, false]);
+        await info.attach('another-image', {
+            body: await report.screenshot(),
+            contentType: 'image/png',
+        });
+    });
+
     test('Restores catalog filters, sorting, row limits and overlay styling', async ({
         page,
     }, info) => {

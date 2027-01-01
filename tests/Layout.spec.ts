@@ -452,6 +452,47 @@ test.describe('Layout', () => {
         expect(await pixel(page, 8, 8)).toBeCloseTo(1.5);
     });
 
+    test('A layout keeps a PV generator, and a floating widget at the edge of the window', async ({
+        page,
+    }) => {
+        await boot(page);
+        const name = `Layout edge ${Date.now()}`;
+        const isSaved = await page.evaluate(async (name) => {
+            const { layoutStore, widgetsStore } = (window as any).app;
+            widgetsStore.createFloatingPvGeneratorWidget();
+            widgetsStore.floatingWidgets.at(-1).setDefaultPosition(0, 0);
+            layoutStore.setLayoutToBeSaved(name);
+            return layoutStore.saveLayout();
+        }, name);
+        expect(isSaved).toBe(true);
+
+        // The layouts are read and checked again when the page loads.
+        await page.reload();
+        await page.waitForFunction(
+            (name) => (window as any).app?.layoutStore.layoutExists(name),
+            name,
+        );
+        await page.evaluate(
+            (name) => (window as any).app.layoutStore.applyLayout(name),
+            name,
+        );
+        expect(
+            await page.evaluate(() =>
+                (window as any).app.widgetsStore.floatingWidgets.map(
+                    ({ type, defaultX, defaultY }: any) => [
+                        type,
+                        defaultX,
+                        defaultY,
+                    ],
+                ),
+            ),
+        ).toEqual([['pv-generator', 0, 0]]);
+        await page.evaluate(
+            (name) => (window as any).app.apiService.clearLayout(name),
+            name,
+        );
+    });
+
     test('Saved layout validates names and can be applied, renamed, and deleted', async ({
         page,
     }) => {
