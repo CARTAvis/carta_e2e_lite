@@ -1948,3 +1948,68 @@ test('A rectangle can be drawn from the top of an annotation', async ({
     expect(after[0].y).toBeGreaterThan(point.y);
     expect(after[1]).toEqual(second);
 });
+
+// carta-frontend #3332: the distances were in radians, without a unit, when the numbers of the first
+// axis were degrees, minutes and seconds.
+test('A ruler shows its distance in arcsec with each number format of the first axis', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('cube.fits');
+    await waitForTiles(page);
+    await page.evaluate(async () => {
+        const app = window as any;
+        app.drawnText = [];
+        const draw = CanvasRenderingContext2D.prototype.fillText;
+        CanvasRenderingContext2D.prototype.fillText = function (
+            text: string,
+            ...args: [number, number]
+        ) {
+            if (this.canvas.closest('.region-stage')) app.drawnText.push(text);
+            draw.call(this, text, ...args);
+        };
+        await app.app.activeFrame.regionSet.addRegionAsync(14, [
+            { x: 3, y: 8 },
+            { x: 13, y: 8 },
+        ]);
+    });
+    await page.getByTestId('image-view-header-settings-button').click();
+    const settings = page.locator('.image-view-settings');
+    await settings.getByRole('tab', { name: 'Numbers', exact: true }).click();
+    const field = (label: RegExp) =>
+        settings.locator('.bp6-form-group').filter({
+            has: page.locator('.bp6-label').filter({ hasText: label }),
+        });
+    await field(/^Custom format/)
+        .locator('input[type="checkbox"]')
+        .check({ force: true });
+    for (const format of ['H:M:S', 'D:M:S', 'Degrees']) {
+        await page.evaluate(() => ((window as any).drawnText = []));
+        await field(/^Format\s*\(X\)/)
+            .locator('select')
+            .selectOption({ label: format });
+        await page.evaluate(() => {
+            const set = (window as any).app.activeFrame.regionSet;
+            // A change of the font size draws the text again.
+            set.regions[1].setFontSize(set.regions[1].fontSize + 1);
+        });
+        // The ruler is 10 pixels of 3.6 arcsec long. The short distances along its other two sides
+        // are drawn too.
+        await expect
+            .poll(
+                () =>
+                    page.evaluate(() =>
+                        ((window as any).drawnText as string[]).some((text) =>
+                            /^36\.000\d*"$/.test(text),
+                        ),
+                    ),
+                { message: format },
+            )
+            .toBe(true);
+        for (const text of await page.evaluate(
+            () => (window as any).drawnText as string[],
+        ))
+            expect(text, format).toMatch(/^\d+\.\d+"$/);
+    }
+});
