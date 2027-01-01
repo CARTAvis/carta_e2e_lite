@@ -477,10 +477,21 @@ test.describe('File Browser', () => {
             await selectFile(page, 'damaged.fits');
 
             const list = dialog.getByTestId('unreadable-images');
+            const line = list.getByRole('button', {
+                name: '1 image of the file cannot be opened',
+            });
+            await expect(line).toHaveAttribute('aria-expanded', 'false');
+            await expect(list).not.toContainText('damaged');
+            await line.press('Enter');
+            await expect(line).toHaveAttribute('aria-expanded', 'true');
             await expect(list).toContainText(
-                '1 image of the file cannot be opened:',
+                'The data is incomplete or damaged',
             );
-            await expect(list.locator('li')).toHaveText([/^1: .{10}/]);
+            // The exact reason of the backend
+            await list.getByText('1', { exact: true }).focus();
+            await expect(page.locator('.unreadable-reason')).toHaveText(
+                /.{10}/,
+            );
             await expect(dialog.locator('.file-info select')).toHaveCount(0);
             await dialog.getByRole('tab', { name: 'Header' }).click();
             await expect(list).toBeHidden();
