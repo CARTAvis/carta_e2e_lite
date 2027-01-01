@@ -789,7 +789,7 @@ test.describe('Popout Viewer', () => {
             await expect(
                 dialog.getByTestId('workspace-save-blocker'),
             ).toHaveText(
-                'Cannot save workspace while an image view is popped out. Please dock it first.',
+                'Cannot save workspace while a widget is popped out. Please dock it first.',
             );
             await expect(
                 dialog.getByRole('button', { name: 'Save', exact: true }),
