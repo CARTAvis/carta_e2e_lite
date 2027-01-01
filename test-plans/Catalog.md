@@ -1,6 +1,6 @@
 # Catalog test plan
 
-**Source:** [`tests/Catalog.spec.ts`](../tests/Catalog.spec.ts) · **Cases:** 24
+**Source:** [`tests/Catalog.spec.ts`](../tests/Catalog.spec.ts) · **Cases:** 25
 
 Local catalog table, overlay, plot, coordinate and styling behavior.
 
@@ -11,7 +11,7 @@ Local catalog table, overlay, plot, coordinate and styling behavior.
 - For viewer or profile changes, compare a stable PNG with a reviewed baseline; inspect overlay text and numeric readouts as well.
 - For rejected input or a failed operation, verify no unwanted image is created and the user can recover. Exercise every button relevant to the scenario.
 - Referenced FITS fixtures: `catalog-image.fits`, `catalog-image-shifted.fits`, `catalog-angular-size-image.fits`, `catalog-format-image.fits`.
-- Referenced catalog fixtures: `catalog-sky.vot`, `catalog-pixel.vot`, `catalog-invalid.vot`, `catalog-angular-size.vot`, `catalog-angular-nan.vot`, `catalog-angular-overflow.vot`, `catalog-sky.xml`, `catalog-missing-tabledata.xml`.
+- Referenced catalog fixtures: `catalog-sky.vot`, `catalog-pixel.vot`, `catalog-invalid.vot`, `catalog-angular-size.vot`, `catalog-angular-nan.vot`, `catalog-angular-overflow.vot`, `catalog-sky.xml`, `catalog-missing-tabledata.xml`, `catalog-rows.vot`.
 - The toolbar case compares the viewer against a named PNG baseline. The other cases capture viewer and spatial-profile PNG artifacts in the Playwright output directory as diagnostic captures.
 
 ## Cases
@@ -34,6 +34,7 @@ Local catalog table, overlay, plot, coordinate and styling behavior.
 | [keeps sky sources off a shifted image while pixel sources remain visible](../tests/Catalog.spec.ts)                | Load the WCS-shifted image, plot sky coordinates, then plot pixel coordinates.                                                                                                | No sky source lands within the shifted field; four pixel sources remain visible and the viewer and profiler continue rendering.                                                                                                           |
 | [imports a VOTable with an XML extension and renders its sources](../tests/Catalog.spec.ts)                         | Import the same sky catalog as `.vot` and `.xml`, plot both, and compare the overlay coordinates.                                                                             | The `.xml` file is listed and imported as a catalog, its table rows load, and its four rendered sources match the `.vot` control positions. Capture viewer and profiler PNGs.                                                             |
 | [rejects XML without table data and recovers by loading a valid catalog](../tests/Catalog.spec.ts)                  | Import a well-formed VOTable header with no `TABLEDATA`, dismiss the error, then import a valid `.xml` catalog.                                                               | The invalid file reports an error without adding a catalog; the browser stays usable, and the valid catalog subsequently plots four turquoise sources with viewer and profiler PNG captures.                                              |
+| Histogram and 2D scatter show all rows of a catalog that is longer than the table loads first                       | Load `catalog-rows.vot` (120 rows; row n has a flux of n and a size of 2n). Plot a histogram of Flux, then a 2D scatter of Flux and Size, and export the data of each.        | The counts of the histogram add up to 120. The scatter has the 120 points (n, 2n). The bug plotted the first 50 rows ([#3331](https://github.com/CARTAvis/carta-frontend/issues/3331)).                                                   |
 
 ## Plot hover toolbars
 

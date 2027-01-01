@@ -1818,3 +1818,51 @@ test('A table goes back to the order of the file and filters again after no matc
         .toEqual(alpha);
     await expectCanvasRgb(page, '#catalog-canvas', [0, 163, 150]);
 });
+
+// carta-frontend #3331: the plots were made from the first 50 rows, which the table loads first.
+test('Histogram and 2D scatter show all rows of a catalog that is longer than the table loads first', async ({
+    page,
+}) => {
+    await openImage(page);
+    const catalog = await openCatalog(page, 'catalog-rows.vot', 120);
+    await choose(
+        page,
+        catalog.getByTestId('catalog-rendering-type-dropdown'),
+        'Histogram',
+    );
+    await choose(
+        page,
+        catalog.getByTestId('catalog-rendering-column-x-dropdown'),
+        'Flux',
+    );
+    await plotChart(page, catalog, 'histogram');
+    const histogram = page.getByTestId('catalog-histogram-plot');
+    await histogram.hover();
+    await expect
+        .poll(async () =>
+            (await exportedPlotBins(page, histogram, 'histogram')).reduce(
+                (rows, bin) => rows + bin[1],
+                0,
+            ),
+        )
+        .toBe(120);
+    await new PlaywrightDevPage(page).closeWidget('catalog-plot');
+
+    await choose(
+        page,
+        catalog.getByTestId('catalog-rendering-type-dropdown'),
+        '2D scatter',
+    );
+    await choose(
+        page,
+        catalog.getByTestId('catalog-rendering-column-y-dropdown'),
+        'Size',
+    );
+    await plotChart(page, catalog, 'scatter');
+    const scatter = page.getByTestId('catalog-scatter-plot');
+    await scatter.hover();
+    // Row n has a flux of n and a size of 2n.
+    await expect
+        .poll(() => exportedPlotBins(page, scatter, 'scatter'))
+        .toEqual(Array.from({ length: 120 }, (_, n) => [n, 2 * n]));
+});

@@ -143,6 +143,21 @@ const skyRows = sources.map(([name, x, y, flux, size]) => [
 const skyCatalog = vot('eq_FK5', numeric, skyRows);
 writeFileSync(output('catalog-sky.vot'), skyCatalog);
 writeFileSync(output('catalog-sky.xml'), skyCatalog);
+// More rows than the 50 that the table loads first. Row n has a flux of n and a size of 2n.
+writeFileSync(
+    output('catalog-rows.vot'),
+    vot(
+        'eq_FK5',
+        numeric,
+        Array.from({ length: 120 }, (_, n) => [
+            `Row${n}`,
+            (180 - ((n % 12) - 6) * 0.001).toFixed(6),
+            (-30 + (Math.floor(n / 12) - 5) * 0.001).toFixed(6),
+            n,
+            2 * n,
+        ]),
+    ),
+);
 writeFileSync(
     output('catalog-missing-tabledata.xml'),
     skyCatalog.replace('<TABLEDATA>', '').replace('</TABLEDATA>', ''),
