@@ -5,6 +5,7 @@ import {
     expectSettledScreenshot,
     fixtureBrowserPath,
     PlaywrightDevPage,
+    waitForPaint,
     waitForTiles,
 } from '../utilities';
 
@@ -1947,4 +1948,77 @@ test('A rectangle can be drawn from the top of an annotation', async ({
     expect(after).toHaveLength(2);
     expect(after[0].y).toBeGreaterThan(point.y);
     expect(after[1]).toEqual(second);
+});
+
+// carta-frontend #3328: the arrows were measured on the image coordinates, so they
+// pointed in wrong directions or shrank to a dot.
+test('A compass looks the same when image coordinates are shown', async ({
+    page,
+}) => {
+    const carta = new PlaywrightDevPage(page);
+    await carta.goto();
+    await carta.loadImage('M17_SWex.fits');
+    await waitForTiles(page);
+    await page.evaluate(async () => {
+        const set = (window as any).app.activeFrame.regionSet;
+        await set.addAnnCompassRegion({ x: 88, y: 88 }, 100);
+        set.clearSelection();
+    });
+    // The edges of the drawn compass from its origin, in canvas pixels.
+    const extent = () =>
+        page.evaluate(() => {
+            const app = (window as any).app;
+            const frame = app.activeFrame;
+            const view = frame.requiredFrameView;
+            const box = { left: 0, right: 0, top: 0, bottom: 0 };
+            for (const canvas of document.querySelectorAll<HTMLCanvasElement>(
+                '.region-stage canvas',
+            )) {
+                const { width, height } = canvas;
+                if (!width || !height) continue;
+                const scale = width / canvas.getBoundingClientRect().width;
+                const x0 = ((88 - view.xMin) / (view.xMax - view.xMin)) * width;
+                const y0 =
+                    ((view.yMax - 88) / (view.yMax - view.yMin)) * height;
+                const { data } = canvas
+                    .getContext('2d')!
+                    .getImageData(0, 0, width, height);
+                for (let y = 0; y < height; y++)
+                    for (let x = 0; x < width; x++) {
+                        if (!data[4 * (y * width + x) + 3]) continue;
+                        box.left = Math.max(box.left, (x0 - x) / scale);
+                        box.right = Math.max(box.right, (x - x0) / scale);
+                        box.top = Math.max(box.top, (y0 - y) / scale);
+                        box.bottom = Math.max(box.bottom, (y - y0) / scale);
+                    }
+            }
+            return box;
+        });
+    // North is up and east is left in M17_SWex.fits. Each arrow is 100 pixels long, and its letter is
+    // beyond its head. The other two sides only show half the width of the arrow heads and the letters.
+    const expectCompass = async () => {
+        for (const side of ['left', 'top'] as const) {
+            await expect
+                .poll(async () => (await extent())[side])
+                .toBeGreaterThan(95);
+            expect((await extent())[side]).toBeLessThan(150);
+        }
+        for (const side of ['right', 'bottom'] as const)
+            expect((await extent())[side]).toBeLessThan(25);
+    };
+    await expectCompass();
+    for (const system of ['IMG', 'WCS']) {
+        await page.getByTestId('viewer-div').hover();
+        await page.getByTestId('overlay-coordinate-button').click();
+        await page.getByRole('menuitem', { name: system, exact: true }).click();
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () => (window as any).app.overlaySettings.isImgCoordinates,
+                ),
+            )
+            .toBe(system === 'IMG');
+        await waitForPaint(page);
+        await expectCompass();
+    }
 });
