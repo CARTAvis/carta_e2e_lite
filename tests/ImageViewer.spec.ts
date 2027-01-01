@@ -5,6 +5,7 @@ import {
     PlaywrightDevPage,
     pixel,
     waitForOverlayOpen,
+    waitForTiles,
 } from '../utilities';
 
 const test = base.extend<{
@@ -4185,4 +4186,57 @@ test('Colorbar widths match the rendered ticks and border after reopening', asyn
         body: await canvas.screenshot(),
         contentType: 'image/png',
     });
+});
+
+// carta-frontend #3333: AST wrote past the end of two arrays when it inverted the distortion, so
+// the grid, the numbers and the titles were missing. See test_data/create-sip.mjs.
+test('An image with SIP distortion of order 5 has a grid and axis numbers', async ({
+    page,
+    carta,
+}) => {
+    await page.evaluate(() => {
+        const window_ = window as any;
+        window_.drawnText = [];
+        const draw = CanvasRenderingContext2D.prototype.fillText;
+        CanvasRenderingContext2D.prototype.fillText = function (
+            text: string,
+            ...args: [number, number]
+        ) {
+            if (this.canvas.id === 'overlay-canvas')
+                window_.drawnText.push(text);
+            draw.call(this, text, ...args);
+        };
+    });
+    await carta.loadImage('sip.fits');
+    await waitForTiles(page);
+    // The middle of the image is at 12h, -30 degrees.
+    await expect
+        .poll(() => page.evaluate(() => (window as any).drawnText as string[]))
+        .toEqual(
+            expect.arrayContaining([
+                '12:00:00.0',
+                '-30:00:00',
+                'Right ascension (ICRS)',
+                'Declination (ICRS)',
+            ]),
+        );
+
+    // Away from the border and its ticks, only the grid is drawn on the overlay.
+    const gridPixels = () =>
+        page
+            .locator('#overlay-canvas')
+            .first()
+            .evaluate((canvas: HTMLCanvasElement) => {
+                const { width, height } = canvas;
+                const { data } = canvas
+                    .getContext('2d')!
+                    .getImageData(width / 4, height / 4, width / 2, height / 2);
+                let count = 0;
+                for (let i = 3; i < data.length; i += 4) if (data[i]) count++;
+                return count;
+            });
+    expect(await gridPixels()).toBe(0);
+    await page.getByTestId('viewer-div').hover();
+    await page.getByTestId('grid-button').click();
+    await expect.poll(gridPixels).toBeGreaterThan(1000);
 });
