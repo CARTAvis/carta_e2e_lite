@@ -849,6 +849,72 @@ test.describe('Spectral Axis Conversions', () => {
         ).toBeEnabled();
     });
 
+    test('A rest frequency given as RESTFREQ enables frequency and wavelength conversions', async ({
+        page,
+    }) => {
+        const file = 'conv-vrad-restfreq.fits';
+        const axis = nativeAxes['conv-vrad.fits'];
+        const { coordinate } = await openProfile(page, file);
+        for (const label of [
+            'Radio velocity (km/s)',
+            'Frequency (GHz)',
+            'Vacuum wavelength (mm)',
+        ]) {
+            await coordinate.selectOption(label);
+            await expectCoordinates(
+                page,
+                channels.map((i) =>
+                    coordinateConversions[label](axis.frequency(i), axis.rest),
+                ),
+                1e-9,
+                `${file} as ${label}`,
+            );
+        }
+    });
+
+    test('Moment 0 of a cube with RESTFREQ is integrated over velocity', async ({
+        page,
+    }) => {
+        const file = 'conv-vrad-restfreq.fits';
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto(LayoutName.CubeAnalysis);
+        await carta.loadImage(file);
+        await page.getByTestId('moment-generator-button').click();
+        await expect(panel(page)).toBeVisible();
+        await control(page, 'image-dropdown').selectOption({
+            label: `0: ${file}`,
+        });
+        await control(page, 'region-dropdown').selectOption({ label: 'Image' });
+        await selectMoments(page, ['0']);
+        await control(page, 'generate-button').click();
+        const moment = () =>
+            page.evaluate(() => {
+                const frame = (window as any).app.frames.find((f: any) =>
+                    /moment\.integrated/.test(f.filename),
+                );
+                return frame?.headerUnit;
+            });
+        await expect.poll(moment, { timeout: 30_000 }).toBe('K.km/s');
+        await page.evaluate(() => {
+            const app = (window as any).app;
+            app.updateActiveImageByFrame(
+                app.frames.find((f: any) =>
+                    /moment\.integrated/.test(f.filename),
+                ),
+            );
+        });
+        await carta.closeWidget('spectral-profiler-0-floating-settings');
+        await page.evaluate(() =>
+            (window as any).app.imageViewConfigStore.setMultiPanelEnabled(
+                false,
+            ),
+        );
+        // Pixel (x, y, z) = s[z] (1 + y / 16), in 5 km/s channels.
+        const expected = (1 + 2 + 4 + 8 + 16) * (1 + 8 / 16) * 5;
+        const value = await pixel(page, 8, 8);
+        expect(Math.abs(value / expected - 1)).toBeLessThan(1e-5);
+    });
+
     test('A rest wavelength given as RESTWAV enables velocity conversions', async ({
         page,
     }) => {

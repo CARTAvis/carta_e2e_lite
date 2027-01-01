@@ -138,6 +138,17 @@ cube('conv-vrad.fits', {
     RESTFRQ: CO10,
     SPECSYS: 'LSRK',
 });
+// Same as conv-vrad.fits, but the rest frequency is given as RESTFREQ, as in
+// older images.
+cube('conv-vrad-restfreq.fits', {
+    CTYPE3: 'VRAD',
+    CUNIT3: 'm/s',
+    CRPIX3: 1,
+    CRVAL3: -10000,
+    CDELT3: 5000,
+    RESTFREQ: CO10,
+    SPECSYS: 'LSRK',
+});
 cube('conv-vopt.fits', {
     CTYPE3: 'VOPT',
     CUNIT3: 'm/s',
