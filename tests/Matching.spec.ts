@@ -1630,6 +1630,18 @@ const reflections: {
         convert: ({ x, y }) => ({ x: 14 - x, y }),
         rotation: (deg) => -deg,
     },
+    {
+        title: 'the declination on the X axis',
+        file: 'match-dec-first.fits',
+        convert: ({ x, y }) => ({ x: y, y: x }),
+        rotation: (deg) => 90 - deg,
+    },
+    {
+        title: 'two channels and the declination on the X axis',
+        file: 'match-dec-first-cube.fits',
+        convert: ({ x, y }) => ({ x: y, y: x }),
+        rotation: (deg) => 90 - deg,
+    },
 ];
 for (const { title, file, convert, rotation } of reflections)
     test(`An image with ${title} is drawn at its sky positions when matched`, async ({
@@ -1745,12 +1757,14 @@ for (const { title, file, convert, rotation } of reflections)
             frame.clearVectorOverlay();
             frame.clearContours();
         });
+        await activateRow(page, 1);
         await loadSkyCatalog(page);
-        await activateRow(page, 0);
-        await expectCatalogMarkers(
-            page,
-            catalogSources.map((source) => sinPixel(source, cubeGrid)),
+        const positions = catalogSources.map((source) =>
+            sinPixel(source, cubeGrid),
         );
+        await expectCatalogMarkers(page, positions);
+        await activateRow(page, 0);
+        await expectCatalogMarkers(page, positions);
 
         // Without the matching, the image keeps the region on the same sky.
         await toggleSpatialMatch(page, 1, false);
@@ -1767,10 +1781,113 @@ for (const { title, file, convert, rotation } of reflections)
         expect(angleDiff(region.rotation, rotation(30))).toBeLessThan(0.01);
     });
 
+// Directions on the screen, in degrees clockwise from up. The position angle of
+// the beam is 30 deg from the north to the east.
+for (const { title, file, own } of [
+    {
+        title: 'the east on the right',
+        file: 'match-beam-mirrored.fits',
+        own: { north: 0, east: 90, beam: 30 },
+    },
+    {
+        title: 'the declination on the X axis',
+        file: 'match-beam-dec-first.fits',
+        own: { north: 90, east: 180, beam: 120 },
+    },
+])
+    test(`The compass and the beam follow the sky on an image with ${title}`, async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('match-beam.fits');
+        await carta.loadImage(file, true);
+        const expectDirections = async (
+            row: number,
+            want: { north: number; east: number; beam: number },
+        ) => {
+            await activateRow(page, row);
+            const got = () =>
+                page.evaluate(() => {
+                    const find = (type: string) =>
+                        (window as any).Konva.stages
+                            .filter(
+                                (stage: any) => stage.container().isConnected,
+                            )
+                            .flatMap((stage: any) => stage.find(type));
+                    const label = (text: string) =>
+                        find('Text').find((node: any) => node.text() === text);
+                    const north = label('N');
+                    const east = label('E');
+                    // The arrows of the compass start at the same point.
+                    const arrow = north?.getParent().findOne('Arrow');
+                    const [x, y] = arrow?.points() ?? [];
+                    const angle = (node: any) =>
+                        (Math.atan2(node.x() - x, y - node.y()) * 180) /
+                        Math.PI;
+                    return north && east
+                        ? { north: angle(north), east: angle(east) }
+                        : null;
+                });
+            for (const key of ['north', 'east'] as const)
+                await expect
+                    .poll(
+                        async () => {
+                            const angle = (await got())?.[key] ?? NaN;
+                            return Math.abs(wrap(angle - want[key])) < 0.5;
+                        },
+                        { message: `${key} on row ${row}` },
+                    )
+                    .toBe(true);
+            await expect
+                .poll(
+                    async () => {
+                        const ink = await blob(
+                            page,
+                            '.beam-profile-stage canvas',
+                            { x: 7, y: 7 },
+                            5000,
+                        );
+                        return angleDiff(ink.angle, want.beam);
+                    },
+                    { message: `beam on row ${row}` },
+                )
+                // The outline of the small ellipse has pixel steps.
+                .toBeLessThan(3);
+        };
+        const addCompass = (row: number) =>
+            page.evaluate(
+                (row) =>
+                    (window as any).app.frames[
+                        row
+                    ].regionSet.addAnnCompassRegion({ x: 7, y: 7 }, 100),
+                row,
+            );
+        const onReference = { north: 0, east: -90, beam: -30 };
+
+        await addCompass(1);
+        await expectDirections(1, own);
+        await toggleSpatialMatch(page, 1, true);
+        // The matched images show the regions of the reference.
+        await page.evaluate(() => {
+            const { regionSet } = (window as any).app.frames[0];
+            for (const region of regionSet.regions.slice(1))
+                regionSet.deleteRegion(region);
+        });
+        await addCompass(0);
+        await expectDirections(0, onReference);
+        await expectDirections(1, onReference);
+    });
+
 // One pixel of each image is this many pixels of match-pola.fits.
 for (const { title, file, pixelSize } of [
     { title: 'mirrored', file: 'match-mirrored.fits', pixelSize: 1 },
     { title: 'rotated', file: 'match-rotated.fits', pixelSize: 0.8 },
+    {
+        title: 'declination-first',
+        file: 'match-dec-first.fits',
+        pixelSize: 1,
+    },
 ])
     test(`The arrow keys move a region in their direction on a matched ${title} image`, async ({
         page,
