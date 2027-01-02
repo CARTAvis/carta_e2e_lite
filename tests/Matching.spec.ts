@@ -1883,6 +1883,11 @@ for (const { title, file, own } of [
 for (const { title, file, pixelSize } of [
     { title: 'mirrored', file: 'match-mirrored.fits', pixelSize: 1 },
     { title: 'rotated', file: 'match-rotated.fits', pixelSize: 0.8 },
+    {
+        title: 'declination-first',
+        file: 'match-dec-first.fits',
+        pixelSize: 1,
+    },
 ])
     test(`The arrow keys move a region in their direction on a matched ${title} image`, async ({
         page,
