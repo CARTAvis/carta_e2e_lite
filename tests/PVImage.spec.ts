@@ -1943,6 +1943,56 @@ test.describe('PV generator inputs', () => {
         await expect(raster).toBeHidden();
     });
 
+    test('A reused PV preview belongs to the second cube', async ({ page }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.loadImage('cube.fits');
+        await carta.loadImage('matching-cube.fits', true);
+        await page.evaluate(async () => {
+            for (const frame of (window as any).app.frames)
+                await frame.regionSet.addRegionAsync(1, [
+                    { x: 4, y: 8 },
+                    { x: 12, y: 8 },
+                ]);
+        });
+        await carta.selectMenuItem('Widgets', 'PV Generator');
+        const preview = previewWidget(page);
+        const frames = await getFrames(page);
+        for (const [index, file] of [
+            'cube.fits',
+            'matching-cube.fits',
+        ].entries()) {
+            await imageDropdown(page).selectOption({
+                label: `${index}: ${file}`,
+            });
+            await pvCutDropdown(page).selectOption({
+                label: `Region ${index + 1}`,
+            });
+            await previewButton(page).press('Enter');
+            await expect(
+                preview.locator('.region-stage canvas').first(),
+            ).toBeVisible();
+            await expect
+                .poll(() =>
+                    page.evaluate(() => {
+                        const frame = (window as any).app.previewFrames.get(0);
+                        return [
+                            frame?.frameInfo.previewSourceFileId,
+                            frame?.previewPVRasterData[4],
+                        ];
+                    }),
+                )
+                // At y = 8 the first channel is 1 + 8/16, doubled in the second cube.
+                .toEqual([frames[index].id, 1.5 * (index + 1)]);
+        }
+        await page.evaluate(() => {
+            const app = (window as any).app;
+            return app.closeFile(app.frames[0], false);
+        });
+        await expect(
+            preview.locator('.region-stage canvas').first(),
+        ).toBeVisible();
+    });
+
     test('Generation is off for an image without channels', async ({
         page,
     }) => {
