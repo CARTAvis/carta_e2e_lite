@@ -1767,6 +1767,69 @@ for (const { title, file, convert, rotation } of reflections)
         expect(angleDiff(region.rotation, rotation(30))).toBeLessThan(0.01);
     });
 
+// One pixel of each image is this many pixels of match-pola.fits.
+for (const { title, file, pixelSize } of [
+    { title: 'mirrored', file: 'match-mirrored.fits', pixelSize: 1 },
+    { title: 'rotated', file: 'match-rotated.fits', pixelSize: 0.8 },
+])
+    test(`The arrow keys move a region in their direction on a matched ${title} image`, async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('match-pola.fits');
+        await carta.loadImage(file, true);
+        await toggleSpatialMatch(page, 1, true);
+        const modifier = await page.evaluate(async () => {
+            const app = (window as any).app;
+            const { regionSet } = app.frames[0];
+            regionSet.selectSingleRegion(
+                await regionSet.addRegionAsync(3, [
+                    { x: 7, y: 7 },
+                    { x: 4, y: 2 },
+                ]),
+            );
+            return app.modifierString.replace(/[\s+]/g, '');
+        });
+        const fine =
+            { alt: 'Alt', ctrl: 'Control', cmd: 'Meta', shift: 'Shift' }[
+                modifier as string
+            ] ?? 'Alt';
+        // The matched image is drawn in the directions of the reference, so
+        // the steps in pixels of the reference are the steps on the screen.
+        const center = () =>
+            page.evaluate(() => {
+                const { x, y } = (
+                    window as any
+                ).app.frames[0].regionSet.regions.at(-1).center;
+                return [x, y];
+            });
+        const step = async (key: string) => {
+            const before = await center();
+            await page.keyboard.press(key);
+            await expect.poll(center).not.toEqual(before);
+            const after = await center();
+            return [after[0] - before[0], after[1] - before[1]];
+        };
+        const expectStep = (got: number[], want: number[]) =>
+            want.forEach((value, i) => expect(got[i]).toBeCloseTo(value, 3));
+
+        await activateRow(page, 0);
+        await page.mouse.move(0, 0);
+        const right = await step('ArrowRight');
+        const up = await step('ArrowUp');
+        expect(right[0]).toBeGreaterThan(0);
+        expect(up[1]).toBeGreaterThan(0);
+
+        await activateRow(page, 1);
+        await page.mouse.move(0, 0);
+        expectStep(await step('ArrowRight'), right);
+        expectStep(await step('ArrowUp'), up);
+        // With the modifier key a step is one pixel of the active image.
+        expectStep(await step(`${fine}+ArrowRight`), [pixelSize, 0]);
+        expectStep(await step(`${fine}+ArrowUp`), [0, pixelSize]);
+    });
+
 test('A frozen cursor samples the matched image before moving again', async ({
     page,
 }) => {
