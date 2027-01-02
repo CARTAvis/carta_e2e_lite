@@ -1943,6 +1943,98 @@ test.describe('PV generator inputs', () => {
         await expect(raster).toBeHidden();
     });
 
+    test('Closing a cube with a PV preview keeps another image active', async ({
+        page,
+    }) => {
+        await openWithRegion(
+            page,
+            'matching-cube.fits',
+            1,
+            [
+                { x: 4, y: 8 },
+                { x: 12, y: 8 },
+            ],
+            true,
+        );
+        await previewButton(page).click();
+        const raster = previewWidget(page)
+            .locator('.region-stage canvas')
+            .first();
+        await expect(raster).toBeVisible();
+        await new PlaywrightDevPage(page).loadImage('cube.fits', true);
+        const images = () =>
+            page.evaluate(() => {
+                const app = (window as any).app;
+                return {
+                    active: app.activeFrame?.filename,
+                    previews: app.previewFrames.size,
+                };
+            });
+        await expect.poll(images).toEqual({ active: 'cube.fits', previews: 1 });
+
+        await page.getByTestId('layer-list-0-header-title').click();
+        await page
+            .getByTestId('layer-list-0-content')
+            .getByTestId('image-list-1-image-name')
+            .click({ button: 'right' });
+        await page.getByRole('menuitem', { name: 'Close image' }).click();
+        await expect.poll(images).toEqual({ active: 'cube.fits', previews: 0 });
+        await expect(raster).toBeHidden();
+    });
+
+    test('A PV preview does not open after its cube is closed', async ({
+        page,
+        baseURL,
+    }) => {
+        // ICD events PV_RESPONSE and CLOSE_PV_PREVIEW.
+        const response = 76,
+            closePreview = 87;
+        let closedPreviews = 0;
+        let release: (() => void) | undefined;
+        await page.routeWebSocket(
+            new RegExp(`localhost:${new URL(baseURL!).port}/`),
+            (ws) => {
+                const server = ws.connectToServer();
+                const eventOf = (bytes: Buffer) =>
+                    bytes.length >= 8 ? bytes.readUInt16LE(0) : 0;
+                ws.onMessage((message) => {
+                    if (eventOf(Buffer.from(message)) === closePreview)
+                        closedPreviews++;
+                    server.send(message);
+                });
+                server.onMessage((message) => {
+                    // Hold the first real response.
+                    if (!release && eventOf(Buffer.from(message)) === response)
+                        release = () => ws.send(message);
+                    else ws.send(message);
+                });
+            },
+        );
+        await new PlaywrightDevPage(page).goto();
+        const line = [
+            { x: 4, y: 8 },
+            { x: 12, y: 8 },
+        ];
+        await openWithRegion(page, 'cube.fits', 1, line);
+        await previewButton(page).click();
+        await expect.poll(() => !!release).toBe(true);
+        await page.evaluate(() => {
+            const app = (window as any).app;
+            return app.closeFile(app.frames[0], false);
+        });
+        release!();
+        await expect
+            .poll(() => page.evaluate(() => (window as any).app.isFileLoading))
+            .toBe(false);
+        expect(
+            await page.evaluate(() => (window as any).app.previewFrames.size),
+        ).toBe(0);
+        await expect(previewWidget(page)).toHaveCount(0);
+        // The backend still had the preview.
+        await expect.poll(() => closedPreviews).toBe(1);
+        await expect(page.locator('.bp6-toast')).toHaveCount(0);
+    });
+
     test('A reused PV preview belongs to the second cube', async ({ page }) => {
         const carta = new PlaywrightDevPage(page);
         await carta.loadImage('cube.fits');
