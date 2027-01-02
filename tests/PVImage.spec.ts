@@ -1738,9 +1738,10 @@ test.describe('PV generator inputs', () => {
         image: string,
         type: number,
         points: Point[],
+        isAppended = false,
     ) => {
         const carta = new PlaywrightDevPage(page);
-        await carta.loadImage(image);
+        await carta.loadImage(image, isAppended);
         await page.evaluate(
             async ({ type, points }) => {
                 await (
@@ -1892,6 +1893,198 @@ test.describe('PV generator inputs', () => {
             }
         }
     });
+    test('Closing an image closes its own PV preview only', async ({
+        page,
+    }) => {
+        await openWithRegion(
+            page,
+            'matching-cube.fits',
+            1,
+            [
+                { x: 4, y: 8 },
+                { x: 12, y: 8 },
+            ],
+            true,
+        );
+        // The image of beforeEach and the first preview both have the ID 0.
+        await previewButton(page).click();
+        const preview = previewWidget(page);
+        const raster = preview.locator('.region-stage canvas').first();
+        await expect(raster).toBeVisible();
+        const images = () =>
+            page.evaluate(() => {
+                const app = (window as any).app;
+                return [
+                    app.frames.map((frame: any) => frame.filename),
+                    app.previewFrames.size,
+                ];
+            });
+        await expect
+            .poll(images)
+            .toEqual([
+                ['HD163296_13CO_2-1_subimage.fits', 'matching-cube.fits'],
+                1,
+            ]);
+
+        const close = async (row: number) => {
+            await page.getByTestId('layer-list-0-header-title').click();
+            await page
+                .getByTestId('layer-list-0-content')
+                .getByTestId(`image-list-${row}-image-name`)
+                .click({ button: 'right' });
+            await page.getByRole('menuitem', { name: 'Close image' }).click();
+        };
+        await close(0);
+        await expect.poll(images).toEqual([['matching-cube.fits'], 1]);
+        await expect(raster).toBeVisible();
+
+        await close(0);
+        await expect.poll(images).toEqual([[], 0]);
+        await expect(raster).toBeHidden();
+    });
+
+    test('Closing a cube with a PV preview keeps another image active', async ({
+        page,
+    }) => {
+        await openWithRegion(
+            page,
+            'matching-cube.fits',
+            1,
+            [
+                { x: 4, y: 8 },
+                { x: 12, y: 8 },
+            ],
+            true,
+        );
+        await previewButton(page).click();
+        const raster = previewWidget(page)
+            .locator('.region-stage canvas')
+            .first();
+        await expect(raster).toBeVisible();
+        await new PlaywrightDevPage(page).loadImage('cube.fits', true);
+        const images = () =>
+            page.evaluate(() => {
+                const app = (window as any).app;
+                return {
+                    active: app.activeFrame?.filename,
+                    previews: app.previewFrames.size,
+                };
+            });
+        await expect.poll(images).toEqual({ active: 'cube.fits', previews: 1 });
+
+        await page.getByTestId('layer-list-0-header-title').click();
+        await page
+            .getByTestId('layer-list-0-content')
+            .getByTestId('image-list-1-image-name')
+            .click({ button: 'right' });
+        await page.getByRole('menuitem', { name: 'Close image' }).click();
+        await expect.poll(images).toEqual({ active: 'cube.fits', previews: 0 });
+        await expect(raster).toBeHidden();
+    });
+
+    test('A PV preview does not open after its cube is closed', async ({
+        page,
+        baseURL,
+    }) => {
+        // ICD events PV_RESPONSE and CLOSE_PV_PREVIEW.
+        const response = 76,
+            closePreview = 87;
+        let closedPreviews = 0;
+        let release: (() => void) | undefined;
+        await page.routeWebSocket(
+            new RegExp(`localhost:${new URL(baseURL!).port}/`),
+            (ws) => {
+                const server = ws.connectToServer();
+                const eventOf = (bytes: Buffer) =>
+                    bytes.length >= 8 ? bytes.readUInt16LE(0) : 0;
+                ws.onMessage((message) => {
+                    if (eventOf(Buffer.from(message)) === closePreview)
+                        closedPreviews++;
+                    server.send(message);
+                });
+                server.onMessage((message) => {
+                    // Hold the first real response.
+                    if (!release && eventOf(Buffer.from(message)) === response)
+                        release = () => ws.send(message);
+                    else ws.send(message);
+                });
+            },
+        );
+        await new PlaywrightDevPage(page).goto();
+        const line = [
+            { x: 4, y: 8 },
+            { x: 12, y: 8 },
+        ];
+        await openWithRegion(page, 'cube.fits', 1, line);
+        await previewButton(page).click();
+        await expect.poll(() => !!release).toBe(true);
+        await page.evaluate(() => {
+            const app = (window as any).app;
+            return app.closeFile(app.frames[0], false);
+        });
+        release!();
+        await expect
+            .poll(() => page.evaluate(() => (window as any).app.isFileLoading))
+            .toBe(false);
+        expect(
+            await page.evaluate(() => (window as any).app.previewFrames.size),
+        ).toBe(0);
+        await expect(previewWidget(page)).toHaveCount(0);
+        // The backend still had the preview.
+        await expect.poll(() => closedPreviews).toBe(1);
+        await expect(page.locator('.bp6-toast')).toHaveCount(0);
+    });
+
+    test('A reused PV preview belongs to the second cube', async ({ page }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.loadImage('cube.fits');
+        await carta.loadImage('matching-cube.fits', true);
+        await page.evaluate(async () => {
+            for (const frame of (window as any).app.frames)
+                await frame.regionSet.addRegionAsync(1, [
+                    { x: 4, y: 8 },
+                    { x: 12, y: 8 },
+                ]);
+        });
+        await carta.selectMenuItem('Widgets', 'PV Generator');
+        const preview = previewWidget(page);
+        const frames = await getFrames(page);
+        for (const [index, file] of [
+            'cube.fits',
+            'matching-cube.fits',
+        ].entries()) {
+            await imageDropdown(page).selectOption({
+                label: `${index}: ${file}`,
+            });
+            await pvCutDropdown(page).selectOption({
+                label: `Region ${index + 1}`,
+            });
+            await previewButton(page).press('Enter');
+            await expect(
+                preview.locator('.region-stage canvas').first(),
+            ).toBeVisible();
+            await expect
+                .poll(() =>
+                    page.evaluate(() => {
+                        const frame = (window as any).app.previewFrames.get(0);
+                        return [
+                            frame?.frameInfo.previewSourceFileId,
+                            frame?.previewPVRasterData[4],
+                        ];
+                    }),
+                )
+                // At y = 8 the first channel is 1 + 8/16, doubled in the second cube.
+                .toEqual([frames[index].id, 1.5 * (index + 1)]);
+        }
+        await page.evaluate(() => {
+            const app = (window as any).app;
+            return app.closeFile(app.frames[0], false);
+        });
+        await expect(
+            preview.locator('.region-stage canvas').first(),
+        ).toBeVisible();
+    });
+
     test('Generation is off for an image without channels', async ({
         page,
     }) => {
