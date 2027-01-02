@@ -167,6 +167,14 @@ write(
     [16, 16, 2],
     (x, y) => 10 + 6 * y - 3 * x,
 );
+// The same three grids with a beam of 6 x 2 pixels and a position angle of 30 deg.
+const beam = { BMAJ: 0.006, BMIN: 0.002, BPA: 30, BUNIT: 'Jy/beam' };
+for (const [name, grid] of [
+    ['match-beam.fits', sinGrid],
+    ['match-beam-mirrored.fits', { ...sinGrid, CDELT1: 0.001 }],
+    ['match-beam-dec-first.fits', declinationFirst],
+])
+    write(name, { ...grid, ...beam }, [16, 16], (x) => x);
 write(
     'match-poli.fits',
     { ...sinGrid, BUNIT: 'K' },
