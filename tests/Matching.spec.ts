@@ -392,6 +392,48 @@ async function hover(page: Page, p: Point) {
     });
 }
 
+// --------------------------------------------------------------- catalogs
+
+// catalog-sky.vot: four of five sources fall on the 16 x 16 images.
+const catalogSources: Sky[] = [
+    { lon: 180.004, lat: -30.003 },
+    { lon: 179.999, lat: -30 },
+    { lon: 179.995, lat: -29.996 },
+    { lon: 180.002, lat: -29.994 },
+];
+
+// Loads catalog-sky.vot on the active image and plots it.
+async function loadSkyCatalog(page: Page) {
+    const carta = new PlaywrightDevPage(page);
+    await carta.selectMenuItem('File', 'Import Catalog');
+    await pickFile(
+        page,
+        'catalog-sky.vot',
+        `${fixtureBrowserPath}/catalogs`,
+        'catalogFileList',
+        'Load catalog',
+    );
+    const widget = page
+        .locator('.catalog-overlay')
+        .filter({ has: page.getByTestId('catalog-file-dropdown') });
+    await widget.getByTestId('catalog-plot-button').click();
+    await carta.closeWidget('catalog-overlay');
+}
+
+// Marker rings are centered on the reference-image position.
+async function expectCatalogMarkers(page: Page, onReference: Point[]) {
+    for (const [i, p] of onReference.entries())
+        await expect
+            .poll(
+                async () => {
+                    const b = await blob(page, '#catalog-canvas', p, 30);
+                    return b.n > 20 && Math.hypot(b.dx, b.dy) < 1.5;
+                },
+                { message: `marker ${i}` },
+            )
+            .toBe(true);
+}
+
 // ---------------------------------------------------------------- vectors
 
 type Tile = { mip: number; w: number; h: number; d: number[] };
@@ -744,30 +786,8 @@ test.describe('Spatial Matching', () => {
         );
         await activateRow(page, 0);
 
-        // catalog-sky.vot: four of five sources fall on the 16 x 16 images.
-        const sources: Sky[] = [
-            { lon: 180.004, lat: -30.003 },
-            { lon: 179.999, lat: -30 },
-            { lon: 179.995, lat: -29.996 },
-            { lon: 180.002, lat: -29.994 },
-        ];
-        const onReference = sources.map((s) => sinPixel(s, cubeGrid));
-        const onRotated = sources.map((s) => sinPixel(s, rotatedGrid));
-        const loadCatalog = async () => {
-            await carta.selectMenuItem('File', 'Import Catalog');
-            await pickFile(
-                page,
-                'catalog-sky.vot',
-                catalogs,
-                'catalogFileList',
-                'Load catalog',
-            );
-            const widget = page
-                .locator('.catalog-overlay')
-                .filter({ has: page.getByTestId('catalog-file-dropdown') });
-            await widget.getByTestId('catalog-plot-button').click();
-            await carta.closeWidget('catalog-overlay');
-        };
+        const onReference = catalogSources.map((s) => sinPixel(s, cubeGrid));
+        const onRotated = catalogSources.map((s) => sinPixel(s, rotatedGrid));
         const glPoints = () =>
             page.evaluate(() => {
                 const store = (window as any).app.catalogStore;
@@ -791,27 +811,10 @@ test.describe('Spatial Matching', () => {
                 );
             }
         };
-        // Marker rings are centered on the reference-image position.
-        const expectMarkers = async () => {
-            for (const [i, p] of onReference.entries())
-                await expect
-                    .poll(
-                        async () => {
-                            const b = await blob(
-                                page,
-                                '#catalog-canvas',
-                                p,
-                                30,
-                            );
-                            return b.n > 20 && Math.hypot(b.dx, b.dy) < 1.5;
-                        },
-                        { message: `marker ${i}` },
-                    )
-                    .toBe(true);
-        };
+        const expectMarkers = () => expectCatalogMarkers(page, onReference);
 
         // 1. Catalog loaded on the reference, viewed on the matched image.
-        await loadCatalog();
+        await loadSkyCatalog(page);
         await expectPoints(onReference);
         await expectMarkers();
         await activateRow(page, 1);
@@ -834,7 +837,7 @@ test.describe('Spatial Matching', () => {
         });
         await expect.poll(() => totalInk(page, '#catalog-canvas')).toBe(0);
         await activateRow(page, 1);
-        await loadCatalog();
+        await loadSkyCatalog(page);
         await expectPoints(onRotated);
         await activateRow(page, 0);
         await expectMarkers();
@@ -1611,6 +1614,158 @@ async function openTwoScales(page: Page) {
     await carta.loadImage('contour-dashes-matched.fits', true);
     await activateRow(page, 0);
 }
+
+// Images with the same sky and values as match-pola.fits in another pixel order.
+// The two conversions between the pixels of the image and of match-pola.fits are
+// the same, and so are the two for the rotation of a region.
+const reflections: {
+    title: string;
+    file: string;
+    convert: (p: Point) => Point;
+    rotation: (deg: number) => number;
+}[] = [
+    {
+        title: 'the east on the right',
+        file: 'match-mirrored.fits',
+        convert: ({ x, y }) => ({ x: 14 - x, y }),
+        rotation: (deg) => -deg,
+    },
+];
+for (const { title, file, convert, rotation } of reflections)
+    test(`An image with ${title} is drawn at its sky positions when matched`, async ({
+        page,
+    }) => {
+        test.setTimeout(90_000);
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('match-pola.fits');
+        await carta.loadImage(file, true);
+        await page.evaluate(() =>
+            (window as any).app.frames.forEach((frame: any) =>
+                frame.renderConfig.setCustomScale(-40, 110),
+            ),
+        );
+        await toggleSpatialMatch(page, 1, true);
+
+        // The raster shows the values of the reference.
+        const samples = [2, 7, 12].flatMap((x) =>
+            [1, 6, 13].map((y) => ({ x, y })),
+        );
+        const colors = async () => {
+            const result: number[][] = [];
+            for (const { x, y } of samples)
+                result.push(await renderedPixelRgb(page, x, y));
+            return result;
+        };
+        await activateRow(page, 0);
+        await expect.poll(async () => (await colors())[0][3]).toBe(255);
+        const expected = await colors();
+        expect(new Set(expected.map(String)).size).toBe(samples.length);
+        await activateRow(page, 1);
+        await expect.poll(colors).toEqual(expected);
+
+        // The cursor is at the same sky position in both images.
+        const at = await hover(page, { x: 10, y: 4 });
+        await expect
+            .poll(() =>
+                page.evaluate((p) => {
+                    const q = (window as any).app.frames[1].cursorInfo
+                        ?.posImageSpace;
+                    return q ? Math.hypot(q.x - p.x, q.y - p.y) : Infinity;
+                }, convert(at)),
+            )
+            .toBeLessThan(0.01);
+
+        // Contour of 40: the line 6x - 3y = 30, which goes up by 2 pixels for
+        // each pixel to the right.
+        await page.evaluate(() => {
+            const frame = (window as any).app.frames[1];
+            frame.contourConfig.setContourConfiguration([40], 0, 1);
+            frame.contourConfig.setEnabled(true);
+            frame.applyContours();
+        });
+        for (const p of [
+            { x: 7, y: 4 },
+            { x: 10, y: 10 },
+        ])
+            await expect
+                .poll(
+                    async () => {
+                        const line = await blob(page, '#contour-canvas', p, 20);
+                        return (
+                            line.n > 20 &&
+                            Math.hypot(line.dx, line.dy) < 3 &&
+                            angleDiff(line.angle, Math.atan2(1, 2) / rad) < 3
+                        );
+                    },
+                    { message: `contour at ${p.x},${p.y}` },
+                )
+                .toBe(true);
+
+        // Vectors of the matched image, at the means of its 4 x 4 blocks.
+        await applyVectors(page, { angle: 'Current image', intensity: 'None' });
+        const length = 60 * (await pixelRatio(page));
+        const expectVectors = async () => {
+            for (const b of blocks) {
+                const p = convert(b);
+                if (p.x < 1 || p.x > 14 || p.y < 1 || p.y > 14) continue;
+                await expectVector(
+                    page,
+                    p,
+                    screenAngle(sinWorld(p, cubeGrid), pola(p), cubeGrid),
+                    length,
+                    `vector ${p.x},${p.y}`,
+                );
+            }
+        };
+        await expectVectors();
+        await activateRow(page, 0);
+        await expectVectors();
+        await activateRow(page, 1);
+
+        // A region of the reference, drawn with the matched image active.
+        await page.evaluate(() =>
+            (window as any).app.frames[0].regionSet.addRegionAsync(
+                3,
+                [
+                    { x: 4, y: 9 },
+                    { x: 5, y: 2 },
+                ],
+                30,
+            ),
+        );
+        await settle(page);
+        await expect(page.getByTestId('viewer-div')).toHaveScreenshot(
+            file.replace('.fits', '-matched.png'),
+        );
+
+        // The vectors would cover the markers of the catalog.
+        await page.evaluate(() => {
+            const frame = (window as any).app.frames[1];
+            frame.clearVectorOverlay();
+            frame.clearContours();
+        });
+        await loadSkyCatalog(page);
+        await activateRow(page, 0);
+        await expectCatalogMarkers(
+            page,
+            catalogSources.map((source) => sinPixel(source, cubeGrid)),
+        );
+
+        // Without the matching, the image keeps the region on the same sky.
+        await toggleSpatialMatch(page, 1, false);
+        const region = await page.evaluate(() => {
+            const regions = (window as any).app.frames[1].regionSet.regions;
+            const { center, size, rotation } = regions.at(-1);
+            return { center: { ...center }, size: { ...size }, rotation };
+        });
+        const center = convert({ x: 4, y: 9 });
+        expect(region.center.x).toBeCloseTo(center.x, 3);
+        expect(region.center.y).toBeCloseTo(center.y, 3);
+        expect(region.size.x).toBeCloseTo(5, 3);
+        expect(region.size.y).toBeCloseTo(2, 3);
+        expect(angleDiff(region.rotation, rotation(30))).toBeLessThan(0.01);
+    });
 
 test('A frozen cursor samples the matched image before moving again', async ({
     page,
