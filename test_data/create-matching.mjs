@@ -134,6 +134,14 @@ write(
     [16, 16],
     (x, y) => 10 + 6 * x - 3 * y,
 );
+// The same sky as match-pola.fits with the east on the right: pixel (x, y)
+// shows what pixel (14 - x, y) of match-pola.fits shows.
+write(
+    'match-mirrored.fits',
+    { ...sinGrid, CDELT1: 0.001, BUNIT: 'deg' },
+    [16, 16],
+    (x, y) => 10 + 6 * (14 - x) - 3 * y,
+);
 write(
     'match-poli.fits',
     { ...sinGrid, BUNIT: 'K' },
