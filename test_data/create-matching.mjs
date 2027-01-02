@@ -142,6 +142,31 @@ write(
     [16, 16],
     (x, y) => 10 + 6 * (14 - x) - 3 * y,
 );
+// The same sky as match-pola.fits with the declination on the X axis: pixel
+// (x, y) shows what pixel (y, x) of match-pola.fits shows. The cube has the same
+// values in both channels.
+const declinationFirst = {
+    ...sinGrid,
+    CTYPE1: sinGrid.CTYPE2,
+    CTYPE2: sinGrid.CTYPE1,
+    CRVAL1: sinGrid.CRVAL2,
+    CRVAL2: sinGrid.CRVAL1,
+    CDELT1: sinGrid.CDELT2,
+    CDELT2: sinGrid.CDELT1,
+    BUNIT: 'deg',
+};
+write(
+    'match-dec-first.fits',
+    declinationFirst,
+    [16, 16],
+    (x, y) => 10 + 6 * y - 3 * x,
+);
+write(
+    'match-dec-first-cube.fits',
+    { ...declinationFirst, ...spectral, ...velocity },
+    [16, 16, 2],
+    (x, y) => 10 + 6 * y - 3 * x,
+);
 write(
     'match-poli.fits',
     { ...sinGrid, BUNIT: 'K' },

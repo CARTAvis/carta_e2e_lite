@@ -1623,15 +1623,34 @@ const reflections: {
     file: string;
     convert: (p: Point) => Point;
     rotation: (deg: number) => number;
+    // The row of the image that the catalog is loaded on. CARTA puts a catalog
+    // at wrong pixels of an image with the declination on the X axis, also
+    // without matching.
+    catalogRow: number;
 }[] = [
     {
         title: 'the east on the right',
         file: 'match-mirrored.fits',
         convert: ({ x, y }) => ({ x: 14 - x, y }),
         rotation: (deg) => -deg,
+        catalogRow: 1,
+    },
+    {
+        title: 'the declination on the X axis',
+        file: 'match-dec-first.fits',
+        convert: ({ x, y }) => ({ x: y, y: x }),
+        rotation: (deg) => 90 - deg,
+        catalogRow: 0,
+    },
+    {
+        title: 'two channels and the declination on the X axis',
+        file: 'match-dec-first-cube.fits',
+        convert: ({ x, y }) => ({ x: y, y: x }),
+        rotation: (deg) => 90 - deg,
+        catalogRow: 0,
     },
 ];
-for (const { title, file, convert, rotation } of reflections)
+for (const { title, file, convert, rotation, catalogRow } of reflections)
     test(`An image with ${title} is drawn at its sky positions when matched`, async ({
         page,
     }) => {
@@ -1745,8 +1764,9 @@ for (const { title, file, convert, rotation } of reflections)
             frame.clearVectorOverlay();
             frame.clearContours();
         });
+        await activateRow(page, catalogRow);
         await loadSkyCatalog(page);
-        await activateRow(page, 0);
+        await activateRow(page, 1 - catalogRow);
         await expectCatalogMarkers(
             page,
             catalogSources.map((source) => sinPixel(source, cubeGrid)),
