@@ -849,6 +849,25 @@ test.describe('Spectral Axis Conversions', () => {
         ).toBeEnabled();
     });
 
+    test('A PV image without a rest frequency opens in frequency', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('pv-no-rest.fits');
+        await pixel(page, 8, 0);
+        const axis = await page.evaluate(() => {
+            const frame = (window as any).app.activeFrame;
+            return {
+                coordinate: frame.spectralCoordinate,
+                frequency: frame.getCursorInfo({ x: 8, y: 0 }).posWCS?.y,
+            };
+        });
+        expect(axis.coordinate).toBe('Frequency (GHz)');
+        // CRPIX2 = 1. At row zero the coordinate is CRVAL2 in GHz.
+        expect(axis.frequency).toBeCloseTo(230.5120801231, 8);
+    });
+
     test('A rest frequency that the user enters makes its conversions available', async ({
         page,
     }) => {

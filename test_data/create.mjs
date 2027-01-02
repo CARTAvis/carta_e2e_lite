@@ -139,7 +139,7 @@ function write(
 }
 // FITS position-velocity image: 16 offsets by 24 channels, modelled on carta_pv.fits.
 // A PV image supports a rest frame; its beam keywords give it no beam overlay.
-function writePv(name) {
+function writePv(name, hasRestFrequency = true) {
     const [offsets, channels] = [16, 24];
     const values = {
         SIMPLE: true,
@@ -166,7 +166,7 @@ function writePv(name) {
         CRVAL3: 1,
         CDELT3: 1,
         CRPIX3: 1,
-        RESTFRQ: 2.30538e11,
+        ...(hasRestFrequency ? { RESTFRQ: 2.30538e11 } : {}),
         SPECSYS: 'LSRK',
     };
     const data = Buffer.alloc(
@@ -231,6 +231,7 @@ write(
     1e11,
 );
 writePv('pv-freq.fits');
+writePv('pv-no-rest.fits', false);
 
 // Regression fixtures for blank FITS keywords (frontend PR #3027).
 await import('./create-wcs-blank-headers.mjs');
