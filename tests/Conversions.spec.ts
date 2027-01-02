@@ -849,6 +849,82 @@ test.describe('Spectral Axis Conversions', () => {
         ).toBeEnabled();
     });
 
+    test('A PV image without a rest frequency opens in frequency', async ({
+        page,
+    }) => {
+        const carta = new PlaywrightDevPage(page);
+        await carta.goto();
+        await carta.loadImage('pv-no-rest.fits');
+        await pixel(page, 8, 0);
+        const axis = await page.evaluate(() => {
+            const frame = (window as any).app.activeFrame;
+            return {
+                coordinate: frame.spectralCoordinate,
+                frequency: frame.getCursorInfo({ x: 8, y: 0 }).posWCS?.y,
+            };
+        });
+        expect(axis.coordinate).toBe('Frequency (GHz)');
+        // CRPIX2 = 1. At row zero the coordinate is CRVAL2 in GHz.
+        expect(axis.frequency).toBeCloseTo(230.5120801231, 8);
+    });
+
+    test('A rest frequency that the user enters makes its conversions available', async ({
+        page,
+    }) => {
+        const { carta, coordinate } = await openProfile(
+            page,
+            'conv-no-rest.fits',
+        );
+        const velocity = coordinate.locator('option', {
+            hasText: 'Radio velocity (km/s)',
+        });
+        await expect(velocity).toHaveCount(0);
+        const selected = coordinate.locator('option:checked');
+        await expect(selected).toHaveText('Frequency (GHz)');
+        await carta.selectMenuItem('Widgets', [
+            'Info Panels',
+            'Image List Widget',
+        ]);
+        const name = page.getByTestId('image-list-0-image-name');
+        await name.click({ button: 'right', force: true });
+        await page
+            .getByRole('menuitem', { name: 'Set rest frequency' })
+            .click();
+        const input = page.getByTestId('rest-freq-input-0');
+        await input.fill('1');
+        await input.press('Enter');
+        await page.getByTestId('rest-freq-unit-dropdown-0').selectOption('GHz');
+
+        await expect(velocity).toHaveCount(1);
+        await coordinate.selectOption('Radio velocity (km/s)');
+        // v = c (1 - f / f0) for f = 1 GHz - i MHz and f0 = 1 GHz
+        const expectVelocities = async () => {
+            await expect
+                .poll(async () => {
+                    const { x } = await profile(page);
+                    return Math.max(
+                        ...channels.map((i) =>
+                            Math.abs(x[0][i] - (C * 1e-3 * i) / 1e3),
+                        ),
+                    );
+                })
+                .toBeLessThan(1e-6);
+        };
+        await expectVelocities();
+
+        // Without the rest frequency the profile goes back to the frequency.
+        await input.fill('');
+        await input.press('Enter');
+        await expect(velocity).toHaveCount(0);
+        await expect(selected).toHaveText('Frequency (GHz)');
+        await expectCoordinates(
+            page,
+            channels.map((i) => 1 - 1e-3 * i),
+            1e-9,
+            'no rest frequency again',
+        );
+    });
+
     test('A rest wavelength given as RESTWAV enables velocity conversions', async ({
         page,
     }) => {
