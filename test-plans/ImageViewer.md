@@ -1,6 +1,6 @@
 # ImageViewer test plan
 
-**Source:** [`tests/ImageViewer.spec.ts`](../tests/ImageViewer.spec.ts) · **Cases:** 45 (1 expected failure)
+**Source:** [`tests/ImageViewer.spec.ts`](../tests/ImageViewer.spec.ts) · **Cases:** 46 (1 expected failure)
 
 Viewer controls, settings, layouts and raster appearance.
 
@@ -11,7 +11,7 @@ Viewer controls, settings, layouts and raster appearance.
 - Every viewer snapshot closes Image View Settings and waits for it to disappear and transient viewer overlays to clear. When a scenario continues editing, reopen the panel on its previously selected tab after capture. Audit: PV image conversion already closes this panel before its viewer snapshot.
 - For viewer or profile changes, compare a stable PNG with a reviewed baseline; inspect overlay text and numeric readouts as well.
 - For rejected input or a failed operation, verify no unwanted image is created and the user can recover. Exercise every button relevant to the scenario.
-- Referenced FITS fixtures: `HD163296_13CO_2-1_subimage.fits`, `M17_SWex.fits`, `M17_SWex-channel0-addOneGaussian.fits`, `cube.fits`, `matching-cube.fits`, `outside-sky.fits`, `single.fits`. The small cubes have deterministic spatial offsets, spectral offsets and pixel values.
+- Referenced FITS fixtures: `HD163296_13CO_2-1_subimage.fits`, `M17_SWex.fits`, `M17_SWex-channel0-addOneGaussian.fits`, `cube.fits`, `matching-cube.fits`, `outside-sky.fits`, `single.fits`, `sip.fits`. The small cubes have deterministic spatial offsets, spectral offsets and pixel values.
 - Current source contains named PNG baseline checks; the table below describes intended outcomes and does not claim any test has passed.
 
 ## Cases
@@ -47,6 +47,7 @@ Viewer controls, settings, layouts and raster appearance.
 | Image viewer settings: colorbar                                                     | Edit position, ticks, label, numbers and formatting.                                                                                                                                                                          | Colorbar controls and viewer rendering follow each option; compare PNGs.                                                                                                                                                                                                  |
 | Image viewer settings: beam                                                         | Set a solid dark beam with width 5 and offsets (10,30), then hide it.                                                                                                                                                         | Store values match edits; visible beam contains RGB (37,42,49), hiding removes the beam canvas, and both viewer PNGs match the current settings dialog.                                                                                                                   |
 | Raster configuration                                                                | Change channel, scaling, percentile, alpha/gamma, colormap/inversion, bias/contrast and reset controls.                                                                                                                       | Selected colormap and sampled raster pixels must change before capture; bias/contrast resets restore 0/1. Raster, histogram, bias/contrast board and colorbar PNGs match each rendering mode.                                                                             |
+| An image with SIP distortion of order 5 has a grid and axis numbers                 | Load `sip.fits`, then turn the grid on.                                                                                                                                                                                       | The overlay draws the numbers 12:00:00.0 and -30:00:00, the middle of the image, and both axis titles. The middle of the overlay is empty before the grid is on, and has lines after ([#3333](https://github.com/CARTAvis/carta-frontend/issues/3333)).                   |
 
 ## Colorbar unit
 

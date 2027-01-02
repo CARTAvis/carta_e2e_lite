@@ -258,6 +258,7 @@ await import('./create-profiles.mjs');
 await import('./create-generation-planes.mjs');
 await import('./create-pv-matched.mjs');
 await import('./create-contour-dashes.mjs');
+await import('./create-sip.mjs');
 
 // The catalogs of the E2E tests, then the workspace catalogs that are made from catalog-sky.vot.
 await import('./catalogs/generate-e2e.mjs');
