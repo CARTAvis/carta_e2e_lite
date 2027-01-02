@@ -925,6 +925,62 @@ test.describe('Spectral Axis Conversions', () => {
         );
     });
 
+    test('Removing the rest frequency also drops the X zoom of the profiles', async ({
+        page,
+    }) => {
+        // Three channels at 0, 1 and 2 km/s, or 1 GHz minus 0 to 7 kHz
+        const { carta, coordinate } = await openProfile(
+            page,
+            'match-iquv-line.fits',
+        );
+        await coordinate.selectOption('Radio velocity (km/s)');
+        await carta.selectMenuItem('Widgets', 'Stokes Analysis Widget');
+        const stokes = page.getByTestId('stokes-0-content');
+        await expect(
+            stokes.locator('canvas[role="img"]').first(),
+        ).toBeVisible();
+        const ranges = () =>
+            page.evaluate(() => {
+                const { spectralProfileWidgets, stokesAnalysisWidgets } = (
+                    window as any
+                ).app.widgetsStore;
+                const [profiler] = spectralProfileWidgets.values();
+                const [stokes] = stokesAnalysisWidgets.values();
+                return [
+                    profiler.minX ?? null,
+                    profiler.maxX ?? null,
+                    stokes.sharedMinX ?? null,
+                    stokes.sharedMaxX ?? null,
+                ];
+            });
+        await page.evaluate(() => {
+            const { spectralProfileWidgets, stokesAnalysisWidgets } = (
+                window as any
+            ).app.widgetsStore;
+            [...spectralProfileWidgets.values()][0].setXBounds(0.5, 1.5);
+            [...stokesAnalysisWidgets.values()][0].setSharedXBounds(0.5, 1.5);
+        });
+        expect(await ranges()).toEqual([0.5, 1.5, 0.5, 1.5]);
+
+        await carta.selectMenuItem('Widgets', [
+            'Info Panels',
+            'Image List Widget',
+        ]);
+        await page
+            .getByTestId('image-list-0-image-name')
+            .click({ button: 'right', force: true });
+        await page
+            .getByRole('menuitem', { name: 'Set rest frequency' })
+            .click();
+        const input = page.getByTestId('rest-freq-input-0');
+        await input.fill('');
+        await input.press('Enter');
+        await expect(coordinate.locator('option:checked')).toHaveText(
+            'Frequency (GHz)',
+        );
+        await expect.poll(ranges).toEqual([null, null, null, null]);
+    });
+
     test('A rest wavelength given as RESTWAV enables velocity conversions', async ({
         page,
     }) => {
