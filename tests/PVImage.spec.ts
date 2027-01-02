@@ -1738,9 +1738,10 @@ test.describe('PV generator inputs', () => {
         image: string,
         type: number,
         points: Point[],
+        isAppended = false,
     ) => {
         const carta = new PlaywrightDevPage(page);
-        await carta.loadImage(image);
+        await carta.loadImage(image, isAppended);
         await page.evaluate(
             async ({ type, points }) => {
                 await (
@@ -1892,6 +1893,56 @@ test.describe('PV generator inputs', () => {
             }
         }
     });
+    test('Closing an image closes its own PV preview only', async ({
+        page,
+    }) => {
+        await openWithRegion(
+            page,
+            'matching-cube.fits',
+            1,
+            [
+                { x: 4, y: 8 },
+                { x: 12, y: 8 },
+            ],
+            true,
+        );
+        // The image of beforeEach and the first preview both have the ID 0.
+        await previewButton(page).click();
+        const preview = previewWidget(page);
+        const raster = preview.locator('.region-stage canvas').first();
+        await expect(raster).toBeVisible();
+        const images = () =>
+            page.evaluate(() => {
+                const app = (window as any).app;
+                return [
+                    app.frames.map((frame: any) => frame.filename),
+                    app.previewFrames.size,
+                ];
+            });
+        await expect
+            .poll(images)
+            .toEqual([
+                ['HD163296_13CO_2-1_subimage.fits', 'matching-cube.fits'],
+                1,
+            ]);
+
+        const close = async (row: number) => {
+            await page.getByTestId('layer-list-0-header-title').click();
+            await page
+                .getByTestId('layer-list-0-content')
+                .getByTestId(`image-list-${row}-image-name`)
+                .click({ button: 'right' });
+            await page.getByRole('menuitem', { name: 'Close image' }).click();
+        };
+        await close(0);
+        await expect.poll(images).toEqual([['matching-cube.fits'], 1]);
+        await expect(raster).toBeVisible();
+
+        await close(0);
+        await expect.poll(images).toEqual([[], 0]);
+        await expect(raster).toBeHidden();
+    });
+
     test('Generation is off for an image without channels', async ({
         page,
     }) => {
